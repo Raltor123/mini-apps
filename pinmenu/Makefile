@@ -21,6 +21,7 @@ DATAROOTDIR ?= $(PREFIX)/share
 DATADIR     ?= $(DATAROOTDIR)
 APPDIR      ?= $(DATADIR)/applications
 ICONDIR     ?= $(DATADIR)/icons/hicolor/scalable/apps
+DOCDIR      ?= $(DATAROOTDIR)/doc/$(NAME)
 
 # --- Outils -----------------------------------------------------------------
 
@@ -34,9 +35,10 @@ INSTALL_DATA    ?= $(INSTALL) -m644
 
 TARGET_DIR ?= target
 BIN        := $(TARGET_DIR)/release/$(NAME)
-SOURCES    := Cargo.toml $(wildcard Cargo.lock build.rs) $(shell find src -type f)
+SOURCES    := Cargo.toml $(wildcard Cargo.lock build.rs) $(shell find src examples -type f)
 DESKTOP_IN := packaging/$(NAME).desktop.in
 ICON       := packaging/$(NAME).svg
+DOCS       := README.md examples/config
 
 # Rafraîchit le cache des .desktop, sauf en empaquetage (DESTDIR) où c'est
 # le gestionnaire de paquets qui s'en charge.
@@ -76,9 +78,10 @@ fmt:
 	$(CARGO) fmt
 
 install: $(BIN)
-	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(APPDIR) $(DESTDIR)$(ICONDIR)
+	$(INSTALL) -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(APPDIR) $(DESTDIR)$(ICONDIR) $(DESTDIR)$(DOCDIR)
 	$(INSTALL_PROGRAM) $(BIN) $(DESTDIR)$(BINDIR)/$(NAME)
 	$(INSTALL_DATA) $(ICON) $(DESTDIR)$(ICONDIR)/$(NAME).svg
+	$(INSTALL_DATA) $(DOCS) $(DESTDIR)$(DOCDIR)/
 	sed 's|@BINDIR@|$(BINDIR)|g' $(DESKTOP_IN) > $(DESTDIR)$(APPDIR)/$(NAME).desktop
 	chmod 644 $(DESTDIR)$(APPDIR)/$(NAME).desktop
 	$(UPDATE_DESKTOP_DB)
@@ -88,6 +91,8 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(NAME)
 	rm -f $(DESTDIR)$(APPDIR)/$(NAME).desktop
 	rm -f $(DESTDIR)$(ICONDIR)/$(NAME).svg
+	rm -f $(addprefix $(DESTDIR)$(DOCDIR)/,$(notdir $(DOCS)))
+	-rmdir $(DESTDIR)$(DOCDIR) 2>/dev/null
 	$(UPDATE_DESKTOP_DB)
 	@echo "Désinstallé."
 
@@ -104,4 +109,4 @@ help:
 	@echo "  install       installe dans PREFIX (actuel : $(PREFIX))"
 	@echo "  uninstall     désinstalle de PREFIX"
 	@echo "  clean         supprime target/"
-	@echo "Variables : PREFIX BINDIR DATADIR DESTDIR CARGO CARGOFLAGS"
+	@echo "Variables : PREFIX BINDIR DATADIR DOCDIR DESTDIR CARGO CARGOFLAGS"
