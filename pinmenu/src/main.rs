@@ -4,6 +4,7 @@
 mod app;
 mod config;
 mod desktop;
+mod instance;
 mod matcher;
 mod pins;
 mod render;
@@ -48,6 +49,26 @@ fn run() -> Result<u8, String> {
             return Ok(2);
         }
     }
+
+    // Un seul menu à la fois : sinon un second s'empilerait sur le premier,
+    // qui réapparaîtrait une fois le second fermé. Le verrou reste détenu
+    // jusqu'à la fin de `run`.
+    let lock_path = instance::lock_path();
+    let _lock = match instance::try_lock(&lock_path) {
+        Ok(Some(lock)) => Some(lock),
+        Ok(None) => {
+            eprintln!("{NAME}: un menu est déjà ouvert");
+            return Ok(1);
+        }
+        Err(e) => {
+            // Mieux vaut un menu en double qu'aucun menu du tout.
+            eprintln!(
+                "{NAME}: verrou {} indisponible ({e}), on continue",
+                lock_path.display()
+            );
+            None
+        }
+    };
 
     let mut items = if cfg.dmenu {
         desktop::load_lines(io::stdin().lock()).map_err(|e| format!("lecture de stdin : {e}"))?

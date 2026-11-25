@@ -23,6 +23,8 @@ Réécriture en Rust de `wmenu-pin` (C).
 - Couleurs, police, nombre de lignes, largeur, marges, bordure, coins
   arrondis : tout est configurable (fichier et/ou ligne de commande).
 - Suit l'échelle HiDPI de l'écran (forçable avec `scale`).
+- Un seul menu ouvert à la fois : relancer pinmenu (ou un menu
+  `--dmenu`) pendant qu'un menu est affiché ne fait rien.
 - Mode `--dmenu` : lit des lignes sur l'entrée standard et affiche le
   choix sur la sortie standard, comme dmenu.
 
@@ -97,8 +99,8 @@ En plus de la config : `pinmenu --pin Discord,Firefox`.
 
 ## Fichier de config
 
-`~/.config/pinmenu/config` (ou `$XDG_CONFIG_HOME/pinmenu/config`). S'il
-n'existe pas, `~/.config/wmenu-pin/config` est repris tel quel.
+`~/.config/pinmenu/config` (ou `$XDG_CONFIG_HOME/pinmenu/config`). Le
+format est le même que celui de wmenu-pin : on peut copier son fichier.
 
 Un exemple commenté avec toutes les options se trouve dans
 [`examples/config`](examples/config) (installé dans

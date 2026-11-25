@@ -135,8 +135,6 @@ impl Default for Config {
 // ---------------------------------------------------------------------------
 
 /// `$XDG_CONFIG_HOME/pinmenu/config` (défaut `~/.config/pinmenu/config`).
-/// Si ce fichier n'existe pas mais que celui de wmenu-pin existe, on le
-/// reprend : le format est le même.
 pub fn default_config_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
@@ -146,12 +144,7 @@ pub fn default_config_path() -> Option<PathBuf> {
                 .filter(|v| !v.is_empty())
                 .map(|h| PathBuf::from(h).join(".config"))
         })?;
-    let ours = base.join(NAME).join("config");
-    let legacy = base.join("wmenu-pin").join("config");
-    if !ours.exists() && legacy.exists() {
-        return Some(legacy);
-    }
-    Some(ours)
+    Some(base.join(NAME).join("config"))
 }
 
 fn parse_bool(v: &str) -> Option<bool> {
