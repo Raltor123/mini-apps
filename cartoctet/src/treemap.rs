@@ -59,14 +59,7 @@ impl Layout {
     }
 
     /// Recalcule la disposition si nécessaire.
-    pub fn update(
-        &mut self,
-        tree: &Tree,
-        root: NodeId,
-        rect: Rect,
-        metric: Metric,
-        highlight_ext: Option<u32>,
-    ) {
+    pub fn update(&mut self, tree: &Tree, root: NodeId, rect: Rect, metric: Metric, highlight_ext: Option<u32>) {
         let key = Key { root, rect, generation: tree.generation, metric, highlight_ext };
         if self.key.as_ref() == Some(&key) {
             return;
@@ -98,7 +91,13 @@ impl Layout {
             let name = fit_text(painter, n.name_str().into_owned(), name_font.clone(), color, r.width());
             let mut height = name.size().y;
             let size = (r.height() >= height * 2.0 + 2.0).then(|| {
-                let g = fit_text(painter, format_size(key.metric.of(n)), size_font.clone(), color.gamma_multiply(0.75), r.width());
+                let g = fit_text(
+                    painter,
+                    format_size(key.metric.of(n)),
+                    size_font.clone(),
+                    color.gamma_multiply(0.75),
+                    r.width(),
+                );
                 height += g.size().y;
                 g
             });

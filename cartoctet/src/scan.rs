@@ -110,11 +110,7 @@ fn excluded_mounts(root: &Path, cross_mounts: bool) -> HashSet<PathBuf> {
     let root_source = mounts::mount_of(&all, root).map(|m| m.source.clone());
     all.iter()
         .filter(|m: &&Mount| m.mount_point != root && m.mount_point.starts_with(root))
-        .filter(|m| {
-            m.is_pseudo()
-                || m.is_network()
-                || (!cross_mounts && Some(&m.source) != root_source.as_ref())
-        })
+        .filter(|m| m.is_pseudo() || m.is_network() || (!cross_mounts && Some(&m.source) != root_source.as_ref()))
         .map(|m| m.mount_point.clone())
         .collect()
 }
@@ -124,9 +120,11 @@ fn run(root: &Path, cross_mounts: bool, progress: &Progress, tx: &Sender<Msg>) {
     let prepared = fs::canonicalize(root)
         .and_then(|r| fs::symlink_metadata(&r).map(|md| (r, md)))
         .map_err(|e| format!("{}: {e}", root.display()))
-        .and_then(|(r, md)| {
-            if md.is_dir() { Ok((r, md)) } else { Err(format!("{} n'est pas un dossier", r.display())) }
-        });
+        .and_then(
+            |(r, md)| {
+                if md.is_dir() { Ok((r, md)) } else { Err(format!("{} n'est pas un dossier", r.display())) }
+            },
+        );
     let (root, md) = match prepared {
         Ok(v) => v,
         Err(e) => {

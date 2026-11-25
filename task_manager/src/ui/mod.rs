@@ -117,9 +117,7 @@ impl eframe::App for App {
                     (Tab::Volume, "Volume"),
                     (Tab::Details, "Détails"),
                 ] {
-                    if ui
-                        .add(egui::Button::selectable(self.tab == t, egui::RichText::new(label).size(15.0)))
-                        .clicked()
+                    if ui.add(egui::Button::selectable(self.tab == t, egui::RichText::new(label).size(15.0))).clicked()
                     {
                         self.tab = t;
                     }

@@ -29,11 +29,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([720.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "Gestionnaire des tâches",
-        options,
-        Box::new(|cc| Ok(Box::new(ui::App::new(cc)))),
-    )
+    eframe::run_native("Gestionnaire des tâches", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
 }
 
 /// Affiche le regroupement des processus dans le terminal (débogage).

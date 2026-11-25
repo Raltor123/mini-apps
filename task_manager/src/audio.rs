@@ -394,16 +394,9 @@ fn request_all(ctx: &Context, state: &Arc<Mutex<AudioState>>, ui: &egui::Context
     let u = ui.clone();
     let mut acc = Vec::new();
     intro.get_sink_input_info_list(move |r| match r {
-        ListResult::Item(i) => acc.push(stream_from(
-            i.index,
-            &i.proplist,
-            s(&i.name),
-            i.sink,
-            i.volume,
-            i.mute,
-            i.corked,
-            i.has_volume,
-        )),
+        ListResult::Item(i) => {
+            acc.push(stream_from(i.index, &i.proplist, s(&i.name), i.sink, i.volume, i.mute, i.corked, i.has_volume))
+        }
         ListResult::End => {
             st.lock().unwrap().sink_inputs = std::mem::take(&mut acc);
             u.request_repaint();
@@ -421,16 +414,7 @@ fn request_all(ctx: &Context, state: &Arc<Mutex<AudioState>>, ui: &egui::Context
             if app == "Gestionnaire des tâches" {
                 return;
             }
-            acc.push(stream_from(
-                i.index,
-                &i.proplist,
-                s(&i.name),
-                i.source,
-                i.volume,
-                i.mute,
-                i.corked,
-                i.has_volume,
-            ))
+            acc.push(stream_from(i.index, &i.proplist, s(&i.name), i.source, i.volume, i.mute, i.corked, i.has_volume))
         }
         ListResult::End => {
             st.lock().unwrap().source_outputs = std::mem::take(&mut acc);

@@ -25,8 +25,7 @@ use smithay_client_toolkit::{
     shell::{
         WaylandSurface,
         wlr_layer::{
-            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
-            LayerSurfaceConfigure,
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
         },
     },
     shm::{
@@ -76,8 +75,7 @@ pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
     })?;
     let (globals, mut event_queue) = registry_queue_init(&conn).map_err(|e| e.to_string())?;
     let qh = event_queue.handle();
-    let mut event_loop: EventLoop<'static, App> =
-        EventLoop::try_new().map_err(|e| e.to_string())?;
+    let mut event_loop: EventLoop<'static, App> = EventLoop::try_new().map_err(|e| e.to_string())?;
 
     let missing = |proto: &str| {
         format!(
@@ -86,8 +84,7 @@ pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
         )
     };
     let compositor = CompositorState::bind(&globals, &qh).map_err(|_| missing("wl_compositor"))?;
-    let layer_shell =
-        LayerShell::bind(&globals, &qh).map_err(|_| missing("zwlr_layer_shell_v1"))?;
+    let layer_shell = LayerShell::bind(&globals, &qh).map_err(|_| missing("zwlr_layer_shell_v1"))?;
     let shm = Shm::bind(&globals, &qh).map_err(|_| missing("wl_shm"))?;
 
     let height = render::window_height(&cfg).map_err(|e| e.to_string())?;
@@ -122,13 +119,8 @@ pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
 
     let surface = compositor.create_surface(&qh);
     surface.set_buffer_scale(app.scale);
-    let layer =
-        layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some(NAME), output.as_ref());
-    let mut anchor = if app.cfg.bottom {
-        Anchor::BOTTOM
-    } else {
-        Anchor::TOP
-    };
+    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some(NAME), output.as_ref());
+    let mut anchor = if app.cfg.bottom { Anchor::BOTTOM } else { Anchor::TOP };
     if app.cfg.width == 0 {
         anchor |= Anchor::LEFT | Anchor::RIGHT;
     }
@@ -142,29 +134,23 @@ pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
     layer.commit();
     app.layer = Some(layer);
 
-    WaylandSource::new(conn, event_queue)
-        .insert(event_loop.handle())
-        .map_err(|e| e.to_string())?;
+    WaylandSource::new(conn, event_queue).insert(event_loop.handle()).map_err(|e| e.to_string())?;
 
     loop {
         if let Some(code) = app.exit {
             return Ok(code);
         }
-        event_loop
-            .dispatch(None, &mut app)
-            .map_err(|e| e.to_string())?;
+        event_loop.dispatch(None, &mut app).map_err(|e| e.to_string())?;
     }
 }
 
 impl App {
     fn find_output(&self) -> Option<wl_output::WlOutput> {
         let wanted = self.cfg.output.as_deref()?;
-        let found = self.output_state.outputs().find(|o| {
-            self.output_state
-                .info(o)
-                .and_then(|i| i.name)
-                .is_some_and(|n| n == wanted)
-        });
+        let found = self
+            .output_state
+            .outputs()
+            .find(|o| self.output_state.info(o).and_then(|i| i.name).is_some_and(|n| n == wanted));
         if found.is_none() {
             eprintln!("{NAME}: sortie « {wanted} » introuvable, le compositeur choisira");
         }
@@ -188,28 +174,18 @@ impl App {
         let w = (self.width as i32 * scale).max(1);
         let h = (self.height as i32 * scale).max(1);
 
-        let mut image =
-            cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).map_err(|e| e.to_string())?;
+        let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).map_err(|e| e.to_string())?;
         {
             let cr = cairo::Context::new(&image).map_err(|e| e.to_string())?;
             cr.scale(f64::from(scale), f64::from(scale));
-            render::draw(
-                &cr,
-                &self.cfg,
-                &self.items,
-                &self.ui,
-                f64::from(self.width),
-                f64::from(self.height),
-            )
-            .map_err(|e| e.to_string())?;
+            render::draw(&cr, &self.cfg, &self.items, &self.ui, f64::from(self.width), f64::from(self.height))
+                .map_err(|e| e.to_string())?;
         }
         image.flush();
         let stride = image.stride();
 
-        let (buffer, canvas) = self
-            .pool
-            .create_buffer(w, h, stride, wl_shm::Format::Argb8888)
-            .map_err(|e| e.to_string())?;
+        let (buffer, canvas) =
+            self.pool.create_buffer(w, h, stride, wl_shm::Format::Argb8888).map_err(|e| e.to_string())?;
         let data = image.data().map_err(|e| e.to_string())?;
         // Le pool arrondit la taille de ses tampons : on ne copie que l'image.
         let n = data.len().min(canvas.len());
@@ -352,14 +328,7 @@ impl KeyboardHandler for App {
         self.on_key(event);
     }
 
-    fn release_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        _: KeyEvent,
-    ) {
+    fn release_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, _: KeyEvent) {
     }
 
     fn update_modifiers(
@@ -404,13 +373,7 @@ impl SeatHandler for App {
         }
     }
 
-    fn remove_capability(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: wl_seat::WlSeat,
-        capability: Capability,
-    ) {
+    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
         if capability == Capability::Keyboard
             && let Some(kb) = self.keyboard.take()
         {

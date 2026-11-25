@@ -68,10 +68,7 @@ impl Clock {
         match key {
             "rate" => self.rate = n().unwrap_or(self.rate),
             "allowed-rates" => {
-                let v: Vec<u32> = value
-                    .split(|c: char| !c.is_ascii_digit())
-                    .filter_map(|s| s.parse().ok())
-                    .collect();
+                let v: Vec<u32> = value.split(|c: char| !c.is_ascii_digit()).filter_map(|s| s.parse().ok()).collect();
                 if !v.is_empty() {
                     self.allowed = v;
                 }
@@ -139,10 +136,7 @@ fn parse_entries(lines: &[&str]) -> Vec<Entry> {
 fn conf_files() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(conf_dir())
         .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf"))
-                .collect()
+            rd.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|e| e.to_str()) == Some("conf")).collect()
         })
         .unwrap_or_default();
     v.sort();
@@ -251,11 +245,7 @@ pub fn restart() -> Result<(), String> {
         .args(["--user", "restart", "pipewire.service", "pipewire-pulse.service", "wireplumber.service"])
         .output()
         .map_err(|e| format!("systemctl introuvable : {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
-    }
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()) }
 }
 
 #[cfg(test)]

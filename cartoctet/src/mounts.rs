@@ -13,17 +13,41 @@ pub struct Mount {
 
 /// Systèmes de fichiers virtuels / en mémoire qui ne représentent pas de l'espace disque.
 const PSEUDO_FS: &[&str] = &[
-    "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "ramfs", "cgroup", "cgroup2", "securityfs",
-    "debugfs", "tracefs", "pstore", "bpf", "mqueue", "hugetlbfs", "configfs", "fusectl", "autofs",
-    "binfmt_misc", "efivarfs", "selinuxfs", "rpc_pipefs", "nsfs", "overlay", "squashfs",
-    "fuse.portal", "fuse.gvfsd-fuse", "fuse.snapfuse", "nfsd", "devfs",
+    "proc",
+    "sysfs",
+    "devtmpfs",
+    "devpts",
+    "tmpfs",
+    "ramfs",
+    "cgroup",
+    "cgroup2",
+    "securityfs",
+    "debugfs",
+    "tracefs",
+    "pstore",
+    "bpf",
+    "mqueue",
+    "hugetlbfs",
+    "configfs",
+    "fusectl",
+    "autofs",
+    "binfmt_misc",
+    "efivarfs",
+    "selinuxfs",
+    "rpc_pipefs",
+    "nsfs",
+    "overlay",
+    "squashfs",
+    "fuse.portal",
+    "fuse.gvfsd-fuse",
+    "fuse.snapfuse",
+    "nfsd",
+    "devfs",
 ];
 
 /// Systèmes de fichiers réseau : potentiellement très lents à parcourir.
-const NETWORK_FS: &[&str] = &[
-    "nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "fuse.rclone", "davfs", "ceph",
-    "glusterfs",
-];
+const NETWORK_FS: &[&str] =
+    &["nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "9p", "fuse.rclone", "davfs", "ceph", "glusterfs"];
 
 impl Mount {
     pub fn is_pseudo(&self) -> bool {
@@ -41,10 +65,7 @@ fn unescape(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && bytes[i + 1..i + 4].iter().all(|b| (b'0'..=b'7').contains(b))
-        {
+        if bytes[i] == b'\\' && i + 3 < bytes.len() && bytes[i + 1..i + 4].iter().all(|b| (b'0'..=b'7').contains(b)) {
             let v = (bytes[i + 1] - b'0') * 64 + (bytes[i + 2] - b'0') * 8 + (bytes[i + 3] - b'0');
             out.push(v);
             i += 4;
@@ -58,11 +79,7 @@ fn unescape(s: &str) -> String {
 
 pub fn read_mounts() -> Vec<Mount> {
     let Ok(content) = std::fs::read_to_string("/proc/self/mountinfo") else {
-        return vec![Mount {
-            mount_point: PathBuf::from("/"),
-            fs_type: "unknown".into(),
-            source: String::new(),
-        }];
+        return vec![Mount { mount_point: PathBuf::from("/"), fs_type: "unknown".into(), source: String::new() }];
     };
     let mut mounts = Vec::new();
     for line in content.lines() {
@@ -105,10 +122,7 @@ pub fn user_mounts(mounts: &[Mount]) -> Vec<Mount> {
 
 /// Le point de montage qui contient `path` (le préfixe le plus long).
 pub fn mount_of<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
-    mounts
-        .iter()
-        .filter(|m| path.starts_with(&m.mount_point))
-        .max_by_key(|m| m.mount_point.as_os_str().len())
+    mounts.iter().filter(|m| path.starts_with(&m.mount_point)).max_by_key(|m| m.mount_point.as_os_str().len())
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -132,10 +146,7 @@ pub fn disk_space(path: &Path) -> Option<DiskSpace> {
             return None;
         }
         let frsize = st.f_frsize as u64;
-        Some(DiskSpace {
-            total: st.f_blocks as u64 * frsize,
-            free: st.f_bavail as u64 * frsize,
-        })
+        Some(DiskSpace { total: st.f_blocks as u64 * frsize, free: st.f_bavail as u64 * frsize })
     }
 }
 

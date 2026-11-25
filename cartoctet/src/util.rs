@@ -39,23 +39,12 @@ pub fn format_time(secs: i64) -> String {
         if libc::localtime_r(&t, &mut tm).is_null() {
             return String::new();
         }
-        format!(
-            "{:02}/{:02}/{:04} {:02}:{:02}",
-            tm.tm_mday,
-            tm.tm_mon + 1,
-            tm.tm_year + 1900,
-            tm.tm_hour,
-            tm.tm_min
-        )
+        format!("{:02}/{:02}/{:04} {:02}:{:02}", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900, tm.tm_hour, tm.tm_min)
     }
 }
 
 pub fn percent(part: u64, total: u64) -> f32 {
-    if total == 0 {
-        0.0
-    } else {
-        (part as f64 / total as f64 * 100.0) as f32
-    }
+    if total == 0 { 0.0 } else { (part as f64 / total as f64 * 100.0) as f32 }
 }
 
 #[cfg(test)]

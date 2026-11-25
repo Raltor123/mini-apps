@@ -31,7 +31,15 @@ pub fn perf_tab(st: &mut PerfState, ui: &mut egui::Ui, p: &PerfSnapshot) {
     egui::Panel::left("perf_side").resizable(true).default_size(240.0).min_size(180.0).show(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(6.0);
-            side_item(ui, st, Item::Cpu, "Processeur", &format!("{:.0} %  {}", p.cpu.total.last(), avg_freq(p)), &[Series::filled(&p.cpu.total, graph::CPU)], 100.0);
+            side_item(
+                ui,
+                st,
+                Item::Cpu,
+                "Processeur",
+                &format!("{:.0} %  {}", p.cpu.total.last(), avg_freq(p)),
+                &[Series::filled(&p.cpu.total, graph::CPU)],
+                100.0,
+            );
             let mem_txt = format!(
                 "{}/{} ({:.0} %)",
                 fmt_bytes(p.mem.used as f64),
@@ -43,12 +51,28 @@ pub fn perf_tab(st: &mut PerfState, ui: &mut egui::Ui, p: &PerfSnapshot) {
                 let title = format!("GPU {i}");
                 let temp = g.temps.first().map(|t| format!(" ({:.0} °C)", t.1)).unwrap_or_default();
                 let txt = format!("{}\n{:.0} %{temp}", short(&g.name, 28), g.usage.last());
-                side_item(ui, st, Item::Gpu(g.card.clone()), &title, &txt, &[Series::filled(&g.usage, graph::GPU)], 100.0);
+                side_item(
+                    ui,
+                    st,
+                    Item::Gpu(g.card.clone()),
+                    &title,
+                    &txt,
+                    &[Series::filled(&g.usage, graph::GPU)],
+                    100.0,
+                );
             }
             for d in &p.disks {
                 let title = format!("Disque ({})", d.name);
                 let txt = format!("{}\n{:.0} %", d.kind, d.active.last());
-                side_item(ui, st, Item::Disk(d.name.clone()), &title, &txt, &[Series::filled(&d.active, graph::DISK)], 100.0);
+                side_item(
+                    ui,
+                    st,
+                    Item::Disk(d.name.clone()),
+                    &title,
+                    &txt,
+                    &[Series::filled(&d.active, graph::DISK)],
+                    100.0,
+                );
             }
             for n in &p.nets {
                 let title = format!("{} ({})", n.kind, n.name);
@@ -230,10 +254,7 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
             &[
                 ("Utilisation", format!("{:.0} %", c.total.last())),
                 ("Vitesse", avg_freq(p)),
-                (
-                    "Température",
-                    c.temps.first().map(|t| format!("{:.1} °C", t.1)).unwrap_or_default(),
-                ),
+                ("Température", c.temps.first().map(|t| format!("{:.1} °C", t.1)).unwrap_or_default()),
             ],
         );
         big_stats_wrap(
@@ -278,7 +299,12 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
                         "Instruction" => " (instructions)",
                         _ => "",
                     };
-                    format!("{}{kind} — {}× {}", fmt_bytes(total as f64 * 1024.0), c.instances, fmt_bytes(c.size_kb as f64 * 1024.0))
+                    format!(
+                        "{}{kind} — {}× {}",
+                        fmt_bytes(total as f64 * 1024.0),
+                        c.instances,
+                        fmt_bytes(c.size_kb as f64 * 1024.0)
+                    )
                 })
                 .collect();
             parts.join("\n")
@@ -288,11 +314,21 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
             "cpu_static",
             &[
                 ("Vitesse de base", s.base_mhz.map(fmt_mhz).unwrap_or_default()),
-                ("Fréquence min / max", if s.max_mhz > 0.0 { format!("{} / {}", fmt_mhz(s.min_mhz), fmt_mhz(s.max_mhz)) } else { String::new() }),
+                (
+                    "Fréquence min / max",
+                    if s.max_mhz > 0.0 {
+                        format!("{} / {}", fmt_mhz(s.min_mhz), fmt_mhz(s.max_mhz))
+                    } else {
+                        String::new()
+                    },
+                ),
                 ("Sockets", s.sockets.to_string()),
                 ("Cœurs", s.cores.to_string()),
                 ("Processeurs logiques", s.threads.to_string()),
-                ("Virtualisation", s.virtualization.map(|v| format!("{v} (disponible)")).unwrap_or_else(|| "Non disponible".into())),
+                (
+                    "Virtualisation",
+                    s.virtualization.map(|v| format!("{v} (disponible)")).unwrap_or_else(|| "Non disponible".into()),
+                ),
                 ("Cache L1", cache(1)),
                 ("Cache L2", cache(2)),
                 ("Cache L3", cache(3)),
@@ -375,17 +411,14 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
 
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
+        big_stats_wrap(ui, &[("Utilisée", fmt_bytes(m.used as f64)), ("Disponible", fmt_bytes(m.available as f64))]);
         big_stats_wrap(
             ui,
             &[
-                ("Utilisée", fmt_bytes(m.used as f64)),
-                ("Disponible", fmt_bytes(m.available as f64)),
-            ],
-        );
-        big_stats_wrap(
-            ui,
-            &[
-                ("Validée", format!("{} / {}", fmt_bytes(m.get("Committed_AS") as f64), fmt_bytes(m.get("CommitLimit") as f64))),
+                (
+                    "Validée",
+                    format!("{} / {}", fmt_bytes(m.get("Committed_AS") as f64), fmt_bytes(m.get("CommitLimit") as f64)),
+                ),
                 ("En cache", fmt_bytes(cached as f64)),
             ],
         );
@@ -398,11 +431,7 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
 
         let ui = &mut cols[1];
         let b = |k: &str| fmt_bytes(m.get(k) as f64);
-        let zswap = if m.get("Zswapped") > 0 {
-            format!("{} → {}", b("Zswapped"), b("Zswap"))
-        } else {
-            String::new()
-        };
+        let zswap = if m.get("Zswapped") > 0 { format!("{} → {}", b("Zswapped"), b("Zswap")) } else { String::new() };
         kv_grid(
             ui,
             "mem_kv",
@@ -426,7 +455,10 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
                 ("Zswap (original → compressé)", zswap),
                 ("Swap en cache", b("SwapCached")),
                 ("Swap utilisé", format!("{} / {}", fmt_bytes(m.swap_used as f64), fmt_bytes(m.swap_total as f64))),
-                ("Matériel corrompu", if m.get("HardwareCorrupted") > 0 { b("HardwareCorrupted") } else { String::new() }),
+                (
+                    "Matériel corrompu",
+                    if m.get("HardwareCorrupted") > 0 { b("HardwareCorrupted") } else { String::new() },
+                ),
             ],
         );
     });
@@ -535,10 +567,7 @@ fn net_view(ui: &mut egui::Ui, n: &NetIf) {
         big_stats_wrap(ui, &[("Envoi", fmt_bits(n.tx_rate)), ("Réception", fmt_bits(n.rx_rate))]);
         big_stats_wrap(
             ui,
-            &[
-                ("Envoyé (total)", fmt_bytes(n.tx_total as f64)),
-                ("Reçu (total)", fmt_bytes(n.rx_total as f64)),
-            ],
+            &[("Envoyé (total)", fmt_bytes(n.tx_total as f64)), ("Reçu (total)", fmt_bytes(n.rx_total as f64))],
         );
         if let Some(q) = n.wifi_quality {
             big_stats_wrap(
@@ -583,7 +612,13 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
         // Une vue globale + un graphique par moteur, comme Windows.
         let mut all: Vec<(&str, &History)> = vec![("Utilisation globale", &g.usage)];
         all.extend(g.engines.iter().map(|(n, h)| (n.as_str(), h)));
-        let cols = if all.len() <= 2 { all.len() } else if all.len() <= 4 { 2 } else { 3 };
+        let cols = if all.len() <= 2 {
+            all.len()
+        } else if all.len() <= 4 {
+            2
+        } else {
+            3
+        };
         let rows = all.len().div_ceil(cols);
         let gap = 6.0;
         let cw = (w - gap * (cols - 1) as f32) / cols as f32;
@@ -594,7 +629,9 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
                     ui.horizontal(|ui| {
                         ui.set_width(cw);
                         ui.weak(*name);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.weak(format!("{:.0} %", hist.last())));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.weak(format!("{:.0} %", hist.last()))
+                        });
                     });
                     graph::graph(ui, Vec2::new(cw, ch), &[Series::filled(hist, graph::GPU)], 100.0, true, None);
                 });

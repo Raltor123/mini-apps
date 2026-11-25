@@ -36,10 +36,7 @@ struct Text<'a> {
 
 impl<'a> Text<'a> {
     fn new(cr: &'a Context, cfg: &Config) -> Self {
-        Text {
-            cr,
-            font: FontDescription::from_string(&cfg.font),
-        }
+        Text { cr, font: FontDescription::from_string(&cfg.font) }
     }
 
     fn layout(&self, text: &str) -> pango::Layout {
@@ -76,14 +73,7 @@ pub fn window_height(cfg: &Config) -> Result<u32> {
 
 /// Dessine toute l'interface dans `cr`, pour une taille logique
 /// `width` × `height`.
-pub fn draw(
-    cr: &Context,
-    cfg: &Config,
-    items: &[Item],
-    ui: &Ui,
-    width: f64,
-    height: f64,
-) -> Result {
+pub fn draw(cr: &Context, cfg: &Config, items: &[Item], ui: &Ui, width: f64, height: f64) -> Result {
     let colors = &cfg.colors;
 
     let outline = |cr: &Context| {
@@ -151,11 +141,7 @@ fn draw_input(text: &Text, cfg: &Config, ui: &Ui, width: f64, row_h: f64) -> Res
         text.show(&layout, pad, 0.0, row_h);
     }
 
-    let shown = if cfg.hidden_input {
-        "*".repeat(ui.query.chars().count())
-    } else {
-        ui.query.clone()
-    };
+    let shown = if cfg.hidden_input { "*".repeat(ui.query.chars().count()) } else { ui.query.clone() };
     let layout = text.layout(&shown);
     let (tw, th) = layout.pixel_size();
     let cursor_x = if cfg.hidden_input {
@@ -168,11 +154,7 @@ fn draw_input(text: &Text, cfg: &Config, ui: &Ui, width: f64, row_h: f64) -> Res
     // Fait défiler le texte vers la gauche si le curseur sortirait du champ.
     let text_x = prompt_w + pad;
     let avail = (width - text_x - pad).max(1.0);
-    let offset = if f64::from(tw) > avail && cursor_x > avail {
-        avail - cursor_x
-    } else {
-        0.0
-    };
+    let offset = if f64::from(tw) > avail && cursor_x > avail { avail - cursor_x } else { 0.0 };
 
     cr.save()?;
     cr.rectangle(prompt_w, 0.0, width - prompt_w, row_h);
@@ -192,11 +174,7 @@ fn draw_input(text: &Text, cfg: &Config, ui: &Ui, width: f64, row_h: f64) -> Res
 }
 
 fn label(item: &Item) -> String {
-    if item.pinned.is_some() {
-        format!("{PIN_MARK}{}", item.display)
-    } else {
-        item.display.clone()
-    }
+    if item.pinned.is_some() { format!("{PIN_MARK}{}", item.display) } else { item.display.clone() }
 }
 
 fn item_color<'a>(cfg: &'a Config, item: &Item, selected: bool) -> &'a Color {
@@ -209,21 +187,9 @@ fn item_color<'a>(cfg: &'a Config, item: &Item, selected: bool) -> &'a Color {
     }
 }
 
-fn draw_vertical(
-    text: &Text,
-    cfg: &Config,
-    items: &[Item],
-    ui: &Ui,
-    width: f64,
-    row_h: f64,
-) -> Result {
+fn draw_vertical(text: &Text, cfg: &Config, items: &[Item], ui: &Ui, width: f64, row_h: f64) -> Result {
     let cr = text.cr;
-    let visible = ui
-        .matches
-        .iter()
-        .enumerate()
-        .skip(ui.scroll)
-        .take(cfg.lines as usize);
+    let visible = ui.matches.iter().enumerate().skip(ui.scroll).take(cfg.lines as usize);
     for (row, (idx, &item_idx)) in visible.enumerate() {
         let y = row_h * (row + 1) as f64;
         let item = &items[item_idx];

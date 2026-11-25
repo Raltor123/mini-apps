@@ -4,8 +4,8 @@ use eframe::egui::{self, Align, Color32, Layout, RichText};
 
 use std::sync::{Arc, Mutex};
 
-use crate::pwconf::{self, Clock, QUANTA, RATES};
 use crate::audio::{Audio, AudioState, ChannelVolumes, Cmd, Device, StreamInfo, percent, with_volume};
+use crate::pwconf::{self, Clock, QUANTA, RATES};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum VTab {
@@ -39,14 +39,7 @@ impl PwEditor {
     fn load() -> Self {
         let runtime = pwconf::runtime();
         let (saved, target) = pwconf::load(&runtime);
-        PwEditor {
-            edit: saved.clone(),
-            saved,
-            target,
-            runtime,
-            result: Arc::new(Mutex::new(None)),
-            busy: false,
-        }
+        PwEditor { edit: saved.clone(), saved, target, runtime, result: Arc::new(Mutex::new(None)), busy: false }
     }
 }
 
@@ -60,7 +53,13 @@ pub struct VolumeState {
 }
 
 /// Contrôle de volume : bouton muet + curseur + valeurs. Retourne (nouveau %, nouveau muet).
-fn vol_control(ui: &mut egui::Ui, cv: &ChannelVolumes, mute: bool, enabled: bool, max_pct: f32) -> (Option<f32>, Option<bool>) {
+fn vol_control(
+    ui: &mut egui::Ui,
+    cv: &ChannelVolumes,
+    mute: bool,
+    enabled: bool,
+    max_pct: f32,
+) -> (Option<f32>, Option<bool>) {
     let mut new_vol = None;
     let mut new_mute = None;
     ui.horizontal(|ui| {
@@ -327,7 +326,9 @@ fn stream_card(ui: &mut egui::Ui, si: &StreamInfo, devices: &[Device], playback:
                     .width(240.0)
                     .show_ui(ui, |ui| {
                         for d in devices {
-                            if ui.selectable_label(d.index == si.device, &d.description).clicked() && d.index != si.device {
+                            if ui.selectable_label(d.index == si.device, &d.description).clicked()
+                                && d.index != si.device
+                            {
                                 cmds.push(if playback {
                                     Cmd::MoveSinkInput(si.index, d.index)
                                 } else {
@@ -340,16 +341,16 @@ fn stream_card(ui: &mut egui::Ui, si: &StreamInfo, devices: &[Device], playback:
             });
         });
         if !si.binary.is_empty() || si.pid.is_some() {
-            ui.weak(format!(
-                "{}{}",
-                si.binary,
-                si.pid.map(|p| format!(" (PID {p})")).unwrap_or_default()
-            ));
+            ui.weak(format!("{}{}", si.binary, si.pid.map(|p| format!(" (PID {p})")).unwrap_or_default()));
         }
         let (v, m) = vol_control(ui, &si.volume, si.mute, si.has_volume, 200.0);
         if let Some(v) = v {
             let nv = with_volume(&si.volume, v);
-            cmds.push(if playback { Cmd::SinkInputVolume(si.index, nv) } else { Cmd::SourceOutputVolume(si.index, nv) });
+            cmds.push(if playback {
+                Cmd::SinkInputVolume(si.index, nv)
+            } else {
+                Cmd::SourceOutputVolume(si.index, nv)
+            });
         }
         if let Some(m) = m {
             cmds.push(if playback { Cmd::SinkInputMute(si.index, m) } else { Cmd::SourceOutputMute(si.index, m) });
@@ -381,18 +382,26 @@ fn device_card(ui: &mut egui::Ui, d: &Device, is_default: bool, sink: bool, cmds
             ui.horizontal(|ui| {
                 ui.label("Port :");
                 let active = d.active_port.clone().unwrap_or_default();
-                let desc = d.ports.iter().find(|p| p.name == active).map(|p| p.description.clone()).unwrap_or(active.clone());
-                egui::ComboBox::from_id_salt(("port", sink, d.index)).selected_text(desc).width(260.0).show_ui(ui, |ui| {
-                    for p in &d.ports {
-                        let mut label = p.description.clone();
-                        if !p.available {
-                            label.push_str(" (débranché)");
+                let desc =
+                    d.ports.iter().find(|p| p.name == active).map(|p| p.description.clone()).unwrap_or(active.clone());
+                egui::ComboBox::from_id_salt(("port", sink, d.index)).selected_text(desc).width(260.0).show_ui(
+                    ui,
+                    |ui| {
+                        for p in &d.ports {
+                            let mut label = p.description.clone();
+                            if !p.available {
+                                label.push_str(" (débranché)");
+                            }
+                            if ui.selectable_label(p.name == active, label).clicked() && p.name != active {
+                                cmds.push(if sink {
+                                    Cmd::SinkPort(d.index, p.name.clone())
+                                } else {
+                                    Cmd::SourcePort(d.index, p.name.clone())
+                                });
+                            }
                         }
-                        if ui.selectable_label(p.name == active, label).clicked() && p.name != active {
-                            cmds.push(if sink { Cmd::SinkPort(d.index, p.name.clone()) } else { Cmd::SourcePort(d.index, p.name.clone()) });
-                        }
-                    }
-                });
+                    },
+                );
             });
         }
         let (v, m) = vol_control(ui, &d.volume, d.mute, true, 150.0);
@@ -459,11 +468,14 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
         ui.end_row();
 
         ui.label("Fréquence par défaut").on_hover_text("default.clock.rate");
-        egui::ComboBox::from_id_salt("pw_rate").selected_text(format!("{} Hz", edit.rate)).width(170.0).show_ui(ui, |ui| {
-            for r in RATES {
-                ui.selectable_value(&mut edit.rate, r, format!("{r} Hz"));
-            }
-        });
+        egui::ComboBox::from_id_salt("pw_rate").selected_text(format!("{} Hz", edit.rate)).width(170.0).show_ui(
+            ui,
+            |ui| {
+                for r in RATES {
+                    ui.selectable_value(&mut edit.rate, r, format!("{r} Hz"));
+                }
+            },
+        );
         ui.weak(format!("{} Hz", rt("clock.rate")));
         ui.end_row();
 
@@ -637,21 +649,24 @@ fn group_card(
                 } else {
                     "Plusieurs périphériques".into()
                 };
-                egui::ComboBox::from_id_salt(("gdev", playback, &key)).selected_text(label).width(240.0).show_ui(ui, |ui| {
-                    for d in devices {
-                        if ui.selectable_label(same && d.index == dev, &d.description).clicked() {
-                            for s in group {
-                                if s.device != d.index {
-                                    cmds.push(if playback {
-                                        Cmd::MoveSinkInput(s.index, d.index)
-                                    } else {
-                                        Cmd::MoveSourceOutput(s.index, d.index)
-                                    });
+                egui::ComboBox::from_id_salt(("gdev", playback, &key)).selected_text(label).width(240.0).show_ui(
+                    ui,
+                    |ui| {
+                        for d in devices {
+                            if ui.selectable_label(same && d.index == dev, &d.description).clicked() {
+                                for s in group {
+                                    if s.device != d.index {
+                                        cmds.push(if playback {
+                                            Cmd::MoveSinkInput(s.index, d.index)
+                                        } else {
+                                            Cmd::MoveSourceOutput(s.index, d.index)
+                                        });
+                                    }
                                 }
                             }
                         }
-                    }
-                });
+                    },
+                );
                 ui.weak(if playback { "sur" } else { "depuis" });
             });
         });
@@ -668,7 +683,11 @@ fn group_card(
                 let top = percent(loudest.volume.max());
                 let target = if top > 0.0 { v * percent(s.volume.max()) / top } else { v };
                 let nv = with_volume(&s.volume, target);
-                cmds.push(if playback { Cmd::SinkInputVolume(s.index, nv) } else { Cmd::SourceOutputVolume(s.index, nv) });
+                cmds.push(if playback {
+                    Cmd::SinkInputVolume(s.index, nv)
+                } else {
+                    Cmd::SourceOutputVolume(s.index, nv)
+                });
             }
             if let Some(m) = m {
                 cmds.push(if playback { Cmd::SinkInputMute(s.index, m) } else { Cmd::SourceOutputMute(s.index, m) });

@@ -27,17 +27,8 @@ impl Color {
         if !(hex.len() == 6 || hex.len() == 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let byte = |i: usize| {
-            u8::from_str_radix(&hex[i..i + 2], 16)
-                .ok()
-                .map(|v| f64::from(v) / 255.0)
-        };
-        Some(Color {
-            r: byte(0)?,
-            g: byte(2)?,
-            b: byte(4)?,
-            a: if hex.len() == 8 { byte(6)? } else { 1.0 },
-        })
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok().map(|v| f64::from(v) / 255.0);
+        Some(Color { r: byte(0)?, g: byte(2)?, b: byte(4)?, a: if hex.len() == 8 { byte(6)? } else { 1.0 } })
     }
 
     fn hex(s: &str) -> Color {
@@ -120,10 +111,7 @@ impl Default for Config {
             case_sensitive: false,
             hidden_input: false,
             dmenu: false,
-            terminal: env::var("TERMINAL")
-                .ok()
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "foot".into()),
+            terminal: env::var("TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "foot".into()),
             colors: Colors::default(),
             pins: PinList::default(),
         }
@@ -139,11 +127,7 @@ pub fn default_config_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|h| PathBuf::from(h).join(".config"))
-        })?;
+        .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
     Some(base.join(NAME).join("config"))
 }
 
@@ -325,18 +309,10 @@ pub fn parse_args(cfg: &mut Config, args: Vec<OsString>) -> Result<CliAction, St
             Long("terminal") => cfg.terminal = str_value(&mut parser)?,
             Short('N') | Long("background") => c.background = color(str_value(&mut parser)?)?,
             Short('n') | Long("foreground") => c.foreground = color(str_value(&mut parser)?)?,
-            Short('M') | Long("prompt-background") => {
-                c.prompt_background = color(str_value(&mut parser)?)?
-            }
-            Short('m') | Long("prompt-foreground") => {
-                c.prompt_foreground = color(str_value(&mut parser)?)?
-            }
-            Short('S') | Long("selection-background") => {
-                c.selection_background = color(str_value(&mut parser)?)?
-            }
-            Short('s') | Long("selection-foreground") => {
-                c.selection_foreground = color(str_value(&mut parser)?)?
-            }
+            Short('M') | Long("prompt-background") => c.prompt_background = color(str_value(&mut parser)?)?,
+            Short('m') | Long("prompt-foreground") => c.prompt_foreground = color(str_value(&mut parser)?)?,
+            Short('S') | Long("selection-background") => c.selection_background = color(str_value(&mut parser)?)?,
+            Short('s') | Long("selection-foreground") => c.selection_foreground = color(str_value(&mut parser)?)?,
             Long("border") => c.border = color(str_value(&mut parser)?)?,
             Long("pin-color") => c.pinned = color(str_value(&mut parser)?)?,
             _ => return Err(cli_error(arg.unexpected())),
@@ -464,10 +440,7 @@ mod tests {
         assert_eq!(find_config_arg(&a), Some(PathBuf::from("/tmp/x")));
         assert_eq!(parse_args(&mut cfg, a), Ok(CliAction::Run));
         assert!(cfg.bottom && cfg.dmenu);
-        assert_eq!(
-            (cfg.lines, cfg.prompt.as_str(), cfg.font.as_str()),
-            (3, "Go", "Mono 9")
-        );
+        assert_eq!((cfg.lines, cfg.prompt.as_str(), cfg.font.as_str()), (3, "Go", "Mono 9"));
         assert_eq!(cfg.scale, Some(2));
         assert_eq!(cfg.colors.selection_background.r, 1.0);
         assert_eq!(cfg.pins.find(&Item::plain("B")), Some(1));
@@ -477,26 +450,14 @@ mod tests {
     fn cli_errors_and_actions() {
         let mut cfg = Config::default();
         assert_eq!(parse_args(&mut cfg, args(&["-h"])), Ok(CliAction::Help));
-        assert_eq!(
-            parse_args(&mut cfg, args(&["--version"])),
-            Ok(CliAction::Version)
-        );
-        assert_eq!(
-            parse_args(&mut cfg, args(&["--nope"])),
-            Err("option inconnue « --nope »".into())
-        );
-        assert_eq!(
-            parse_args(&mut cfg, args(&["-l"])),
-            Err("l'option « -l » attend une valeur".into())
-        );
+        assert_eq!(parse_args(&mut cfg, args(&["--version"])), Ok(CliAction::Version));
+        assert_eq!(parse_args(&mut cfg, args(&["--nope"])), Err("option inconnue « --nope »".into()));
+        assert_eq!(parse_args(&mut cfg, args(&["-l"])), Err("l'option « -l » attend une valeur".into()));
         assert!(parse_args(&mut cfg, args(&["extra"])).is_err());
         assert!(parse_args(&mut cfg, args(&["--dmenu=oui"])).is_err());
         assert!(parse_args(&mut cfg, args(&["-l", "x"])).is_err());
         assert!(parse_args(&mut cfg, args(&["--border", "bleu"])).is_err());
-        assert_eq!(
-            find_config_arg(&args(&["--config=/a/b"])),
-            Some(PathBuf::from("/a/b"))
-        );
+        assert_eq!(find_config_arg(&args(&["--config=/a/b"])), Some(PathBuf::from("/a/b")));
         assert_eq!(find_config_arg(&args(&["-l", "3"])), None);
     }
 }

@@ -11,10 +11,8 @@ pub struct DesktopIndex {
 fn data_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let home = std::env::var("HOME").unwrap_or_default();
-    let data_home = std::env::var("XDG_DATA_HOME")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{home}/.local/share"));
+    let data_home =
+        std::env::var("XDG_DATA_HOME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{home}/.local/share"));
     dirs.push(PathBuf::from(data_home));
     let sys = std::env::var("XDG_DATA_DIRS")
         .ok()
@@ -98,9 +96,6 @@ impl DesktopIndex {
             return None;
         }
         let k = key.to_lowercase();
-        self.by_key
-            .get(&k)
-            .or_else(|| k.rsplit('.').next().and_then(|l| self.by_key.get(l)))
-            .map(String::as_str)
+        self.by_key.get(&k).or_else(|| k.rsplit('.').next().and_then(|l| self.by_key.get(l))).map(String::as_str)
     }
 }

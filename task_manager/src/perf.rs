@@ -258,12 +258,7 @@ impl PerfCollector {
         self.snap.cpu_static.threads
     }
 
-    pub fn update(
-        &mut self,
-        nprocs: usize,
-        threads: u64,
-        gpu_engines: &HashMap<String, HashMap<String, u64>>,
-    ) {
+    pub fn update(&mut self, nprocs: usize, threads: u64, gpu_engines: &HashMap<String, HashMap<String, u64>>) {
         let now = Instant::now();
         let elapsed = self.last.map(|l| now.duration_since(l).as_secs_f64()).unwrap_or(0.0);
         self.last = Some(now);
@@ -351,9 +346,7 @@ impl PerfCollector {
                 c.load = [v[0], v[1], v[2]];
             }
         }
-        c.uptime = read_str("/proc/uptime")
-            .and_then(|s| s.split('.').next().and_then(|v| v.parse().ok()))
-            .unwrap_or(0);
+        c.uptime = read_str("/proc/uptime").and_then(|s| s.split('.').next().and_then(|v| v.parse().ok())).unwrap_or(0);
         c.handles = read_str("/proc/sys/fs/file-nr")
             .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
             .unwrap_or(0);
@@ -450,11 +443,7 @@ impl PerfCollector {
                 d.write.push(d.write_rate as f32);
             }
             d.temp = disk_temp(&sys);
-            d.mounts = mounts
-                .iter()
-                .filter(|m| belongs_to_disk(&m.device, &name))
-                .cloned()
-                .collect();
+            d.mounts = mounts.iter().filter(|m| belongs_to_disk(&m.device, &name)).cloned().collect();
             self.disk_prev.insert(name, cur);
         }
         self.snap.disks.retain(|d| seen.contains(&d.name));
@@ -501,7 +490,13 @@ impl PerfCollector {
                         .ok()
                         .and_then(|p| p.file_name().map(|s| s.to_string_lossy().into_owned()))
                         .unwrap_or_default();
-                    self.snap.nets.push(NetIf { name: name.clone(), kind: kind.into(), driver, virtual_if, ..Default::default() });
+                    self.snap.nets.push(NetIf {
+                        name: name.clone(),
+                        kind: kind.into(),
+                        driver,
+                        virtual_if,
+                        ..Default::default()
+                    });
                     self.snap.nets.len() - 1
                 }
             };
@@ -634,7 +629,8 @@ impl PerfCollector {
                     .or(g.power_w);
                 g.power_cap_w = read_u64(hw.join("power1_cap")).map(|v| v as f64 / 1e6).or(g.power_cap_w);
                 g.fan_rpm = read_u64(hw.join("fan1_input"));
-                if let (Some(pwm), Some(max)) = (read_u64(hw.join("pwm1")), read_u64(hw.join("pwm1_max")).or(Some(255))) {
+                if let (Some(pwm), Some(max)) = (read_u64(hw.join("pwm1")), read_u64(hw.join("pwm1_max")).or(Some(255)))
+                {
                     g.fan_pct = Some(pwm as f64 / max as f64 * 100.0);
                 }
                 if let Some(f) = read_u64(hw.join("freq1_input")) {
@@ -672,9 +668,8 @@ impl PerfCollector {
         for card in cards {
             let dev = PathBuf::from(format!("/sys/class/drm/{card}/device"));
             let uevent = read_str(dev.join("uevent")).unwrap_or_default();
-            let get = |k: &str| {
-                uevent.lines().find_map(|l| l.strip_prefix(k).map(|v| v.trim_start_matches('=').to_owned()))
-            };
+            let get =
+                |k: &str| uevent.lines().find_map(|l| l.strip_prefix(k).map(|v| v.trim_start_matches('=').to_owned()));
             let driver = get("DRIVER").unwrap_or_default();
             let pci_id = get("PCI_ID").unwrap_or_default();
             let slot = get("PCI_SLOT_NAME").unwrap_or_default();
@@ -877,11 +872,7 @@ fn disk_static(name: &str, sys: &Path) -> Disk {
     } else {
         "SSD"
     };
-    let model = if vendor.is_empty() || model.starts_with(&vendor) {
-        model
-    } else {
-        format!("{vendor} {model}")
-    };
+    let model = if vendor.is_empty() || model.starts_with(&vendor) { model } else { format!("{vendor} {model}") };
     let scheduler = read_str(sys.join("queue/scheduler"))
         .and_then(|s| s.split_whitespace().find(|w| w.starts_with('[')).map(|w| w.trim_matches(['[', ']']).to_owned()))
         .unwrap_or_default();

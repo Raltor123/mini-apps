@@ -140,7 +140,15 @@ fn proc_matches(p: &Proc, q: &str) -> bool {
         || p.user.to_lowercase() == q
 }
 
-fn context_items(ui: &mut egui::Ui, term: &[i32], kill: &[i32], name: &str, pid: Option<i32>, cmd: Option<&str>, out: &mut Option<Action>) {
+fn context_items(
+    ui: &mut egui::Ui,
+    term: &[i32],
+    kill: &[i32],
+    name: &str,
+    pid: Option<i32>,
+    cmd: Option<&str>,
+    out: &mut Option<Action>,
+) {
     let enabled = !kill.is_empty();
     if ui.add_enabled(enabled, egui::Button::new("Signal d'arrêt (SIGTERM)")).clicked() {
         *out = Some(Action::Signal(term.to_vec(), libc::SIGTERM, name.to_owned()));
@@ -213,7 +221,10 @@ fn action_buttons(app: &mut App, ui: &mut egui::Ui, target: Option<(String, Vec<
             .add_enabled(enabled, egui::Button::new(RichText::new("☠ Kill").strong()).min_size(egui::vec2(90.0, 28.0)))
             .on_hover_text("Tue immédiatement le processus (SIGKILL) — Maj+Suppr");
         let term = ui
-            .add_enabled(enabled, egui::Button::new(RichText::new("⏻ Signal d'arrêt").strong()).min_size(egui::vec2(140.0, 28.0)))
+            .add_enabled(
+                enabled,
+                egui::Button::new(RichText::new("⏻ Signal d'arrêt").strong()).min_size(egui::vec2(140.0, 28.0)),
+            )
             .on_hover_text("Demande au programme de se fermer proprement (SIGTERM) — Suppr");
         let keys_ok = !ui.ctx().egui_wants_keyboard_input();
         let (del, shift) = ui.input(|i| (i.key_pressed(Key::Delete), i.modifiers.shift));
@@ -244,7 +255,11 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
         let st = &mut app.tasks;
         ui.horizontal(|ui| {
             ui.label("🔍");
-            ui.add(egui::TextEdit::singleline(&mut st.search).hint_text("Rechercher (nom, PID, commande)…").desired_width(280.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut st.search)
+                    .hint_text("Rechercher (nom, PID, commande)…")
+                    .desired_width(280.0),
+            );
             if !st.search.is_empty() && ui.small_button("✕").clicked() {
                 st.search.clear();
             }
@@ -253,7 +268,12 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                     st.expanded.clear();
                 }
                 let napps = snap.groups.iter().filter(|g| g.category == Category::Apps).count();
-                ui.weak(format!("{} processus · {} applications · {} threads", snap.procs.len(), napps, snap.total_threads));
+                ui.weak(format!(
+                    "{} processus · {} applications · {} threads",
+                    snap.procs.len(),
+                    napps,
+                    snap.total_threads
+                ));
             });
         });
         ui.add_space(4.0);
@@ -328,10 +348,26 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
             .header(36.0, |mut h| {
                 h.col(|ui| header(ui, "Nom", "", SortCol::Name, &mut st.sort, &mut st.desc, false));
                 h.col(|ui| header(ui, "Statut", "", SortCol::Status, &mut st.sort, &mut st.desc, false));
-                h.col(|ui| header(ui, "Processeur", &format!("{cpu_total:.0} %"), SortCol::Cpu, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Mémoire", &format!("{mem_pct:.0} %"), SortCol::Mem, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Disque", &format!("{disk_pct:.0} %"), SortCol::Disk, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "GPU", &format!("{gpu_pct:.0} %"), SortCol::Gpu, &mut st.sort, &mut st.desc, true));
+                h.col(|ui| {
+                    header(
+                        ui,
+                        "Processeur",
+                        &format!("{cpu_total:.0} %"),
+                        SortCol::Cpu,
+                        &mut st.sort,
+                        &mut st.desc,
+                        true,
+                    )
+                });
+                h.col(|ui| {
+                    header(ui, "Mémoire", &format!("{mem_pct:.0} %"), SortCol::Mem, &mut st.sort, &mut st.desc, true)
+                });
+                h.col(|ui| {
+                    header(ui, "Disque", &format!("{disk_pct:.0} %"), SortCol::Disk, &mut st.sort, &mut st.desc, true)
+                });
+                h.col(|ui| {
+                    header(ui, "GPU", &format!("{gpu_pct:.0} %"), SortCol::Gpu, &mut st.sort, &mut st.desc, true)
+                });
                 h.col(|ui| header(ui, "Mém. GPU", "", SortCol::GpuMem, &mut st.sort, &mut st.desc, true));
                 h.col(|ui| header(ui, "PID", "", SortCol::Pid, &mut st.sort, &mut st.desc, true));
             })
@@ -362,14 +398,18 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                                     let btn = egui::Button::new(RichText::new(arrow).size(14.0))
                                         .frame(false)
                                         .min_size(egui::vec2(20.0, 20.0));
-                                    if ui.add(btn).on_hover_text(if open { "Réduire" } else { "Développer" }).clicked() {
+                                    if ui.add(btn).on_hover_text(if open { "Réduire" } else { "Développer" }).clicked()
+                                    {
                                         action = Some(Action::Toggle(g.key));
                                     }
                                 } else {
                                     ui.add_space(18.0);
                                 }
-                                let count = if g.pids.len() > 1 { format!(" ({})", g.pids.len()) } else { String::new() };
-                                ui.add(egui::Label::new(RichText::new(format!("{}{count}", g.name)).strong()).truncate());
+                                let count =
+                                    if g.pids.len() > 1 { format!(" ({})", g.pids.len()) } else { String::new() };
+                                ui.add(
+                                    egui::Label::new(RichText::new(format!("{}{count}", g.name)).strong()).truncate(),
+                                );
                                 if !g.subtitle.is_empty() {
                                     ui.add(egui::Label::new(RichText::new(&g.subtitle).weak()).truncate());
                                 }
@@ -384,7 +424,11 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                             row.col(|ui| value_cell(ui, fmt_rate(g.disk), g.disk as f32 / 50e6));
                             row.col(|ui| value_cell(ui, fmt_pct(g.gpu), g.gpu / 50.0));
                             row.col(|ui| {
-                                value_cell(ui, if g.gpu_mem > 0 { fmt_bytes(g.gpu_mem as f64) } else { String::new() }, 0.0)
+                                value_cell(
+                                    ui,
+                                    if g.gpu_mem > 0 { fmt_bytes(g.gpu_mem as f64) } else { String::new() },
+                                    0.0,
+                                )
                             });
                             row.col(|ui| {
                                 if g.key > 0 {
@@ -432,7 +476,11 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                             row.col(|ui| value_cell(ui, fmt_rate(d), d as f32 / 50e6));
                             row.col(|ui| value_cell(ui, fmt_pct(p.gpu), p.gpu / 50.0));
                             row.col(|ui| {
-                                value_cell(ui, if p.gpu_mem > 0 { fmt_bytes(p.gpu_mem as f64) } else { String::new() }, 0.0)
+                                value_cell(
+                                    ui,
+                                    if p.gpu_mem > 0 { fmt_bytes(p.gpu_mem as f64) } else { String::new() },
+                                    0.0,
+                                )
                             });
                             row.col(|ui| value_cell(ui, p.pid.to_string(), 0.0));
                             let resp = row.response();
@@ -530,10 +578,8 @@ pub fn details_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf: 
             o.then(a.pid.cmp(&b.pid))
         });
         let mem_total = perf.mem.total.max(1) as f32;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0);
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         let selected = st.selected;
         TableBuilder::new(ui)
             .striped(true)

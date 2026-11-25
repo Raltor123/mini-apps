@@ -36,11 +36,7 @@ pub struct Item {
 impl Item {
     /// Entrée en texte simple (mode `--dmenu`).
     pub fn plain(text: &str) -> Self {
-        Item {
-            display: text.to_owned(),
-            display_folded: fold(text),
-            ..Default::default()
-        }
+        Item { display: text.to_owned(), display_folded: fold(text), ..Default::default() }
     }
 }
 
@@ -64,12 +60,7 @@ pub fn application_dirs() -> Vec<PathBuf> {
         .ok()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "/usr/local/share:/usr/share".to_owned());
-    dirs.extend(
-        data_dirs
-            .split(':')
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from),
-    );
+    dirs.extend(data_dirs.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
     dirs.into_iter().map(|d| d.join("applications")).collect()
 }
 
@@ -98,10 +89,7 @@ impl Locale {
             return Self::default();
         }
         let mut parts = s.splitn(2, '_');
-        Locale {
-            lang: parts.next().unwrap_or("").to_owned(),
-            country: parts.next().map(str::to_owned),
-        }
+        Locale { lang: parts.next().unwrap_or("").to_owned(), country: parts.next().map(str::to_owned) }
     }
 
     /// Priorité d'une clé localisée `[xx_YY]` : 2 pour langue+pays exacts,
@@ -140,13 +128,7 @@ pub fn load_from_dirs(dirs: &[PathBuf], locale: &Locale) -> Vec<Item> {
     items
 }
 
-fn scan_directory(
-    dir: &Path,
-    id_prefix: &str,
-    locale: &Locale,
-    items: &mut Vec<Item>,
-    seen: &mut HashSet<String>,
-) {
+fn scan_directory(dir: &Path, id_prefix: &str, locale: &Locale, items: &mut Vec<Item>, seen: &mut HashSet<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -260,16 +242,9 @@ pub fn parse_desktop_entry(content: &str, id: &str, path: &Path, locale: &Locale
         return None;
     }
 
-    let display = name
-        .value
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| id.trim_end_matches(".desktop").to_owned());
+    let display = name.value.filter(|n| !n.is_empty()).unwrap_or_else(|| id.trim_end_matches(".desktop").to_owned());
 
-    let extra: Vec<String> = [generic.value, keywords.value]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .collect();
+    let extra: Vec<String> = [generic.value, keywords.value].into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let search_extra = (!extra.is_empty()).then(|| extra.join(" ").replace(';', " "));
 
     Some(Item {
@@ -321,13 +296,9 @@ fn executable_in_path(cmd: &str) -> bool {
     if cmd.contains('/') {
         return is_executable(Path::new(cmd));
     }
-    let path = env::var("PATH")
-        .ok()
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_owned());
-    path.split(':')
-        .filter(|d| !d.is_empty())
-        .any(|d| is_executable(&Path::new(d).join(cmd)))
+    let path =
+        env::var("PATH").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".to_owned());
+    path.split(':').filter(|d| !d.is_empty()).any(|d| is_executable(&Path::new(d).join(cmd)))
 }
 
 /// Lit une entrée par ligne sur `input` ; les lignes vides sont ignorées.
@@ -402,37 +373,19 @@ fn shell_quote(s: &str) -> String {
 
 /// Enveloppe `argv` dans `TERMINAL -e sh -c '...'`.
 fn wrap_in_terminal(argv: &[String], terminal: &str) -> Vec<String> {
-    let joined = argv
-        .iter()
-        .map(|a| shell_quote(a))
-        .collect::<Vec<_>>()
-        .join(" ");
-    vec![
-        terminal.to_owned(),
-        "-e".to_owned(),
-        "sh".to_owned(),
-        "-c".to_owned(),
-        joined,
-    ]
+    let joined = argv.iter().map(|a| shell_quote(a)).collect::<Vec<_>>().join(" ");
+    vec![terminal.to_owned(), "-e".to_owned(), "sh".to_owned(), "-c".to_owned(), joined]
 }
 
 /// Commande à lancer pour une application.
 pub fn item_argv(item: &Item, terminal: &str) -> Option<Vec<String>> {
     let exec = item.exec.as_deref()?;
-    let path = item
-        .desktop_path
-        .as_deref()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let path = item.desktop_path.as_deref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let argv = tokenize_exec(exec, &item.display, &path);
     if argv.is_empty() {
         return None;
     }
-    Some(if item.terminal {
-        wrap_in_terminal(&argv, terminal)
-    } else {
-        argv
-    })
+    Some(if item.terminal { wrap_in_terminal(&argv, terminal) } else { argv })
 }
 
 /// Commande tapée telle quelle (Maj+Entrée) : passée à `sh -c` pour
@@ -444,9 +397,8 @@ pub fn shell_argv(command: &str) -> Vec<String> {
 /// Lance `argv` en arrière-plan, dans une nouvelle session (détaché du
 /// terminal éventuel), sans attendre la fin du processus.
 pub fn spawn(argv: &[String]) -> io::Result<()> {
-    let (prog, args) = argv
-        .split_first()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "commande vide"))?;
+    let (prog, args) =
+        argv.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "commande vide"))?;
     let mut cmd = Command::new(prog);
     cmd.args(args).stdin(Stdio::null());
     // SAFETY : setsid() est async-signal-safe et n'alloue rien.
@@ -495,10 +447,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(it.display, "Navigateur Web Firefox");
-        assert_eq!(
-            it.search_extra.as_deref(),
-            Some("Navigateur Web Internet WWW Browser ")
-        );
+        assert_eq!(it.search_extra.as_deref(), Some("Navigateur Web Internet WWW Browser "));
         assert_eq!(it.exec.as_deref(), Some("firefox %u"));
     }
 
@@ -511,9 +460,7 @@ mod tests {
         assert!(parse("[Desktop Entry]\nName=A\nExec=a\nTryExec=/n-existe/pas\n").is_none());
         assert!(parse("[Desktop Entry]\nName=A\nExec=a\nTryExec=sh\n").is_some());
         // Les clés hors du groupe [Desktop Entry] sont ignorées.
-        let it =
-            parse("[Desktop Entry]\nName=A\nExec=a\n[Desktop Action new]\nName=B\nExec=b --new\n")
-                .unwrap();
+        let it = parse("[Desktop Entry]\nName=A\nExec=a\n[Desktop Action new]\nName=B\nExec=b --new\n").unwrap();
         assert_eq!(it.display, "A");
         assert_eq!(it.exec.as_deref(), Some("a"));
     }
@@ -531,19 +478,8 @@ mod tests {
             ["/usr/bin/discord", "--enable-features=Vulkan"]
         );
         assert_eq!(
-            tokenize_exec(
-                r#"sh -c "echo \"a b\" \$HOME" %c %k 100%%"#,
-                "Nom",
-                "/p.desktop"
-            ),
-            [
-                "sh",
-                "-c",
-                r#"echo "a b" $HOME"#,
-                "Nom",
-                "/p.desktop",
-                "100%"
-            ]
+            tokenize_exec(r#"sh -c "echo \"a b\" \$HOME" %c %k 100%%"#, "Nom", "/p.desktop"),
+            ["sh", "-c", r#"echo "a b" $HOME"#, "Nom", "/p.desktop", "100%"]
         );
         assert_eq!(tokenize_exec("  app\t%f  ", "", ""), ["app"]);
         assert!(tokenize_exec("%F", "", "").is_empty());
@@ -551,16 +487,9 @@ mod tests {
 
     #[test]
     fn terminal_wrapping() {
-        let item = Item {
-            display: "Htop".into(),
-            exec: Some("htop --tree".into()),
-            terminal: true,
-            ..Default::default()
-        };
-        assert_eq!(
-            item_argv(&item, "foot").unwrap(),
-            ["foot", "-e", "sh", "-c", "'htop' '--tree'"]
-        );
+        let item =
+            Item { display: "Htop".into(), exec: Some("htop --tree".into()), terminal: true, ..Default::default() };
+        assert_eq!(item_argv(&item, "foot").unwrap(), ["foot", "-e", "sh", "-c", "'htop' '--tree'"]);
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
     }
 
@@ -588,14 +517,8 @@ mod tests {
         let items = load_from_dirs(&[high, low], &fr());
         fs::remove_dir_all(&base).unwrap();
 
-        let mut found: Vec<_> = items
-            .iter()
-            .map(|i| (i.display.as_str(), i.desktop_id.as_deref().unwrap()))
-            .collect();
+        let mut found: Vec<_> = items.iter().map(|i| (i.display.as_str(), i.desktop_id.as_deref().unwrap())).collect();
         found.sort();
-        assert_eq!(
-            found,
-            [("Haute", "app.desktop"), ("Outil", "sub-tool.desktop")]
-        );
+        assert_eq!(found, [("Haute", "app.desktop"), ("Outil", "sub-tool.desktop")]);
     }
 }

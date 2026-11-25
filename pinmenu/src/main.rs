@@ -62,10 +62,7 @@ fn run() -> Result<u8, String> {
         }
         Err(e) => {
             // Mieux vaut un menu en double qu'aucun menu du tout.
-            eprintln!(
-                "{NAME}: verrou {} indisponible ({e}), on continue",
-                lock_path.display()
-            );
+            eprintln!("{NAME}: verrou {} indisponible ({e}), on continue", lock_path.display());
             None
         }
     };

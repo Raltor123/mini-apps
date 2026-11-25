@@ -31,12 +31,7 @@ pub struct InstanceLock {
 
 /// Prend le verrou. `Ok(None)` si une autre instance le détient déjà.
 pub fn try_lock(path: &Path) -> io::Result<Option<InstanceLock>> {
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(path)?;
+    let file = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(InstanceLock { _file: file })),
         Err(TryLockError::WouldBlock) => Ok(None),

@@ -170,8 +170,7 @@ fn drm_clients(pid: i32) -> Vec<DrmClient> {
             continue;
         }
         let fd = e.file_name();
-        let Ok(info) = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.to_string_lossy()))
-        else {
+        let Ok(info) = std::fs::read_to_string(format!("/proc/{pid}/fdinfo/{}", fd.to_string_lossy())) else {
             continue;
         };
         let mut c = DrmClient { pdev: String::new(), id: u64::MAX, engines: HashMap::new(), vram: 0 };
@@ -212,10 +211,8 @@ impl ProcScanner {
         let uptime: f64 = util::read_str("/proc/uptime")
             .and_then(|s| s.split_whitespace().next().and_then(|v| v.parse().ok()))
             .unwrap_or(0.0);
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0);
+        let now =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
         ProcScanner {
             prev: HashMap::new(),
             last: None,
@@ -322,9 +319,7 @@ impl ProcScanner {
 
         let mut cmdline = String::new();
         let mut name = comm.clone();
-        if !kernel
-            && let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline"))
-        {
+        if !kernel && let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) {
             let args: Vec<String> = raw
                 .split(|b| *b == 0)
                 .filter(|a| !a.is_empty())
@@ -352,19 +347,7 @@ impl ProcScanner {
             }
         }
 
-        let p = Proc {
-            pid,
-            ppid,
-            uid,
-            user,
-            name,
-            cmdline,
-            state,
-            threads,
-            kernel,
-            mem,
-            ..Default::default()
-        };
+        let p = Proc { pid, ppid, uid, user, name, cmdline, state, threads, kernel, mem, ..Default::default() };
         Some((p, utime + stime, start))
     }
 
@@ -453,16 +436,17 @@ impl ProcScanner {
             } else if let Some(ws) = win_by_pid.get(&root) {
                 let w = ws[0];
                 let pretty = self.desktop.name_for(&w.app_id).map(str::to_owned);
-                let name = match pretty {
-                    Some(n) => n,
-                    None if w.app_id.is_empty() || w.app_id.to_lowercase().ends_with(".exe") => {
-                        if w.title.is_empty() { p.name.clone() } else { w.title.clone() }
-                    }
-                    None => self.desktop.name_for(&p.name).map(str::to_owned).unwrap_or_else(|| {
-                        let mut c = w.app_id.rsplit('.').next().unwrap_or(&w.app_id).chars();
-                        c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-                    }),
-                };
+                let name =
+                    match pretty {
+                        Some(n) => n,
+                        None if w.app_id.is_empty() || w.app_id.to_lowercase().ends_with(".exe") => {
+                            if w.title.is_empty() { p.name.clone() } else { w.title.clone() }
+                        }
+                        None => self.desktop.name_for(&p.name).map(str::to_owned).unwrap_or_else(|| {
+                            let mut c = w.app_id.rsplit('.').next().unwrap_or(&w.app_id).chars();
+                            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+                        }),
+                    };
                 let titles: Vec<&str> = ws.iter().map(|w| w.title.as_str()).filter(|t| *t != name).collect();
                 let mut sub = titles.join(" · ");
                 if ws.len() > 1 {
@@ -526,9 +510,8 @@ impl ProcScanner {
             let p = &procs[&root];
             let cat = self.category_of(p);
             let mut pids = Vec::new();
-            let stop = |c: i32| {
-                procs.get(&c).is_none_or(|cp| is_hub(cp) || self.category_of(cp) != cat || is_app_root(c))
-            };
+            let stop =
+                |c: i32| procs.get(&c).is_none_or(|cp| is_hub(cp) || self.category_of(cp) != cat || is_app_root(c));
             if is_hub(p) {
                 assigned.insert(root);
                 pids.push((root, 0));
@@ -536,11 +519,8 @@ impl ProcScanner {
                 collect(root, 0, &children, &stop, &mut assigned, &mut pids);
             }
             let cg = read_cgroup(root);
-            let unit = cg
-                .rsplit('/')
-                .find(|s| s.ends_with(".service") || s.ends_with(".scope"))
-                .unwrap_or("")
-                .to_owned();
+            let unit =
+                cg.rsplit('/').find(|s| s.ends_with(".service") || s.ends_with(".scope")).unwrap_or("").to_owned();
             let name = self.desktop.name_for(&p.name).map(str::to_owned).unwrap_or_else(|| p.name.clone());
             groups.push(make_group(cat, root, name, unit, pids, procs));
         }
@@ -610,11 +590,8 @@ pub fn read_cgroup(pid: i32) -> String {
 fn scope_app_name(leaf: &str) -> String {
     let s = leaf.trim_start_matches("app-").trim_end_matches(".scope");
     let s = s.rsplit_once('-').filter(|(_, n)| n.chars().all(|c| c.is_ascii_digit())).map(|(a, _)| a).unwrap_or(s);
-    let s = s
-        .strip_prefix("gnome-")
-        .or_else(|| s.strip_prefix("kde-"))
-        .or_else(|| s.strip_prefix("flatpak-"))
-        .unwrap_or(s);
+    let s =
+        s.strip_prefix("gnome-").or_else(|| s.strip_prefix("kde-")).or_else(|| s.strip_prefix("flatpak-")).unwrap_or(s);
     s.replace("\\x2d", "-")
 }
 
@@ -636,11 +613,7 @@ pub fn send_signal(pids: &[i32], sig: i32) -> Result<(), (Vec<i32>, String)> {
             }
         }
     }
-    if denied.is_empty() && last_err.is_empty() {
-        Ok(())
-    } else {
-        Err((denied, last_err))
-    }
+    if denied.is_empty() && last_err.is_empty() { Ok(()) } else { Err((denied, last_err)) }
 }
 
 /// Réessaie avec pkexec (fenêtre d'authentification polkit).

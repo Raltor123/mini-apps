@@ -19,9 +19,5 @@ fn main() -> eframe::Result {
             .with_min_inner_size([800.0, 500.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "Cartoctet",
-        options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)))),
-    )
+    eframe::run_native("Cartoctet", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)))))
 }

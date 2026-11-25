@@ -6,8 +6,8 @@ use crate::tree::{Metric, NO_NODE, NodeId, SortKey, Tree, assign_ext_colors};
 use crate::treemap::{self, ItemKind};
 use crate::util::{format_count, format_size, format_time, percent};
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Key, Layout, Modifiers, RichText, Sense, Shape,
-    Stroke, StrokeKind, Ui, pos2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Key, Layout, Modifiers, RichText, Sense, Shape, Stroke,
+    StrokeKind, Ui, pos2,
 };
 use egui_extras::{Column, TableBuilder};
 use rayon::prelude::*;
@@ -29,7 +29,11 @@ enum Tab {
 /// Actions déclenchées depuis l'interface, appliquées après le rendu.
 enum Action {
     /// Clic sur un élément, avec Ctrl / Maj pour la sélection multiple.
-    Click { id: NodeId, mods: Modifiers, list: ListKind },
+    Click {
+        id: NodeId,
+        mods: Modifiers,
+        list: ListKind,
+    },
     /// Clic droit : ne change la sélection que si l'élément n'en fait pas partie.
     RightClick(NodeId),
     SelectAll(ListKind),
@@ -123,9 +127,8 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
-        let path = initial
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("/"));
+        let path =
+            initial.or_else(|| std::env::var_os("HOME").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("/"));
         let mut app = Self::blank(path);
         app.start_scan(&cc.egui_ctx);
         app
@@ -456,8 +459,7 @@ impl App {
             }
             Action::AskRemove(id) => {
                 if let Some(tree) = &self.tree {
-                    let ids: Vec<NodeId> =
-                        self.selection_for(id).into_iter().filter(|&i| i != Tree::ROOT).collect();
+                    let ids: Vec<NodeId> = self.selection_for(id).into_iter().filter(|&i| i != Tree::ROOT).collect();
                     let targets = Self::without_nested(tree, &ids);
                     if !targets.is_empty() {
                         self.confirm_remove = Some(targets);
@@ -562,26 +564,21 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Dossier :");
             let current = self.path_input.clone();
-            egui::ComboBox::from_id_salt("mounts")
-                .selected_text("Disques")
-                .width(90.0)
-                .show_ui(ui, |ui| {
-                    for m in &self.mounts {
-                        let space = mounts::disk_space(&m.mount_point)
-                            .map(|d| format!("  ({} / {})", format_size(d.used()), format_size(d.total)))
-                            .unwrap_or_default();
-                        let label = format!("{}  [{}]{}", m.mount_point.display(), m.fs_type, space);
-                        let p = m.mount_point.to_string_lossy().into_owned();
-                        if ui.selectable_label(current == p, label).clicked() {
-                            self.path_input = p;
-                            self.disk = mounts::disk_space(&m.mount_point);
-                        }
+            egui::ComboBox::from_id_salt("mounts").selected_text("Disques").width(90.0).show_ui(ui, |ui| {
+                for m in &self.mounts {
+                    let space = mounts::disk_space(&m.mount_point)
+                        .map(|d| format!("  ({} / {})", format_size(d.used()), format_size(d.total)))
+                        .unwrap_or_default();
+                    let label = format!("{}  [{}]{}", m.mount_point.display(), m.fs_type, space);
+                    let p = m.mount_point.to_string_lossy().into_owned();
+                    if ui.selectable_label(current == p, label).clicked() {
+                        self.path_input = p;
+                        self.disk = mounts::disk_space(&m.mount_point);
                     }
-                });
+                }
+            });
             let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.path_input)
-                    .desired_width(320.0)
-                    .hint_text("/chemin/à/analyser"),
+                egui::TextEdit::singleline(&mut self.path_input).desired_width(320.0).hint_text("/chemin/à/analyser"),
             );
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if ui.button("📂 Parcourir…").clicked()
@@ -595,11 +592,10 @@ impl App {
                 self.path_input = dir.to_string_lossy().into_owned();
                 self.disk = mounts::disk_space(&dir);
             }
-            ui.checkbox(&mut self.cross_mounts, "Traverser les autres disques montés")
-                .on_hover_text(
-                    "Inclure les points de montage d'autres périphériques situés sous ce dossier.\n\
+            ui.checkbox(&mut self.cross_mounts, "Traverser les autres disques montés").on_hover_text(
+                "Inclure les points de montage d'autres périphériques situés sous ce dossier.\n\
                      Les systèmes virtuels (/proc, /sys, tmpfs…) et réseau sont toujours ignorés.",
-                );
+            );
             if scanning {
                 if ui.button("⏹ Arrêter").clicked()
                     && let Some(s) = &self.scan
@@ -724,10 +720,8 @@ impl App {
                 && !info.excluded.is_empty()
             {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let list: Vec<String> =
-                        info.excluded.iter().map(|p| p.display().to_string()).collect();
-                    ui.weak(format!("{} point(s) de montage ignoré(s)", list.len()))
-                        .on_hover_text(list.join("\n"));
+                    let list: Vec<String> = info.excluded.iter().map(|p| p.display().to_string()).collect();
+                    ui.weak(format!("{} point(s) de montage ignoré(s)", list.len())).on_hover_text(list.join("\n"));
                 });
             }
         });
@@ -850,18 +844,13 @@ impl App {
     fn files_table(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
             ui.label("Filtrer :");
-            if ui
-                .add(egui::TextEdit::singleline(&mut self.file_filter).hint_text("nom de fichier…"))
-                .changed()
-            {
+            if ui.add(egui::TextEdit::singleline(&mut self.file_filter).hint_text("nom de fichier…")).changed() {
                 self.file_list_dirty = true;
             }
             ui.weak(format!("{} fichier(s)", format_count(self.file_list.len() as u64)));
         });
         // Pendant l'analyse, la liste n'est reconstruite qu'une fois par seconde.
-        if self.file_list_dirty
-            && (self.scan.is_none() || self.file_list_built.elapsed() > Duration::from_secs(1))
-        {
+        if self.file_list_dirty && (self.scan.is_none() || self.file_list_built.elapsed() > Duration::from_secs(1)) {
             self.rebuild_file_list();
         }
         let Some(tree) = &self.tree else { return };
@@ -1010,7 +999,8 @@ impl App {
         // Fil d'Ariane du dossier affiché.
         ui.horizontal(|ui| {
             let chain = tree.ancestry(self.treemap_root);
-            if ui.add_enabled(chain.len() > 1, egui::Button::new("⬆").small()).on_hover_text("Dossier parent").clicked() {
+            if ui.add_enabled(chain.len() > 1, egui::Button::new("⬆").small()).on_hover_text("Dossier parent").clicked()
+            {
                 actions.push(Action::Zoom(chain[chain.len() - 2]));
             }
             for (i, &id) in chain.iter().enumerate() {
@@ -1047,7 +1037,13 @@ impl App {
             } else {
                 n.name_str().into_owned()
             };
-            clip.text(header.left_center() + egui::vec2(3.0, 0.0), Align2::LEFT_CENTER, text, font.clone(), Color32::from_gray(225));
+            clip.text(
+                header.left_center() + egui::vec2(3.0, 0.0),
+                Align2::LEFT_CENTER,
+                text,
+                font.clone(),
+                Color32::from_gray(225),
+            );
         }
         self.layout.paint_names(&painter, tree);
 
@@ -1067,7 +1063,12 @@ impl App {
 
         let hovered = resp.hover_pos().and_then(|p| self.layout.hit(p).copied());
         if let Some(item) = hovered {
-            painter.rect_stroke(item.rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_white_alpha(160)), StrokeKind::Inside);
+            painter.rect_stroke(
+                item.rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, Color32::from_white_alpha(160)),
+                StrokeKind::Inside,
+            );
         }
         let mods = ui.input(|i| i.modifiers);
         if resp.clicked()
@@ -1238,9 +1239,11 @@ impl App {
             });
             ui.add_space(4.0);
             ui.label(
-                RichText::new("⚠ « Supprimer définitivement » est irréversible : les fichiers ne passent pas par la corbeille.")
-                    .small()
-                    .color(danger),
+                RichText::new(
+                    "⚠ « Supprimer définitivement » est irréversible : les fichiers ne passent pas par la corbeille.",
+                )
+                .small()
+                .color(danger),
             );
         });
         match decision {
@@ -1257,11 +1260,7 @@ impl App {
 
 /// Supprime un fichier, un lien ou un dossier et tout son contenu (sans suivre les liens).
 fn delete_path(path: &Path) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir_all(path)
-    } else {
-        std::fs::remove_file(path)
-    }
+    if std::fs::symlink_metadata(path)?.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }
 }
 
 impl eframe::App for App {
@@ -1284,10 +1283,7 @@ impl eframe::App for App {
             .default_size(320.0)
             .size_range(120.0..=2000.0)
             .show(ui, |ui| self.treemap_panel(ui, &mut actions));
-        egui::Panel::right("exts")
-            .resizable(true)
-            .default_size(380.0)
-            .show(ui, |ui| self.ext_table(ui));
+        egui::Panel::right("exts").resizable(true).default_size(380.0).show(ui, |ui| self.ext_table(ui));
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Tree, "Arborescence");
@@ -1304,11 +1300,8 @@ impl eframe::App for App {
         let changed = !actions.is_empty();
         for action in actions {
             if let (Action::CopyPaths(id), Some(tree)) = (&action, &self.tree) {
-                let paths: Vec<String> = self
-                    .selection_for(*id)
-                    .into_iter()
-                    .map(|i| tree.path(i).to_string_lossy().into_owned())
-                    .collect();
+                let paths: Vec<String> =
+                    self.selection_for(*id).into_iter().map(|i| tree.path(i).to_string_lossy().into_owned()).collect();
                 ctx.copy_text(paths.join("\n"));
             }
             self.apply(action);
@@ -1347,7 +1340,8 @@ fn context_menu(ui: &mut Ui, tree: &Tree, id: NodeId, count: usize, actions: &mu
     }
     if id != Tree::ROOT || count > 1 {
         ui.separator();
-        let label = if count > 1 { format!("🗑 Supprimer les {count} éléments…") } else { "🗑 Supprimer…".into() };
+        let label =
+            if count > 1 { format!("🗑 Supprimer les {count} éléments…") } else { "🗑 Supprimer…".into() };
         if ui.button(label).on_hover_text("Suppr").clicked() {
             actions.push(Action::AskRemove(id));
             ui.close();
@@ -1370,9 +1364,16 @@ fn percent_bar(ui: &mut Ui, pct: f32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT - 3.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(2), Color32::from_gray(45));
-    let fill = egui::Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * (pct / 100.0).clamp(0.0, 1.0), rect.max.y));
+    let fill =
+        egui::Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * (pct / 100.0).clamp(0.0, 1.0), rect.max.y));
     painter.rect_filled(fill, CornerRadius::same(2), Color32::from_rgb(75, 110, 160));
-    painter.text(rect.right_center() - egui::vec2(4.0, 0.0), Align2::RIGHT_CENTER, format!("{pct:.1} %"), FontId::proportional(12.0), Color32::from_gray(230));
+    painter.text(
+        rect.right_center() - egui::vec2(4.0, 0.0),
+        Align2::RIGHT_CENTER,
+        format!("{pct:.1} %"),
+        FontId::proportional(12.0),
+        Color32::from_gray(230),
+    );
 }
 
 #[cfg(test)]

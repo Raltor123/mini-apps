@@ -72,11 +72,7 @@ fn walk(node: &serde_json::Value, out: &mut Vec<Window>) {
             .map(str::to_owned)
             .or_else(|| node["window_properties"]["class"].as_str().map(str::to_owned))
             .unwrap_or_default();
-        out.push(Window {
-            pid: pid as i32,
-            app_id,
-            title: node["name"].as_str().unwrap_or("").to_owned(),
-        });
+        out.push(Window { pid: pid as i32, app_id, title: node["name"].as_str().unwrap_or("").to_owned() });
     }
     for key in ["nodes", "floating_nodes"] {
         if let Some(children) = node[key].as_array() {

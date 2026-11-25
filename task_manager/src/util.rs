@@ -20,11 +20,7 @@ pub fn fmt_bytes(b: f64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 || v >= 100.0 {
-        format!("{v:.0} {}", UNITS[i])
-    } else {
-        format!("{v:.1} {}", UNITS[i])
-    }
+    if i == 0 || v >= 100.0 { format!("{v:.0} {}", UNITS[i]) } else { format!("{v:.1} {}", UNITS[i]) }
 }
 
 pub fn fmt_rate(b: f64) -> String {
@@ -49,19 +45,11 @@ pub fn fmt_duration(secs: u64) -> String {
     let h = (secs % 86400) / 3600;
     let m = (secs % 3600) / 60;
     let s = secs % 60;
-    if d > 0 {
-        format!("{d}:{h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{h}:{m:02}:{s:02}")
-    }
+    if d > 0 { format!("{d}:{h:02}:{m:02}:{s:02}") } else { format!("{h}:{m:02}:{s:02}") }
 }
 
 pub fn fmt_mhz(mhz: f64) -> String {
-    if mhz >= 1000.0 {
-        format!("{:.2} GHz", mhz / 1000.0)
-    } else {
-        format!("{mhz:.0} MHz")
-    }
+    if mhz >= 1000.0 { format!("{:.2} GHz", mhz / 1000.0) } else { format!("{mhz:.0} MHz") }
 }
 
 pub fn clk_tck() -> f64 {

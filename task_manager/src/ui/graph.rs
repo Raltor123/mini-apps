@@ -27,7 +27,14 @@ impl<'a> Series<'a> {
 }
 
 /// Dessine un graphique ; `max` = valeur correspondant au haut du cadre.
-pub fn graph(ui: &mut egui::Ui, size: Vec2, series: &[Series], max: f32, grid: bool, label: Option<&str>) -> egui::Response {
+pub fn graph(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    series: &[Series],
+    max: f32,
+    grid: bool,
+    label: Option<&str>,
+) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     paint_graph(ui, rect, series, max, grid, label);
     resp

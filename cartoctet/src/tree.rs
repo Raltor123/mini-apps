@@ -139,8 +139,7 @@ impl Tree {
 
     /// Trie les enfants de chaque dossier selon `key`.
     pub fn sort_children(&mut self, key: SortKey, descending: bool) {
-        let mut all: Vec<Vec<NodeId>> =
-            self.nodes.iter_mut().map(|n| std::mem::take(&mut n.children)).collect();
+        let mut all: Vec<Vec<NodeId>> = self.nodes.iter_mut().map(|n| std::mem::take(&mut n.children)).collect();
         let nodes = &self.nodes;
         all.par_iter_mut().for_each(|children| {
             children.sort_by(|&a, &b| compare(nodes, a, b, key, descending));
@@ -273,11 +272,7 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
         4 => (x, 0.0, c),
         _ => (c, 0.0, x),
     };
-    [
-        ((r + m) * 255.0) as u8,
-        ((g + m) * 255.0) as u8,
-        ((b + m) * 255.0) as u8,
-    ]
+    [((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8]
 }
 
 /// Attribue les couleurs selon le rang de chaque extension (la plus volumineuse
@@ -324,13 +319,7 @@ mod tests {
         sub.ext = NO_EXT;
         Tree {
             nodes: vec![root, sub, leaf("a.txt", 0, 10), leaf("b.txt", 1, 20)],
-            exts: vec![ExtStat {
-                name: ".txt".into(),
-                size: 30,
-                alloc: 30,
-                count: 2,
-                color: [0; 3],
-            }],
+            exts: vec![ExtStat { name: ".txt".into(), size: 30, alloc: 30, count: 2, color: [0; 3] }],
             root_path: PathBuf::from("/r"),
             generation: 0,
         }

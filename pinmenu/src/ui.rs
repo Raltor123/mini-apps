@@ -52,9 +52,7 @@ pub struct Ui {
 /// Lettre ASCII minuscule correspondant à `sym`, quelle que soit la casse
 /// (Ctrl+Maj+N doit se comporter comme Ctrl+N).
 fn letter(sym: Keysym) -> Option<char> {
-    char::from_u32(sym.raw())
-        .filter(char::is_ascii_alphabetic)
-        .map(|c| c.to_ascii_lowercase())
+    char::from_u32(sym.raw()).filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_lowercase())
 }
 
 impl Ui {
@@ -210,10 +208,7 @@ impl Ui {
 
         if !key.ctrl
             && !key.alt
-            && let Some(t) = key
-                .text
-                .as_deref()
-                .filter(|t| t.chars().all(|c| !c.is_control()))
+            && let Some(t) = key.text.as_deref().filter(|t| t.chars().all(|c| !c.is_control()))
             && !t.is_empty()
         {
             self.query.insert_str(cursor, t);
@@ -237,22 +232,13 @@ mod tests {
     impl Harness {
         fn new(names: &[&str], lines: u32) -> Self {
             let items: Vec<Item> = names.iter().map(|n| Item::plain(n)).collect();
-            let cfg = Config {
-                lines,
-                ..Config::default()
-            };
+            let cfg = Config { lines, ..Config::default() };
             let ui = Ui::new(&items, &cfg);
             Harness { items, cfg, ui }
         }
 
         fn press(&mut self, sym: Keysym, ctrl: bool, alt: bool, shift: bool) -> Action {
-            let key = KeyInput {
-                sym,
-                text: None,
-                ctrl,
-                alt,
-                shift,
-            };
+            let key = KeyInput { sym, text: None, ctrl, alt, shift };
             self.ui.handle_key(&key, &self.items, &self.cfg)
         }
 
@@ -278,11 +264,7 @@ mod tests {
         }
 
         fn shown(&self) -> Vec<&str> {
-            self.ui
-                .matches
-                .iter()
-                .map(|&i| self.items[i].display.as_str())
-                .collect()
+            self.ui.matches.iter().map(|&i| self.items[i].display.as_str()).collect()
         }
     }
 
@@ -346,39 +328,18 @@ mod tests {
     fn accept_variants() {
         let mut h = Harness::new(&["alpha", "beta"], 8);
         h.key(Keysym::Down);
-        assert_eq!(
-            h.key(Keysym::Return),
-            Action::Accept {
-                item: Some(1),
-                close: true
-            }
-        );
+        assert_eq!(h.key(Keysym::Return), Action::Accept { item: Some(1), close: true });
 
         h.typ("bet");
-        assert_eq!(
-            h.ctrl(Keysym::Return),
-            Action::Accept {
-                item: Some(1),
-                close: false
-            }
-        );
+        assert_eq!(h.ctrl(Keysym::Return), Action::Accept { item: Some(1), close: false });
         assert_eq!(h.ui.query, "");
 
         h.typ("ls -l");
-        assert_eq!(
-            h.press(Keysym::Return, false, false, true),
-            Action::AcceptRaw("ls -l".into())
-        );
+        assert_eq!(h.press(Keysym::Return, false, false, true), Action::AcceptRaw("ls -l".into()));
 
         h.ctrl(Keysym::u);
         h.typ("zzz");
-        assert_eq!(
-            h.key(Keysym::KP_Enter),
-            Action::Accept {
-                item: None,
-                close: true
-            }
-        );
+        assert_eq!(h.key(Keysym::KP_Enter), Action::Accept { item: None, close: true });
         assert_eq!(h.key(Keysym::Escape), Action::Cancel);
         assert_eq!(h.ctrl(Keysym::g), Action::Cancel);
     }
@@ -405,11 +366,7 @@ mod tests {
             shift: false,
         };
         assert_eq!(h.ui.handle_key(&key, &h.items, &h.cfg), Action::Cancel);
-        let key = KeyInput {
-            sym: Keysym::NoSymbol,
-            text: Some("\u{7f}".into()),
-            ..key
-        };
+        let key = KeyInput { sym: Keysym::NoSymbol, text: Some("\u{7f}".into()), ..key };
         assert_eq!(h.ui.handle_key(&key, &h.items, &h.cfg), Action::None);
     }
 }

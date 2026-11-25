@@ -15,12 +15,7 @@ impl PinList {
     /// Ajoute chaque nom d'une liste séparée par des virgules, en dernière
     /// priorité. Les noms vides sont ignorés.
     pub fn add_list(&mut self, list: &str) {
-        self.patterns.extend(
-            list.split(',')
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(fold),
-        );
+        self.patterns.extend(list.split(',').map(str::trim).filter(|n| !n.is_empty()).map(fold));
     }
 
     /// Rang du premier motif qui désigne `item` : son nom affiché, ou son
@@ -30,9 +25,7 @@ impl PinList {
         let id = item.desktop_id.as_deref().map(fold);
         let id_short = id.as_deref().and_then(|i| i.strip_suffix(".desktop"));
         self.patterns.iter().position(|p| {
-            *p == item.display_folded
-                || Some(p.as_str()) == id.as_deref()
-                || Some(p.as_str()) == id_short
+            *p == item.display_folded || Some(p.as_str()) == id.as_deref() || Some(p.as_str()) == id_short
         })
     }
 
@@ -49,10 +42,7 @@ mod tests {
     use super::*;
 
     fn app(name: &str, id: &str) -> Item {
-        Item {
-            desktop_id: Some(id.into()),
-            ..Item::plain(name)
-        }
+        Item { desktop_id: Some(id.into()), ..Item::plain(name) }
     }
 
     #[test]
@@ -61,10 +51,7 @@ mod tests {
         pins.add_list(" Discord , org.mozilla.firefox.desktop,,kitty");
         pins.add_list("Éditeur");
         assert_eq!(pins.find(&app("Discord", "discord.desktop")), Some(0));
-        assert_eq!(
-            pins.find(&app("Navigateur", "org.mozilla.firefox.desktop")),
-            Some(1)
-        );
+        assert_eq!(pins.find(&app("Navigateur", "org.mozilla.firefox.desktop")), Some(1));
         assert_eq!(pins.find(&app("Terminal", "KITTY.desktop")), Some(2));
         assert_eq!(pins.find(&app("editeur", "x.desktop")), Some(3));
         assert_eq!(pins.find(&app("Disco", "disco.desktop")), None);

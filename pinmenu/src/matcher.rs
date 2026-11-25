@@ -87,11 +87,8 @@ pub fn filter(items: &[Item], query: &str, case_sensitive: bool) -> Vec<usize> {
         &folded
     };
 
-    let mut scored: Vec<(usize, i64)> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(i, it)| Some((i, item_score(it, query, case_sensitive)?)))
-        .collect();
+    let mut scored: Vec<(usize, i64)> =
+        items.iter().enumerate().filter_map(|(i, it)| Some((i, item_score(it, query, case_sensitive)?))).collect();
 
     scored.sort_by(|&(a, sa), &(b, sb)| {
         let (a, b) = (&items[a], &items[b]);
@@ -101,9 +98,7 @@ pub fn filter(items: &[Item], query: &str, case_sensitive: bool) -> Vec<usize> {
             (None, Some(_)) => Ordering::Greater,
             (None, None) => Ordering::Equal,
         };
-        by_pin
-            .then(sb.cmp(&sa))
-            .then_with(|| a.display_folded.cmp(&b.display_folded))
+        by_pin.then(sb.cmp(&sa)).then_with(|| a.display_folded.cmp(&b.display_folded))
     });
 
     scored.into_iter().map(|(i, _)| i).collect()
@@ -137,10 +132,7 @@ mod tests {
     #[test]
     fn empty_query_keeps_all_sorted_alphabetically() {
         let it = items(&["Zed", "alpha", "Beta"]);
-        assert_eq!(
-            names(&it, &filter(&it, "", false)),
-            ["alpha", "Beta", "Zed"]
-        );
+        assert_eq!(names(&it, &filter(&it, "", false)), ["alpha", "Beta", "Zed"]);
     }
 
     #[test]
@@ -150,10 +142,7 @@ mod tests {
         pins.add_list("kitty, Discord");
         pins.apply(&mut it);
 
-        assert_eq!(
-            names(&it, &filter(&it, "", false)),
-            ["kitty", "Discord", "Deezer", "Disks", "Firefox"]
-        );
+        assert_eq!(names(&it, &filter(&it, "", false)), ["kitty", "Discord", "Deezer", "Disks", "Firefox"]);
         // « dis » : Discord épinglé passe devant Disks, et kitty (qui ne
         // correspond pas) disparaît.
         assert_eq!(names(&it, &filter(&it, "dis", false)), ["Discord", "Disks"]);
@@ -171,13 +160,7 @@ mod tests {
         let mut it = items(&["Navigateur Web Firefox", "Webcam"]);
         it[0].search_extra = Some("Internet WWW".into());
         it[0].search_extra_folded = Some("internet www".into());
-        assert_eq!(
-            names(&it, &filter(&it, "internet", false)),
-            ["Navigateur Web Firefox"]
-        );
-        assert_eq!(
-            names(&it, &filter(&it, "web", false)),
-            ["Webcam", "Navigateur Web Firefox"]
-        );
+        assert_eq!(names(&it, &filter(&it, "internet", false)), ["Navigateur Web Firefox"]);
+        assert_eq!(names(&it, &filter(&it, "web", false)), ["Webcam", "Navigateur Web Firefox"]);
     }
 }
