@@ -7,5 +7,5 @@ Exec=@BINDIR@/cartoctet %f
 Icon=cartoctet
 Terminal=false
 Categories=System;Filesystem;
-Keywords=disk;usage;space;treemap;wiztree;disque;espace;cartoctet;
+Keywords=disk;usage;space;treemap;wiztree;disque;espace;
 StartupWMClass=cartoctet
