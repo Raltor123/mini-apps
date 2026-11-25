@@ -6,11 +6,12 @@ use crate::tree::{Metric, NO_NODE, NodeId, SortKey, Tree};
 use crate::treemap::{self, ItemKind};
 use crate::util::{format_count, format_size, format_time, percent};
 use eframe::egui::{
-    self, Align, Align2, Color32, CornerRadius, FontId, Key, Layout, RichText, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Key, Layout, Modifiers, RichText, Sense, Shape,
+    Stroke, StrokeKind, Ui, pos2,
 };
 use egui_extras::{Column, TableBuilder};
 use rayon::prelude::*;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -25,14 +26,39 @@ enum Tab {
 
 /// Actions déclenchées depuis l'interface, appliquées après le rendu.
 enum Action {
-    Select(NodeId),
+    /// Clic sur un élément, avec Ctrl / Maj pour la sélection multiple.
+    Click { id: NodeId, mods: Modifiers, list: ListKind },
+    /// Clic droit : ne change la sélection que si l'élément n'en fait pas partie.
+    RightClick(NodeId),
+    SelectAll(ListKind),
+    ClearSelection,
+    ScrollToSelected,
     Reveal(NodeId),
     Toggle(NodeId),
     Zoom(NodeId),
     Open(PathBuf),
-    Copy(String),
+    /// Copie le chemin de l'élément, ou de toute la sélection s'il en fait partie.
+    CopyPaths(NodeId),
+    /// Demande la mise à la corbeille de l'élément, ou de toute la sélection s'il en fait partie.
     AskTrash(NodeId),
     Sort(SortKey),
+}
+
+/// Liste dans laquelle un clic a eu lieu (pour la sélection par plage avec Maj).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListKind {
+    Tree,
+    Files,
+    Map,
+}
+
+/// Résumé de la sélection, recalculé uniquement quand elle change.
+#[derive(Default)]
+struct SelectionSummary {
+    count: usize,
+    files: u64,
+    size: u64,
+    alloc: u64,
 }
 
 struct ScanInfo {
@@ -54,7 +80,13 @@ pub struct App {
     tree: Option<Tree>,
     metric: Metric,
     sort: (SortKey, bool),
+    /// Élément actif (curseur clavier, contour blanc dans la carte).
     selected: Option<NodeId>,
+    /// Ensemble des éléments sélectionnés (contient toujours `selected`).
+    multi: HashSet<NodeId>,
+    /// Point de départ d'une sélection par plage (Maj + clic).
+    anchor: Option<NodeId>,
+    summary: SelectionSummary,
     expanded: Vec<bool>,
     rows: Vec<(NodeId, u16)>,
     rows_dirty: bool,
@@ -69,18 +101,26 @@ pub struct App {
     file_list: Vec<NodeId>,
     file_list_dirty: bool,
 
-    confirm_trash: Option<NodeId>,
+    confirm_trash: Option<Vec<NodeId>>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
-        let mounts = mounts::user_mounts(&mounts::read_mounts());
         let path = initial
             .clone()
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("/"));
-        let mut app = Self {
+        let mut app = Self::blank(path);
+        if initial.is_some() {
+            app.start_scan(&cc.egui_ctx);
+        }
+        app
+    }
+
+    fn blank(path: PathBuf) -> Self {
+        let mounts = mounts::user_mounts(&mounts::read_mounts());
+        Self {
             mounts,
             path_input: path.to_string_lossy().into_owned(),
             cross_mounts: false,
@@ -92,6 +132,9 @@ impl App {
             metric: Metric::Alloc,
             sort: (SortKey::Alloc, true),
             selected: None,
+            multi: HashSet::new(),
+            anchor: None,
+            summary: SelectionSummary::default(),
             expanded: Vec::new(),
             rows: Vec::new(),
             rows_dirty: true,
@@ -104,11 +147,7 @@ impl App {
             file_list: Vec::new(),
             file_list_dirty: true,
             confirm_trash: None,
-        };
-        if initial.is_some() {
-            app.start_scan(&cc.egui_ctx);
         }
-        app
     }
 
     fn start_scan(&mut self, ctx: &egui::Context) {
@@ -131,11 +170,10 @@ impl App {
                 }
                 self.expanded = vec![false; tree.nodes.len()];
                 self.expanded[Tree::ROOT as usize] = true;
-                // Déplie automatiquement le plus gros enfant s'il est seul à dominer.
                 self.disk = mounts::disk_space(&tree.root_path);
                 self.path_input = tree.root_path.to_string_lossy().into_owned();
                 self.tree = Some(tree);
-                self.selected = Some(Tree::ROOT);
+                self.select_single(Tree::ROOT);
                 self.treemap_root = Tree::ROOT;
                 self.ext_selected = None;
                 self.rows_dirty = true;
@@ -206,14 +244,118 @@ impl App {
                 self.expanded[a as usize] = true;
             }
         }
-        self.selected = Some(id);
+        self.select_single(id);
         self.rows_dirty = true;
         self.scroll_to_selected = true;
     }
 
+    fn select_single(&mut self, id: NodeId) {
+        self.multi.clear();
+        self.multi.insert(id);
+        self.selected = Some(id);
+        self.anchor = Some(id);
+    }
+
+    /// Identifiants de la liste visible, dans l'ordre d'affichage.
+    fn list_ids(&self, list: ListKind) -> Vec<NodeId> {
+        match list {
+            ListKind::Tree => self.rows.iter().map(|r| r.0).collect(),
+            ListKind::Files => self.file_list.clone(),
+            ListKind::Map => Vec::new(),
+        }
+    }
+
+    fn click(&mut self, id: NodeId, mods: Modifiers, list: ListKind) {
+        if mods.shift
+            && let Some(anchor) = self.anchor
+        {
+            let ids = self.list_ids(list);
+            let a = ids.iter().position(|&x| x == anchor);
+            let b = ids.iter().position(|&x| x == id);
+            if let (Some(a), Some(b)) = (a, b) {
+                if !mods.command {
+                    self.multi.clear();
+                }
+                self.multi.extend(ids[a.min(b)..=a.max(b)].iter().copied());
+                self.selected = Some(id);
+                return;
+            }
+        }
+        if mods.command || mods.shift {
+            if !self.multi.insert(id) {
+                self.multi.remove(&id);
+            }
+            self.selected = Some(id);
+            self.anchor = Some(id);
+        } else {
+            self.select_single(id);
+        }
+    }
+
+    /// L'élément seul, ou toute la sélection s'il en fait partie (triée dans l'ordre de l'arbre).
+    fn selection_for(&self, id: NodeId) -> Vec<NodeId> {
+        if self.multi.contains(&id) {
+            let mut v: Vec<NodeId> = self.multi.iter().copied().collect();
+            v.sort_unstable();
+            v
+        } else {
+            vec![id]
+        }
+    }
+
+    /// Retire les éléments contenus dans un autre élément de la liste
+    /// (inutile de supprimer un fichier si son dossier l'est déjà).
+    fn without_nested(tree: &Tree, ids: &[NodeId]) -> Vec<NodeId> {
+        let set: HashSet<NodeId> = ids.iter().copied().collect();
+        ids.iter()
+            .copied()
+            .filter(|&id| {
+                let mut p = tree.node(id).parent;
+                while p != NO_NODE {
+                    if set.contains(&p) {
+                        return false;
+                    }
+                    p = tree.node(p).parent;
+                }
+                true
+            })
+            .collect()
+    }
+
+    fn update_summary(&mut self) {
+        let Some(tree) = &self.tree else { return };
+        let ids: Vec<NodeId> = self.multi.iter().copied().collect();
+        let top = Self::without_nested(tree, &ids);
+        let mut s = SelectionSummary { count: self.multi.len(), ..Default::default() };
+        for id in top {
+            let n = tree.node(id);
+            s.files += n.files;
+            s.size += n.size;
+            s.alloc += n.alloc;
+        }
+        self.summary = s;
+    }
+
     fn apply(&mut self, action: Action) {
         match action {
-            Action::Select(id) => self.selected = Some(id),
+            Action::Click { id, mods, list } => self.click(id, mods, list),
+            Action::RightClick(id) => {
+                if !self.multi.contains(&id) {
+                    self.select_single(id);
+                }
+            }
+            Action::SelectAll(list) => {
+                self.multi = self.list_ids(list).into_iter().collect();
+                if let Some(s) = self.selected {
+                    self.multi.insert(s);
+                }
+            }
+            Action::ClearSelection => {
+                if let Some(s) = self.selected {
+                    self.select_single(s);
+                }
+            }
+            Action::ScrollToSelected => self.scroll_to_selected = true,
             Action::Reveal(id) => self.reveal(id),
             Action::Toggle(id) => {
                 let e = &mut self.expanded[id as usize];
@@ -231,8 +373,17 @@ impl App {
                     self.message = Some(format!("Impossible d'ouvrir {} : {e}", path.display()));
                 }
             }
-            Action::Copy(_) => {}
-            Action::AskTrash(id) => self.confirm_trash = Some(id),
+            Action::CopyPaths(_) => {}
+            Action::AskTrash(id) => {
+                if let Some(tree) = &self.tree {
+                    let ids: Vec<NodeId> =
+                        self.selection_for(id).into_iter().filter(|&i| i != Tree::ROOT).collect();
+                    let targets = Self::without_nested(tree, &ids);
+                    if !targets.is_empty() {
+                        self.confirm_trash = Some(targets);
+                    }
+                }
+            }
             Action::Sort(key) => {
                 let desc = if self.sort.0 == key { !self.sort.1 } else { key != SortKey::Name };
                 self.sort = (key, desc);
@@ -245,34 +396,65 @@ impl App {
         }
     }
 
-    fn trash(&mut self, id: NodeId) {
+    fn trash(&mut self, ids: Vec<NodeId>) {
         let Some(tree) = &mut self.tree else { return };
-        let path = tree.path(id);
-        let out = std::process::Command::new("gio").arg("trash").arg("--").arg(&path).output();
-        match out {
-            Ok(o) if o.status.success() => {
-                let parent = tree.node(id).parent;
-                tree.detach(id);
-                if self.selected.is_some_and(|s| tree.is_ancestor_or_self(id, s) || s == id) {
-                    self.selected = Some(parent);
+        let paths: Vec<PathBuf> = ids.iter().map(|&id| tree.path(id)).collect();
+        let mut stderr = String::new();
+        for chunk in paths.chunks(256) {
+            match std::process::Command::new("gio").arg("trash").arg("--").args(chunk).output() {
+                Ok(o) => stderr.push_str(&String::from_utf8_lossy(&o.stderr)),
+                Err(e) => {
+                    self.message = Some(format!("Impossible de lancer « gio trash » : {e}"));
+                    return;
                 }
-                if !tree.is_ancestor_or_self(Tree::ROOT, self.treemap_root) {
-                    self.treemap_root = parent;
-                }
-                self.rows_dirty = true;
-                self.file_list_dirty = true;
-                self.disk = mounts::disk_space(&tree.root_path);
-                self.message = Some(format!("{} a été mis à la corbeille", path.display()));
             }
-            Ok(o) => {
-                self.message = Some(format!(
-                    "Échec de la mise à la corbeille de {} : {}",
-                    path.display(),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                ));
-            }
-            Err(e) => self.message = Some(format!("Impossible de lancer « gio trash » : {e}")),
         }
+
+        // Où replacer la sélection et la carte si elles se trouvaient dans un élément supprimé.
+        let fallback = |tree: &Tree, node: NodeId| {
+            ids.iter()
+                .zip(&paths)
+                .find(|(id, p)| tree.is_ancestor_or_self(**id, node) && std::fs::symlink_metadata(p).is_err())
+                .map(|(id, _)| tree.node(*id).parent)
+        };
+        let new_selected = self.selected.and_then(|s| fallback(tree, s));
+        let new_map_root = fallback(tree, self.treemap_root);
+
+        let (mut done, mut failed, mut freed) = (0u64, 0u64, 0u64);
+        for (&id, p) in ids.iter().zip(&paths) {
+            // On vérifie sur le disque plutôt que de se fier au code de retour de gio.
+            if std::fs::symlink_metadata(p).is_err() {
+                freed += tree.node(id).alloc;
+                tree.detach(id);
+                done += 1;
+            } else {
+                failed += 1;
+            }
+        }
+
+        if let Some(s) = new_selected {
+            self.selected = Some(s);
+            self.anchor = Some(s);
+        }
+        if let Some(r) = new_map_root {
+            self.treemap_root = r;
+        }
+        self.multi.retain(|&id| tree.is_ancestor_or_self(Tree::ROOT, id));
+        if self.multi.is_empty()
+            && let Some(s) = self.selected
+        {
+            self.multi.insert(s);
+        }
+        self.rows_dirty = true;
+        self.file_list_dirty = true;
+        self.disk = mounts::disk_space(&tree.root_path);
+        let mut msg = format!("{done} élément(s) mis à la corbeille ({} libérés)", format_size(freed));
+        if failed > 0 {
+            let first = stderr.lines().next().unwrap_or("").trim();
+            msg.push_str(&format!(" — {failed} échec(s) : {first}"));
+        }
+        self.message = Some(msg);
+        self.update_summary();
     }
 
     // ------------------------------------------------------------------ UI
@@ -415,7 +597,18 @@ impl App {
                 ui.label("Aucune analyse");
                 return;
             };
-            if let Some(id) = self.selected {
+            if self.multi.len() > 1 {
+                let s = &self.summary;
+                ui.label(format!(
+                    "{} éléments sélectionnés — Fichiers : {}   Taille : {}   Sur disque : {}",
+                    format_count(s.count as u64),
+                    format_count(s.files),
+                    format_size(s.size),
+                    format_size(s.alloc)
+                ));
+                ui.separator();
+                ui.weak("Ctrl+clic : ajouter/retirer · Maj+clic : plage · Suppr : corbeille · Échap : désélectionner");
+            } else if let Some(id) = self.selected {
                 let n = tree.node(id);
                 ui.label(format!(
                     "Fichiers sélectionnés : {}   Taille : {}   Sur disque : {}",
@@ -455,6 +648,7 @@ impl App {
             return;
         };
         let metric = self.metric;
+        let mods = ui.input(|i| i.modifiers);
         let mut table = TableBuilder::new(ui)
             .id_salt("tree_table")
             .striped(true)
@@ -477,7 +671,7 @@ impl App {
         }
         let rows = &self.rows;
         let expanded = &self.expanded;
-        let selected = self.selected;
+        let multi = &self.multi;
         table
             .header(20.0, |mut h| {
                 h.col(|ui| self.sort_header(ui, "Dossier", SortKey::Name, actions));
@@ -495,7 +689,7 @@ impl App {
                 body.rows(ROW_HEIGHT, rows.len(), |mut row| {
                     let (id, depth) = rows[row.index()];
                     let n = tree.node(id);
-                    row.set_selected(selected == Some(id));
+                    row.set_selected(multi.contains(&id));
                     row.col(|ui| {
                         ui.add_space(f32::from(depth) * 14.0);
                         if n.is_dir && !n.children.is_empty() {
@@ -541,10 +735,13 @@ impl App {
                     let resp = row.response();
                     if resp.double_clicked() && n.is_dir {
                         actions.push(Action::Toggle(id));
-                    } else if resp.clicked() || resp.secondary_clicked() {
-                        actions.push(Action::Select(id));
+                    } else if resp.clicked() {
+                        actions.push(Action::Click { id, mods, list: ListKind::Tree });
+                    } else if resp.secondary_clicked() {
+                        actions.push(Action::RightClick(id));
                     }
-                    resp.context_menu(|ui| context_menu(ui, tree, id, actions));
+                    let count = if multi.contains(&id) { multi.len() } else { 1 };
+                    resp.context_menu(|ui| context_menu(ui, tree, id, count, actions));
                 });
             });
     }
@@ -565,10 +762,18 @@ impl App {
         }
         let Some(tree) = &self.tree else { return };
         let list = &self.file_list;
-        let selected = self.selected;
+        let multi = &self.multi;
+        let mods = ui.input(|i| i.modifiers);
         let metric = self.metric;
         let total = metric.of(tree.node(Tree::ROOT));
-        TableBuilder::new(ui)
+        let mut table = TableBuilder::new(ui);
+        if self.scroll_to_selected {
+            if let Some(idx) = self.selected.and_then(|s| list.iter().position(|&r| r == s)) {
+                table = table.scroll_to_row(idx, Some(Align::Center));
+            }
+            self.scroll_to_selected = false;
+        }
+        table
             .id_salt("files_table")
             .striped(true)
             .resizable(true)
@@ -604,7 +809,7 @@ impl App {
                 body.rows(ROW_HEIGHT, list.len(), |mut row| {
                     let id = list[row.index()];
                     let n = tree.node(id);
-                    row.set_selected(selected == Some(id));
+                    row.set_selected(multi.contains(&id));
                     row.col(|ui| {
                         let c = tree.exts[n.ext as usize].color;
                         swatch(ui, Color32::from_rgb(c[0], c[1], c[2]));
@@ -627,10 +832,13 @@ impl App {
                     if resp.double_clicked() {
                         actions.push(Action::Reveal(id));
                         actions.push(Action::Zoom(n.parent));
-                    } else if resp.clicked() || resp.secondary_clicked() {
-                        actions.push(Action::Select(id));
+                    } else if resp.clicked() {
+                        actions.push(Action::Click { id, mods, list: ListKind::Files });
+                    } else if resp.secondary_clicked() {
+                        actions.push(Action::RightClick(id));
                     }
-                    resp.context_menu(|ui| context_menu(ui, tree, id, actions));
+                    let count = if multi.contains(&id) { multi.len() } else { 1 };
+                    resp.context_menu(|ui| context_menu(ui, tree, id, count, actions));
                 });
             });
     }
@@ -738,6 +946,14 @@ impl App {
             clip.text(header.left_center() + egui::vec2(3.0, 0.0), Align2::LEFT_CENTER, text, font.clone(), Color32::from_gray(225));
         }
 
+        if self.multi.len() > 1 {
+            let stroke = Stroke::new(2.0, Color32::from_rgb(120, 200, 255));
+            for it in &self.layout.items {
+                if it.kind != ItemKind::Rest && self.multi.contains(&it.node) {
+                    painter.rect_stroke(it.rect, CornerRadius::ZERO, stroke, StrokeKind::Inside);
+                }
+            }
+        }
         if let Some(sel) = self.selected
             && let Some(r) = self.layout.rect_of(tree, sel)
         {
@@ -748,10 +964,15 @@ impl App {
         if let Some(item) = hovered {
             painter.rect_stroke(item.rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_white_alpha(160)), StrokeKind::Inside);
         }
+        let mods = ui.input(|i| i.modifiers);
         if resp.clicked()
             && let Some(item) = hovered
         {
-            actions.push(Action::Reveal(item.node));
+            if mods.command || mods.shift {
+                actions.push(Action::Click { id: item.node, mods, list: ListKind::Map });
+            } else {
+                actions.push(Action::Reveal(item.node));
+            }
         }
         if resp.double_clicked()
             && let Some(item) = hovered
@@ -764,7 +985,11 @@ impl App {
         if resp.secondary_clicked()
             && let Some(item) = hovered
         {
-            actions.push(Action::Reveal(item.node));
+            if self.multi.contains(&item.node) {
+                actions.push(Action::RightClick(item.node));
+            } else {
+                actions.push(Action::Reveal(item.node));
+            }
         }
         if let Some(item) = hovered {
             let n = tree.node(item.node);
@@ -786,23 +1011,52 @@ impl App {
             });
         }
         if let Some(sel) = self.selected {
-            resp.context_menu(|ui| context_menu(ui, tree, sel, actions));
+            let count = if self.multi.contains(&sel) { self.multi.len() } else { 1 };
+            resp.context_menu(|ui| context_menu(ui, tree, sel, count, actions));
         }
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        if ctx.egui_wants_keyboard_input() || self.tab != Tab::Tree || self.tree.is_none() {
+        if ctx.egui_wants_keyboard_input() || self.confirm_trash.is_some() {
             return;
         }
+        let Some(tree) = self.tree.as_ref() else { return };
         let Some(sel) = self.selected else { return };
-        let Some(idx) = self.rows.iter().position(|r| r.0 == sel) else { return };
-        let tree = self.tree.as_ref().unwrap();
+        let list = match self.tab {
+            Tab::Tree => ListKind::Tree,
+            Tab::Files => ListKind::Files,
+        };
+        let ids = self.list_ids(list);
+        let idx = ids.iter().position(|&r| r == sel);
         ctx.input(|i| {
-            if i.key_pressed(Key::ArrowDown) && idx + 1 < self.rows.len() {
-                actions.push(Action::Reveal(self.rows[idx + 1].0));
+            let mods = i.modifiers;
+            // Haut / Bas, avec Maj pour étendre la sélection.
+            let target = if i.key_pressed(Key::ArrowDown) {
+                idx.filter(|&k| k + 1 < ids.len()).map(|k| ids[k + 1])
+            } else if i.key_pressed(Key::ArrowUp) {
+                idx.filter(|&k| k > 0).map(|k| ids[k - 1])
+            } else {
+                None
+            };
+            if let Some(t) = target {
+                if mods.shift {
+                    actions.push(Action::Click { id: t, mods: Modifiers::SHIFT, list });
+                    actions.push(Action::ScrollToSelected);
+                } else {
+                    actions.push(Action::Reveal(t));
+                }
             }
-            if i.key_pressed(Key::ArrowUp) && idx > 0 {
-                actions.push(Action::Reveal(self.rows[idx - 1].0));
+            if mods.command && i.key_pressed(Key::A) {
+                actions.push(Action::SelectAll(list));
+            }
+            if i.key_pressed(Key::Escape) {
+                actions.push(Action::ClearSelection);
+            }
+            if i.key_pressed(Key::Delete) {
+                actions.push(Action::AskTrash(sel));
+            }
+            if list != ListKind::Tree {
+                return;
             }
             let n = tree.node(sel);
             if i.key_pressed(Key::ArrowRight) && n.is_dir && !self.expanded[sel as usize] {
@@ -824,31 +1078,42 @@ impl App {
                     actions.push(Action::Zoom(p));
                 }
             }
-            if i.key_pressed(Key::Delete) && sel != Tree::ROOT {
-                actions.push(Action::AskTrash(sel));
-            }
         });
     }
 
     fn trash_dialog(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.confirm_trash else { return };
+        let Some(ids) = &self.confirm_trash else { return };
         let Some(tree) = &self.tree else { return };
-        let n = tree.node(id);
-        let path = tree.path(id);
+        let (files, alloc) = ids.iter().fold((0, 0), |(f, a), &id| {
+            let n = tree.node(id);
+            (f + n.files, a + n.alloc)
+        });
         let mut decision = None;
         egui::Modal::new(egui::Id::unique("confirm_trash")).show(ctx, |ui| {
-            ui.set_max_width(500.0);
-            ui.heading("Mettre à la corbeille ?");
+            ui.set_max_width(600.0);
+            if ids.len() == 1 {
+                ui.heading("Mettre à la corbeille ?");
+            } else {
+                ui.heading(format!("Mettre {} éléments à la corbeille ?", ids.len()));
+            }
             ui.add_space(6.0);
-            ui.label(RichText::new(path.to_string_lossy()).monospace());
-            ui.label(format!(
-                "{} — {} fichier(s)",
-                format_size(n.alloc),
-                format_count(n.files)
-            ));
+            const SHOWN: usize = 10;
+            for &id in ids.iter().take(SHOWN) {
+                let n = tree.node(id);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tree.path(id).to_string_lossy()).monospace());
+                    ui.weak(format_size(n.alloc));
+                });
+            }
+            if ids.len() > SHOWN {
+                ui.weak(format!("… et {} autre(s)", ids.len() - SHOWN));
+            }
+            ui.add_space(4.0);
+            ui.strong(format!("Total : {} — {} fichier(s)", format_size(alloc), format_count(files)));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("🗑 Mettre à la corbeille").color(Color32::from_rgb(255, 120, 100))).clicked() {
+                let trash = ui.button(RichText::new("🗑 Mettre à la corbeille").color(Color32::from_rgb(255, 120, 100)));
+                if trash.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     decision = Some(true);
                 }
                 if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -858,8 +1123,9 @@ impl App {
         });
         match decision {
             Some(true) => {
-                self.confirm_trash = None;
-                self.trash(id);
+                if let Some(ids) = self.confirm_trash.take() {
+                    self.trash(ids);
+                }
             }
             Some(false) => self.confirm_trash = None,
             None => {}
@@ -904,30 +1170,43 @@ impl eframe::App for App {
         });
         self.trash_dialog(&ctx);
 
+        let changed = !actions.is_empty();
         for action in actions {
-            if let Action::Copy(text) = &action {
-                ctx.copy_text(text.clone());
+            if let (Action::CopyPaths(id), Some(tree)) = (&action, &self.tree) {
+                let paths: Vec<String> = self
+                    .selection_for(*id)
+                    .into_iter()
+                    .map(|i| tree.path(i).to_string_lossy().into_owned())
+                    .collect();
+                ctx.copy_text(paths.join("\n"));
             }
             self.apply(action);
+        }
+        if changed {
+            self.update_summary();
         }
     }
 }
 
-fn context_menu(ui: &mut Ui, tree: &Tree, id: NodeId, actions: &mut Vec<Action>) {
-    let n = tree.node(id);
+/// Menu contextuel. `count` est le nombre d'éléments concernés (sélection multiple).
+fn context_menu(ui: &mut Ui, tree: &Tree, id: NodeId, count: usize, actions: &mut Vec<Action>) {
     let path = tree.path(id);
+    if count > 1 {
+        ui.weak(format!("{count} éléments sélectionnés"));
+        ui.separator();
+    }
     if ui.button("Ouvrir").clicked() {
         actions.push(Action::Open(path.clone()));
         ui.close();
     }
-    let folder: &Path = if n.is_dir { &path } else { path.parent().unwrap_or(&path) };
     if ui.button("Ouvrir le dossier contenant").clicked() {
-        let target = if n.is_dir { path.parent().unwrap_or(&path) } else { folder };
+        let target: &Path = path.parent().unwrap_or(&path);
         actions.push(Action::Open(target.to_path_buf()));
         ui.close();
     }
-    if ui.button("Copier le chemin").clicked() {
-        actions.push(Action::Copy(path.to_string_lossy().into_owned()));
+    let copy = if count > 1 { format!("Copier les {count} chemins") } else { "Copier le chemin".into() };
+    if ui.button(copy).clicked() {
+        actions.push(Action::CopyPaths(id));
         ui.close();
     }
     if ui.button("Afficher dans la carte").clicked() {
@@ -935,9 +1214,14 @@ fn context_menu(ui: &mut Ui, tree: &Tree, id: NodeId, actions: &mut Vec<Action>)
         actions.push(Action::Zoom(id));
         ui.close();
     }
-    if id != Tree::ROOT {
+    if id != Tree::ROOT || count > 1 {
         ui.separator();
-        if ui.button("🗑 Mettre à la corbeille…").clicked() {
+        let label = if count > 1 {
+            format!("🗑 Mettre les {count} éléments à la corbeille…")
+        } else {
+            "🗑 Mettre à la corbeille…".into()
+        };
+        if ui.button(label).clicked() {
             actions.push(Action::AskTrash(id));
             ui.close();
         }
@@ -962,4 +1246,102 @@ fn percent_bar(ui: &mut Ui, pct: f32) {
     let fill = egui::Rect::from_min_max(rect.min, pos2(rect.min.x + rect.width() * (pct / 100.0).clamp(0.0, 1.0), rect.max.y));
     painter.rect_filled(fill, CornerRadius::same(2), Color32::from_rgb(75, 110, 160));
     painter.text(rect.right_center() - egui::vec2(4.0, 0.0), Align2::RIGHT_CENTER, format!("{pct:.1} %"), FontId::proportional(12.0), Color32::from_gray(230));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::{ExtStat, NO_EXT, Node};
+    use std::ffi::OsStr;
+
+    fn node(name: &str, parent: NodeId, children: Vec<NodeId>) -> Node {
+        Node {
+            name: OsStr::new(name).into(),
+            parent,
+            is_dir: !children.is_empty(),
+            children,
+            size: 10,
+            alloc: 10,
+            files: 1,
+            dirs: 0,
+            mtime: 0,
+            ext: NO_EXT,
+            error: false,
+        }
+    }
+
+    /// root(0) -> a(1) -> [a1(3), a2(4)] ; root -> b(2)
+    fn app() -> App {
+        let mut app = App::blank(PathBuf::from("/r"));
+        app.tree = Some(Tree {
+            nodes: vec![
+                node("/r", NO_NODE, vec![1, 2]),
+                node("a", 0, vec![3, 4]),
+                node("b", 0, vec![]),
+                node("a1", 1, vec![]),
+                node("a2", 1, vec![]),
+            ],
+            exts: vec![ExtStat { name: String::new(), size: 0, alloc: 0, count: 0, color: [0; 3] }],
+            root_path: PathBuf::from("/r"),
+            generation: 0,
+        });
+        app.expanded = vec![true; 5];
+        app.rebuild_rows();
+        app.select_single(0);
+        app
+    }
+
+    fn sel(app: &App) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = app.multi.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn click_modifiers() {
+        let mut a = app();
+        // Ordre des lignes : r, a, a1, a2, b
+        assert_eq!(a.list_ids(ListKind::Tree), vec![0, 1, 3, 4, 2]);
+        a.click(3, Modifiers::NONE, ListKind::Tree);
+        assert_eq!(sel(&a), vec![3]);
+        a.click(2, Modifiers::COMMAND, ListKind::Tree);
+        assert_eq!(sel(&a), vec![2, 3]);
+        a.click(3, Modifiers::COMMAND, ListKind::Tree);
+        assert_eq!(sel(&a), vec![2]);
+        // Le Ctrl+clic a placé l'ancre sur a1 : la plage va de a à a1.
+        a.click(1, Modifiers::SHIFT, ListKind::Tree);
+        assert_eq!(sel(&a), vec![1, 3]);
+        assert_eq!(a.selected, Some(1));
+        // Une nouvelle plage depuis la même ancre remplace la précédente : a1, a2, b
+        a.click(2, Modifiers::SHIFT, ListKind::Tree);
+        assert_eq!(sel(&a), vec![2, 3, 4]);
+        // Ctrl+Maj ajoute la plage à la sélection existante.
+        a.click(0, Modifiers::SHIFT | Modifiers::COMMAND, ListKind::Tree);
+        assert_eq!(sel(&a), vec![0, 1, 2, 3, 4]);
+        a.apply(Action::ClearSelection);
+        assert_eq!(sel(&a), vec![0]);
+    }
+
+    #[test]
+    fn trash_targets_skip_nested_and_root() {
+        let mut a = app();
+        a.apply(Action::SelectAll(ListKind::Tree));
+        a.apply(Action::AskTrash(3));
+        // La racine est exclue, a1/a2 sont déjà couverts par a.
+        assert_eq!(a.confirm_trash, Some(vec![1, 2]));
+        // Un élément hors sélection n'est traité que seul.
+        a.select_single(1);
+        a.apply(Action::AskTrash(2));
+        assert_eq!(a.confirm_trash, Some(vec![2]));
+    }
+
+    #[test]
+    fn summary_counts_each_file_once() {
+        let mut a = app();
+        a.multi = [1, 3, 2].into_iter().collect();
+        a.update_summary();
+        assert_eq!(a.summary.count, 3);
+        // a (10) + b (10) ; a1 est inclus dans a.
+        assert_eq!(a.summary.size, 20);
+    }
 }
