@@ -361,8 +361,9 @@ Options générales :
   --dmenu                             lit les entrées sur stdin, une par ligne,
                                       et affiche le choix sur stdout
   --pin NOM[,NOM...]                  épingle ces applications en plus de la config
-                                      (Alt+P dans le menu épingle / désépingle
-                                      l'application sélectionnée dans la config)
+                                      (dans le menu, Alt+P épingle / désépingle
+                                      l'application sélectionnée et Alt+↑/↓
+                                      change sa priorité, dans la config)
 
 Apparence :
   -f, --font POLICE                   police Pango, ex. \"Sans 13\"

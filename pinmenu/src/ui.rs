@@ -36,6 +36,8 @@ pub enum Action {
     AcceptRaw(String),
     /// Épingler / désépingler l'entrée `usize` (Alt+P).
     TogglePin(usize),
+    /// Monter / descendre l'entrée épinglée `item` d'un cran (Alt+↑/↓).
+    MovePin { item: usize, up: bool },
 }
 
 #[derive(Debug, Default)]
@@ -157,6 +159,16 @@ impl Ui {
                 Some(i) if !cfg.dmenu => Action::TogglePin(i),
                 _ => Action::None,
             };
+        }
+
+        // Alt+↑/↓ réordonne les épingles ; sur une entrée non épinglée (ou en
+        // mode dmenu), ce sont des flèches ordinaires.
+        let arrow_up = sym == Keysym::Up || sym == Keysym::KP_Up;
+        if key.alt
+            && (arrow_up || sym == Keysym::Down || sym == Keysym::KP_Down)
+            && let Some(i) = self.selected_item().filter(|&i| !cfg.dmenu && items[i].pinned.is_some())
+        {
+            return Action::MovePin { item: i, up: arrow_up };
         }
 
         let selection = if sym == Keysym::Down || sym == Keysym::KP_Down || ctrl('n') || alt('l') {
@@ -388,8 +400,17 @@ mod tests {
         assert_eq!(h.shown(), ["gamma", "alpha", "beta"]);
         assert_eq!(h.ui.selected_item(), Some(2));
 
+        // Alt+flèches : réordonne une épingle, sinon déplace la sélection.
+        assert_eq!(h.press(Keysym::Up, false, true, false), Action::MovePin { item: 2, up: true });
+        assert_eq!(h.press(Keysym::KP_Down, false, true, false), Action::MovePin { item: 2, up: false });
+        h.key(Keysym::Down);
+        assert_eq!(h.press(Keysym::Down, false, true, false), Action::Redraw);
+        assert_eq!(h.shown()[h.ui.selected], "beta");
+
         h.cfg.dmenu = true;
         assert_eq!(h.press(Keysym::p, false, true, false), Action::None);
+        h.ui.refresh(&h.items, &h.cfg, 2);
+        assert_eq!(h.press(Keysym::Up, false, true, false), Action::Redraw);
     }
 
     #[test]

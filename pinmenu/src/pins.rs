@@ -2,7 +2,8 @@
 //! concernent, dans l'ordre de priorité déclaré par l'utilisateur.
 //!
 //! Les épingles se déclarent dans le fichier de config (`pinned = ...`) ou
-//! se basculent depuis le menu (Alt+P), qui réécrit alors ces lignes.
+//! se basculent et se réordonnent depuis le menu (Alt+P, Alt+↑/↓), qui
+//! réécrit alors ces lignes.
 
 use std::fs;
 use std::io;
@@ -128,16 +129,39 @@ pub fn toggle(names: &mut Vec<String>, item: &Item, pin: bool) {
     }
 }
 
-/// Bascule l'épinglage de `item` dans le fichier de config `path` (créé
-/// s'il n'existe pas). Renvoie la nouvelle liste du fichier.
-pub fn toggle_in_file(path: &Path, item: &Item) -> io::Result<Vec<String>> {
+/// Monte (`up`) ou descend `item` d'un cran dans la priorité : il échange
+/// sa place avec la prochaine épingle qui désigne une autre application de
+/// `items`. Les noms sans application installée sont sautés, sinon le
+/// déplacement ne se verrait pas. Renvoie `false` si rien n'a bougé.
+pub fn move_pin(names: &mut Vec<String>, items: &[Item], item: &Item, up: bool) -> bool {
+    let folded: Vec<String> = names.iter().map(|n| fold(n.trim())).collect();
+    let Some(from) = folded.iter().position(|p| designates(p, item)) else {
+        return false;
+    };
+    let other_app = |i: &usize| {
+        let p = &folded[*i];
+        !designates(p, item) && items.iter().any(|it| designates(p, it))
+    };
+    let to = if up { (0..from).rev().find(other_app) } else { (from + 1..folded.len()).find(other_app) };
+    let Some(to) = to else {
+        return false;
+    };
+    let name = names.remove(from);
+    names.insert(to, name);
+    true
+}
+
+/// Applique `edit` aux épingles du fichier de config `path` (créé s'il
+/// n'existe pas) et réécrit le fichier si la liste a changé. Renvoie la
+/// nouvelle liste.
+pub fn edit_in_file(path: &Path, edit: impl FnOnce(&mut Vec<String>)) -> io::Result<Vec<String>> {
     let content = match fs::read_to_string(path) {
         Ok(c) => c,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e),
     };
     let mut names = names_in_config(&content);
-    toggle(&mut names, item, item.pinned.is_none());
+    edit(&mut names);
     let updated = set_names_in_config(&content, &names);
     if updated != content {
         replace_file(path, &updated)?;
@@ -227,18 +251,43 @@ mod tests {
     }
 
     #[test]
-    fn toggle_in_file_round_trip() {
-        let dir = std::env::temp_dir().join(format!("pinmenu-test-{}", std::process::id()));
+    fn move_swaps_with_next_installed_pin() {
+        let installed = [app("A", "a.desktop"), app("B", "b.desktop"), app("C", "c.desktop")];
+        let [a, b, c] = &installed;
+        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+
+        let mut names = list(&["A", "B", "C"]);
+        assert!(move_pin(&mut names, &installed, c, true));
+        assert_eq!(names, ["A", "C", "B"]);
+        assert!(move_pin(&mut names, &installed, a, false));
+        assert_eq!(names, ["C", "A", "B"]);
+        assert!(!move_pin(&mut names, &installed, c, true), "déjà en tête");
+        assert!(!move_pin(&mut names, &installed, b, false), "déjà en dernier");
+
+        // « X » n'est pas installé et « b.desktop » est un alias de B : sautés.
+        let mut names = list(&["A", "X", "B", "b.desktop", "C"]);
+        assert!(move_pin(&mut names, &installed, b, true));
+        assert_eq!(names, ["B", "A", "X", "b.desktop", "C"]);
+        assert!(move_pin(&mut names, &installed, b, false));
+        assert_eq!(names, ["A", "B", "X", "b.desktop", "C"]);
+        assert!(move_pin(&mut names, &installed, b, false));
+        assert_eq!(names, ["A", "X", "b.desktop", "C", "B"]);
+
+        assert!(!move_pin(&mut names, &installed, &app("Z", "z.desktop"), true), "pas épinglé");
+    }
+
+    #[test]
+    fn edit_in_file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("pinmenu-test-pins-{}", std::process::id()));
         let path = dir.join("config");
         let mut steam = app("Steam", "steam.desktop");
 
-        assert_eq!(toggle_in_file(&path, &steam).unwrap(), ["Steam"]);
+        assert_eq!(edit_in_file(&path, |n| toggle(n, &steam, true)).unwrap(), ["Steam"]);
         assert_eq!(fs::read_to_string(&path).unwrap(), "pinned = Steam\n");
 
         steam.pinned = Some(0);
-        assert!(toggle_in_file(&path, &steam).unwrap().is_empty());
+        assert!(edit_in_file(&path, |n| toggle(n, &steam, false)).unwrap().is_empty());
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         fs::remove_dir_all(&dir).unwrap();
     }
 }
-

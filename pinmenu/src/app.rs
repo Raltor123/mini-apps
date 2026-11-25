@@ -232,20 +232,26 @@ impl App {
                 self.exit = Some(0);
             }
             Action::TogglePin(i) => {
-                self.toggle_pin(i);
+                self.edit_pins(i, |names, items| pins::toggle(names, &items[i], items[i].pinned.is_none()));
+                self.draw();
+            }
+            Action::MovePin { item, up } => {
+                self.edit_pins(item, |names, items| {
+                    pins::move_pin(names, items, &items[item], up);
+                });
                 self.draw();
             }
         }
     }
 
-    /// Épingle / désépingle l'entrée dans le fichier de config, puis
-    /// réordonne les résultats.
-    fn toggle_pin(&mut self, index: usize) {
+    /// Modifie les épingles du fichier de config, puis réordonne les
+    /// résultats en gardant l'entrée `index` sélectionnée.
+    fn edit_pins(&mut self, index: usize, edit: impl FnOnce(&mut Vec<String>, &[Item])) {
         let Some(path) = self.cfg.config_path.clone() else {
             eprintln!("{NAME}: aucun fichier de config (HOME non défini), épinglage impossible");
             return;
         };
-        match pins::toggle_in_file(&path, &self.items[index]) {
+        match pins::edit_in_file(&path, |names| edit(names, &self.items)) {
             Ok(names) => {
                 self.cfg.set_file_pins(&names);
                 self.cfg.pins.apply(&mut self.items);
