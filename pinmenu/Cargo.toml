@@ -1,0 +1,11 @@
+[package]
+name = "pinmenu"
+version = "0.1.0"
+edition = "2024"
+description = "Lanceur d'applications Wayland façon dmenu, avec applications épinglées"
+
+[dependencies]
+
+[profile.release]
+lto = "thin"
+strip = true
