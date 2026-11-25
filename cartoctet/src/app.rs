@@ -557,7 +557,7 @@ impl App {
 
     // ------------------------------------------------------------------ UI
 
-    fn top_bar(&mut self, ui: &mut Ui) {
+    fn top_bar(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
         let scanning = self.scan.is_some();
         ui.horizontal(|ui| {
             ui.label("Dossier :");
@@ -586,6 +586,9 @@ impl App {
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             if ui.button("📂 Parcourir…").clicked()
                 && let Some(dir) = rfd::FileDialog::new()
+                    // Avec une fenêtre parente, le gestionnaire de fenêtres (sway…) traite
+                    // le sélecteur comme un dialogue et l'affiche en flottant.
+                    .set_parent(frame)
                     .set_directory(self.path_input.trim())
                     .pick_folder()
             {
@@ -1262,7 +1265,7 @@ fn delete_path(path: &Path) -> std::io::Result<()> {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_scan(&ctx);
         let mut actions = Vec::new();
@@ -1273,7 +1276,7 @@ impl eframe::App for App {
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
-            self.top_bar(ui);
+            self.top_bar(ui, frame);
         });
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::bottom("treemap")
