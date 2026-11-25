@@ -10,6 +10,7 @@ use eframe::egui;
 
 use crate::audio::Audio;
 use crate::collector::Collector;
+use crate::i18n::{self, tr, trf};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -44,7 +45,7 @@ impl App {
         ctx.options_mut(|o| o.zoom_with_keyboard = true);
         // Texte non sélectionnable : sinon les labels « mangent » les clics des lignes.
         ctx.all_styles_mut(|s| s.interaction.selectable_labels = false);
-        // --tab processus|performances|volume|details
+        // --tab processes|perf|volume|details (noms français acceptés aussi)
         let args: Vec<String> = std::env::args().collect();
         let tab = args
             .iter()
@@ -83,19 +84,23 @@ impl App {
             _ => "TERM",
         };
         let label = match sig {
-            libc::SIGTERM => "Signal d'arrêt (SIGTERM) envoyé à",
-            libc::SIGKILL => "Processus tué (SIGKILL) :",
-            libc::SIGSTOP => "Suspendu :",
-            libc::SIGCONT => "Repris :",
-            _ => "Signal envoyé à",
+            libc::SIGTERM => tr!("Stop signal (SIGTERM) sent to", "Signal d'arrêt (SIGTERM) envoyé à"),
+            libc::SIGKILL => tr!("Process killed (SIGKILL):", "Processus tué (SIGKILL) :"),
+            libc::SIGSTOP => tr!("Suspended:", "Suspendu :"),
+            libc::SIGCONT => tr!("Resumed:", "Repris :"),
+            _ => tr!("Signal sent to", "Signal envoyé à"),
         };
         self.status = Some(match crate::procs::send_signal(pids, sig) {
             Ok(()) => Status { text: format!("{label} {what}"), at: Instant::now(), error: false, retry: None },
             Err((denied, err)) => Status {
                 text: if denied.is_empty() {
-                    format!("Erreur : {err}")
+                    trf!("Error: {err}", "Erreur : {err}")
                 } else {
-                    format!("Permission refusée pour {what} ({} processus)", denied.len())
+                    trf!(
+                        "Permission denied for {what} ({} processes)",
+                        "Permission refusée pour {what} ({} processus)",
+                        denied.len()
+                    )
                 },
                 at: Instant::now(),
                 error: true,
@@ -112,10 +117,10 @@ impl eframe::App for App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 for (t, label) in [
-                    (Tab::Processes, "Processus"),
-                    (Tab::Performance, "Performances"),
+                    (Tab::Processes, tr!("Processes", "Processus")),
+                    (Tab::Performance, tr!("Performance", "Performances")),
                     (Tab::Volume, "Volume"),
-                    (Tab::Details, "Détails"),
+                    (Tab::Details, tr!("Details", "Détails")),
                 ] {
                     if ui.add(egui::Button::selectable(self.tab == t, egui::RichText::new(label).size(15.0))).clicked()
                     {
@@ -123,17 +128,24 @@ impl eframe::App for App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let before = i18n::current();
+                    i18n::selector(ui);
+                    if i18n::current() != before {
+                        // Noms des groupes calculés par le collecteur.
+                        self.collector.refresh_now();
+                    }
+                    ui.separator();
                     let mut paused = self.collector.paused.load(Ordering::Relaxed);
-                    let label = if paused { "▶ Reprendre" } else { "⏸ Pause" };
+                    let label = if paused { tr!("▶ Resume", "▶ Reprendre") } else { "⏸ Pause" };
                     if ui.toggle_value(&mut paused, label).changed() {
                         self.collector.paused.store(paused, Ordering::Relaxed);
                     }
                     let cur = self.collector.interval_ms.load(Ordering::Relaxed);
                     let label = |ms: u64| match ms {
-                        500 => "Élevée (0,5 s)",
-                        1000 => "Normale (1 s)",
-                        2000 => "Basse (2 s)",
-                        _ => "Très basse (4 s)",
+                        500 => tr!("High (0.5 s)", "Élevée (0,5 s)"),
+                        1000 => tr!("Normal (1 s)", "Normale (1 s)"),
+                        2000 => tr!("Low (2 s)", "Basse (2 s)"),
+                        _ => tr!("Very low (4 s)", "Très basse (4 s)"),
                     };
                     egui::ComboBox::from_id_salt("rate").selected_text(label(cur)).show_ui(ui, |ui| {
                         for ms in [500u64, 1000, 2000, 4000] {
@@ -142,7 +154,7 @@ impl eframe::App for App {
                             }
                         }
                     });
-                    ui.label("Actualisation :");
+                    ui.label(tr!("Update speed:", "Actualisation :"));
                 });
             });
             ui.add_space(2.0);
@@ -177,7 +189,7 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
         let color = if st.error { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
         ui.colored_label(color, &st.text);
         if let Some((pids, sig)) = &st.retry {
-            if ui.button("🔒 Réessayer en administrateur").clicked() {
+            if ui.button(tr!("🔒 Retry as administrator", "🔒 Réessayer en administrateur")).clicked() {
                 crate::procs::send_signal_privileged(pids.clone(), sig);
                 clear = true;
             }

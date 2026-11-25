@@ -36,6 +36,7 @@ use smithay_client_toolkit::{
 
 use crate::config::{Config, NAME};
 use crate::desktop::{self, Item};
+use crate::i18n::{self, tr, trf};
 use crate::pins;
 use crate::render;
 use crate::ui::{Action, KeyInput, Ui};
@@ -69,7 +70,9 @@ struct App {
 /// une entrée a été choisie, 1 si le menu a été annulé.
 pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
     let conn = Connection::connect_to_env().map_err(|e| {
-        format!(
+        trf!(
+            "cannot connect to the Wayland server ({e}). {NAME} must be started \
+             from a Wayland session (sway or another wlroots compositor).",
             "impossible de se connecter au serveur Wayland ({e}). {NAME} doit être lancé \
              depuis une session Wayland (sway ou autre compositeur wlroots)."
         )
@@ -79,7 +82,9 @@ pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
     let mut event_loop: EventLoop<'static, App> = EventLoop::try_new().map_err(|e| e.to_string())?;
 
     let missing = |proto: &str| {
-        format!(
+        trf!(
+            "the compositor does not provide the {proto} protocol. A wlroots compositor \
+             (sway, Hyprland, river...) is required.",
             "le compositeur ne fournit pas le protocole {proto}. Un compositeur wlroots \
              (sway, Hyprland, river...) est nécessaire."
         )
@@ -90,7 +95,7 @@ pub fn run(cfg: Config, items: Vec<Item>) -> Result<i32, String> {
 
     let height = render::window_height(&cfg).map_err(|e| e.to_string())?;
     let pool = SlotPool::new((cfg.width.max(1920) * height * 4) as usize, &shm)
-        .map_err(|e| format!("tampon partagé : {e}"))?;
+        .map_err(|e| trf!("shared buffer: {e}", "tampon partagé : {e}"))?;
 
     let ui = Ui::new(&items, &cfg);
     let mut app = App {
@@ -153,14 +158,20 @@ impl App {
             .outputs()
             .find(|o| self.output_state.info(o).and_then(|i| i.name).is_some_and(|n| n == wanted));
         if found.is_none() {
-            eprintln!("{NAME}: sortie « {wanted} » introuvable, le compositeur choisira");
+            eprintln!(
+                "{NAME}: {}",
+                trf!(
+                    "output '{wanted}' not found, the compositor will choose",
+                    "sortie « {wanted} » introuvable, le compositeur choisira"
+                )
+            );
         }
         found
     }
 
     fn draw(&mut self) {
         if let Err(e) = self.try_draw() {
-            eprintln!("{NAME}: erreur de rendu : {e}");
+            eprintln!("{NAME}: {}", trf!("rendering error: {e}", "erreur de rendu : {e}"));
         }
     }
 
@@ -241,6 +252,10 @@ impl App {
                 });
                 self.draw();
             }
+            Action::ToggleLanguage => {
+                self.toggle_language();
+                self.draw();
+            }
         }
     }
 
@@ -248,7 +263,13 @@ impl App {
     /// résultats en gardant l'entrée `index` sélectionnée.
     fn edit_pins(&mut self, index: usize, edit: impl FnOnce(&mut Vec<String>, &[Item])) {
         let Some(path) = self.cfg.config_path.clone() else {
-            eprintln!("{NAME}: aucun fichier de config (HOME non défini), épinglage impossible");
+            eprintln!(
+                "{NAME}: {}",
+                tr!(
+                    "no config file (HOME not set), cannot pin",
+                    "aucun fichier de config (HOME non défini), épinglage impossible"
+                )
+            );
             return;
         };
         match pins::edit_in_file(&path, |names| edit(names, &self.items)) {
@@ -258,6 +279,35 @@ impl App {
                 self.ui.refresh(&self.items, &self.cfg, index);
             }
             Err(e) => eprintln!("{NAME}: {} : {e}", path.display()),
+        }
+    }
+
+    /// Passe à l'autre langue : prompt, noms des applications, et option
+    /// `language` du fichier de config pour les prochains lancements.
+    fn toggle_language(&mut self) {
+        let lang = i18n::current().other();
+        i18n::set(lang);
+        // Recharge les noms traduits en gardant la même application sélectionnée.
+        let keep = self.ui.selected_item().and_then(|i| self.items[i].desktop_id.clone());
+        self.items = desktop::load_applications();
+        self.cfg.pins.apply(&mut self.items);
+        match keep.and_then(|id| self.items.iter().position(|it| it.desktop_id.as_ref() == Some(&id))) {
+            Some(i) => self.ui.refresh(&self.items, &self.cfg, i),
+            None => self.ui.refilter(&self.items, &self.cfg),
+        }
+        match &self.cfg.config_path {
+            Some(path) => {
+                if let Err(e) = pins::set_key_in_file(path, "language", lang.code()) {
+                    eprintln!("{NAME}: {} : {e}", path.display());
+                }
+            }
+            None => eprintln!(
+                "{NAME}: {}",
+                tr!(
+                    "no config file (HOME not set), language not saved",
+                    "aucun fichier de config (HOME non défini), langue non enregistrée"
+                )
+            ),
         }
     }
 
@@ -278,7 +328,7 @@ fn print_choice(text: &str) {
 
 fn launch(argv: &[String]) {
     if let Err(e) = desktop::spawn(argv) {
-        eprintln!("{NAME}: impossible de lancer « {} » : {e}", argv.join(" "));
+        eprintln!("{NAME}: {}", trf!("cannot launch '{}': {e}", "impossible de lancer « {} » : {e}", argv.join(" ")));
     }
 }
 
@@ -396,7 +446,7 @@ impl SeatHandler for App {
                 Box::new(|app: &mut App, _, event| app.on_key(event)),
             ) {
                 Ok(kb) => self.keyboard = Some(kb),
-                Err(e) => eprintln!("{NAME}: clavier indisponible : {e}"),
+                Err(e) => eprintln!("{NAME}: {}", trf!("keyboard unavailable: {e}", "clavier indisponible : {e}")),
             }
         }
     }

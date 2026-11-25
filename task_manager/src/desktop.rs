@@ -3,9 +3,30 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::i18n::{self, Lang};
+
+/// Nom d'une application : `Name=`, et ses traductions `Name[en…]` /
+/// `Name[fr…]` si elles existent.
+#[derive(Clone, Default)]
+struct Names {
+    default: String,
+    en: Option<String>,
+    fr: Option<String>,
+}
+
+impl Names {
+    fn get(&self, lang: Lang) -> &str {
+        let localized = match lang {
+            Lang::En => &self.en,
+            Lang::Fr => &self.fr,
+        };
+        localized.as_deref().unwrap_or(&self.default)
+    }
+}
+
 #[derive(Default)]
 pub struct DesktopIndex {
-    by_key: HashMap<String, String>,
+    by_key: HashMap<String, Names>,
 }
 
 fn data_dirs() -> Vec<PathBuf> {
@@ -26,8 +47,6 @@ fn data_dirs() -> Vec<PathBuf> {
 
 impl DesktopIndex {
     pub fn load() -> Self {
-        let lang = std::env::var("LANG").unwrap_or_default();
-        let lang_short = lang.split(['_', '.']).next().unwrap_or("").to_owned();
         let mut idx = DesktopIndex::default();
         // Ordre inverse : les répertoires prioritaires écrasent les autres.
         for dir in data_dirs().into_iter().rev() {
@@ -44,7 +63,8 @@ impl DesktopIndex {
                 };
                 let mut in_entry = false;
                 let mut name = None;
-                let mut name_loc = None;
+                let mut name_en = None;
+                let mut name_fr = None;
                 let mut wm_class = None;
                 let mut exec = None;
                 for line in content.lines() {
@@ -61,8 +81,16 @@ impl DesktopIndex {
                         let v = v.trim().to_owned();
                         if k == "Name" {
                             name = Some(v);
-                        } else if !lang_short.is_empty() && k == format!("Name[{lang_short}]") {
-                            name_loc = Some(v);
+                        } else if let Some(tag) = k.strip_prefix("Name[").and_then(|t| t.strip_suffix(']')) {
+                            // `Name[fr]` passe devant `Name[fr_CA]`.
+                            let slot = match Lang::parse(tag) {
+                                Some(Lang::En) => &mut name_en,
+                                Some(Lang::Fr) => &mut name_fr,
+                                None => continue,
+                            };
+                            if slot.is_none() || !tag.contains('_') {
+                                *slot = Some(v);
+                            }
                         } else if k == "StartupWMClass" {
                             wm_class = Some(v);
                         } else if k == "Exec" {
@@ -70,7 +98,8 @@ impl DesktopIndex {
                         }
                     }
                 }
-                let Some(n) = name_loc.or(name) else { continue };
+                let Some(default) = name.or_else(|| name_en.clone()) else { continue };
+                let n = Names { default, en: name_en, fr: name_fr };
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
                 idx.by_key.insert(stem.clone(), n.clone());
                 // "org.gnome.Nautilus" -> "nautilus"
@@ -96,6 +125,7 @@ impl DesktopIndex {
             return None;
         }
         let k = key.to_lowercase();
-        self.by_key.get(&k).or_else(|| k.rsplit('.').next().and_then(|l| self.by_key.get(l))).map(String::as_str)
+        let names = self.by_key.get(&k).or_else(|| k.rsplit('.').next().and_then(|l| self.by_key.get(l)))?;
+        Some(names.get(i18n::current()))
     }
 }

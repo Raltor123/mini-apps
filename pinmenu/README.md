@@ -20,7 +20,11 @@ Réécriture en Rust de `wmenu-pin` (C).
   le menu (Alt+P, Alt+↑/↓ pour l'ordre).
 - Recherche floue (sous-séquence), avec repli sur les mots-clés et le nom
   générique. Casse et accents ignorés : `ecran` trouve « Écran ».
-- Noms dans la langue du système (`Name[fr]=`, d'après `LANG`).
+- Interface en anglais ou en français : langue du système (`LANG`) par
+  défaut, option `language` / `--lang`, ou **Ctrl+L** dans le menu (le
+  pavé « EN » / « FR » à droite de la saisie indique la langue). Les noms
+  des applications suivent (`Name[fr]=`), et une application épinglée
+  sous son nom français le reste en anglais.
 - Couleurs, police, nombre de lignes, largeur, marges, bordure, coins
   arrondis : tout est configurable (fichier et/ou ligne de commande).
 - Suit l'échelle HiDPI de l'écran (forçable avec `scale`).
@@ -135,6 +139,7 @@ Toute option peut être surchargée en ligne de commande, voir
 | Tab                                 | Recopie l'entrée sélectionnée dans la saisie        |
 | Alt+P                               | Épingle / désépingle l'application sélectionnée     |
 | Alt+↑ / Alt+↓                       | Monte / descend l'application épinglée sélectionnée |
+| Ctrl+L                              | Passe de l'anglais au français (et inversement)     |
 | ↑ / ↓, Ctrl+P / Ctrl+N, Alt+H / Alt+L | Change la sélection                               |
 | Page haut/bas, Alt+K / Alt+J        | Change la sélection d'une page                      |
 | ← / →, Ctrl+B / Ctrl+F              | Déplace le curseur d'un caractère                   |

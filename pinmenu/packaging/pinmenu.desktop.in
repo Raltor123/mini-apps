@@ -1,11 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Pinmenu
-GenericName=Lanceur d'applications
-Comment=Lanceur façon dmenu pour Wayland, avec applications épinglées
+GenericName=Application Launcher
+GenericName[fr]=Lanceur d'applications
+Comment=dmenu-like launcher for Wayland, with pinned applications
+Comment[fr]=Lanceur façon dmenu pour Wayland, avec applications épinglées
 Exec=@BINDIR@/pinmenu
 Icon=pinmenu
 Terminal=false
 StartupNotify=false
 Categories=Utility;
-Keywords=launcher;menu;dmenu;wmenu;run;pin;lanceur;épingler;
+Keywords=launcher;menu;dmenu;wmenu;run;pin;
+Keywords[fr]=lanceur;menu;dmenu;wmenu;lancer;épingler;

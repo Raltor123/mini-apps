@@ -1,5 +1,6 @@
 //! Contrôle du son via l'API PulseAudio (fonctionne aussi avec pipewire-pulse).
 
+use crate::i18n::{self, tr, trf};
 use eframe::egui;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -170,12 +171,15 @@ fn run_session(
     rx: &Receiver<Cmd>,
     ui: &egui::Context,
 ) -> Result<(), String> {
-    let mut ml = Mainloop::new().ok_or("impossible de créer la boucle PulseAudio")?;
+    let mut ml = Mainloop::new()
+        .ok_or(tr!("cannot create the PulseAudio main loop", "impossible de créer la boucle PulseAudio"))?;
     let mut props = Proplist::new().ok_or("proplist")?;
-    let _ = props.set_str(properties::APPLICATION_NAME, "Gestionnaire des tâches");
-    let mut ctx = Context::new_with_proplist(&ml, "Gestionnaire des tâches", &props).ok_or("contexte PulseAudio")?;
-    ctx.connect(None, FlagSet::NOFAIL, None).map_err(|e| format!("connexion PulseAudio : {e}"))?;
-    ml.start().map_err(|e| format!("démarrage boucle : {e}"))?;
+    let _ = props.set_str(properties::APPLICATION_NAME, i18n::app_name());
+    let mut ctx = Context::new_with_proplist(&ml, i18n::app_name(), &props)
+        .ok_or(tr!("PulseAudio context", "contexte PulseAudio"))?;
+    ctx.connect(None, FlagSet::NOFAIL, None)
+        .map_err(|e| trf!("PulseAudio connection: {e}", "connexion PulseAudio : {e}"))?;
+    ml.start().map_err(|e| trf!("main loop start: {e}", "démarrage boucle : {e}"))?;
 
     // Attente de l'état « prêt ».
     let mut tries = 0;
@@ -187,13 +191,15 @@ fn run_session(
             State::Ready => break,
             State::Failed | State::Terminated => {
                 ml.stop();
-                return Err("serveur PulseAudio/PipeWire injoignable".into());
+                return Err(
+                    tr!("PulseAudio/PipeWire server unreachable", "serveur PulseAudio/PipeWire injoignable").into()
+                );
             }
             _ => {
                 tries += 1;
                 if tries > 500 {
                     ml.stop();
-                    return Err("délai de connexion PulseAudio dépassé".into());
+                    return Err(tr!("PulseAudio connection timed out", "délai de connexion PulseAudio dépassé").into());
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -302,7 +308,7 @@ fn run_session(
         if check_state && matches!(ctx.get_state(), State::Failed | State::Terminated) {
             ml.unlock();
             ml.stop();
-            return Err("connexion au serveur son perdue".into());
+            return Err(tr!("connection to the sound server lost", "connexion au serveur son perdue").into());
         }
         if refresh {
             request_all(&ctx, state, ui);
@@ -411,7 +417,8 @@ fn request_all(ctx: &Context, state: &Arc<Mutex<AudioState>>, ui: &egui::Context
         ListResult::Item(i) => {
             // On masque les moniteurs de crête (pavucontrol, nous-mêmes…)
             let app = i.proplist.get_str(properties::APPLICATION_NAME).unwrap_or_default();
-            if app == "Gestionnaire des tâches" {
+            // (Le nom dépend de la langue choisie au moment de la connexion.)
+            if app == "Task Manager" || app == "Gestionnaire des tâches" {
                 return;
             }
             acc.push(stream_from(i.index, &i.proplist, s(&i.name), i.source, i.volume, i.mute, i.corked, i.has_volume))

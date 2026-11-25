@@ -22,6 +22,9 @@ réglages audio (PulseAudio / PipeWire), dans une seule fenêtre.
   `~/.config/pipewire/pipewire.conf.d/`, avec redémarrage des démons.
 - **Détails** : liste brute de tous les processus.
 - Sous sway, la fenêtre s'ouvre en flottant.
+- Interface en anglais ou en français : langue du système par défaut,
+  bouton de langue « EN » / « FR » en haut à droite (le choix est retenu dans
+  `~/.config/task_manager/language`).
 
 ## Dépendances
 
@@ -51,7 +54,7 @@ make uninstall
 Installation système : `make && sudo make install PREFIX=/usr/local`.
 Voir `make help` pour les autres cibles et variables.
 
-L'entrée de menu « Gestionnaire des tâches » propose aussi les actions
+L'entrée de menu « Gestionnaire des tâches » (« Task Manager » en anglais) propose aussi les actions
 rapides « Performances » et « Volume ».
 
 ## Utilisation

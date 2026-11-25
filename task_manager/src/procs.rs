@@ -5,6 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::time::Instant;
 
 use crate::desktop::DesktopIndex;
+use crate::i18n::{self, tr, trf};
 use crate::sway::Window;
 use crate::util;
 
@@ -33,13 +34,13 @@ pub struct Proc {
 impl Proc {
     pub fn state_label(&self) -> &'static str {
         match self.state {
-            'R' => "En cours",
-            'S' => "En veille",
-            'D' => "Attente E/S",
-            'T' | 't' => "Suspendu",
+            'R' => tr!("Running", "En cours"),
+            'S' => tr!("Sleeping", "En veille"),
+            'D' => tr!("I/O wait", "Attente E/S"),
+            'T' | 't' => tr!("Suspended", "Suspendu"),
             'Z' => "Zombie",
-            'I' => "Inactif",
-            'X' => "Mort",
+            'I' => tr!("Idle", "Inactif"),
+            'X' => tr!("Dead", "Mort"),
             _ => "?",
         }
     }
@@ -55,9 +56,9 @@ pub enum Category {
 impl Category {
     pub fn label(self) -> &'static str {
         match self {
-            Category::Apps => "Applications",
-            Category::Background => "Processus en arrière-plan",
-            Category::System => "Processus système",
+            Category::Apps => tr!("Apps", "Applications"),
+            Category::Background => tr!("Background processes", "Processus en arrière-plan"),
+            Category::System => tr!("System processes", "Processus système"),
         }
     }
 }
@@ -432,7 +433,7 @@ impl ProcScanner {
             collect(root, 0, &children, &stop, &mut assigned, &mut pids);
             let p = &procs[&root];
             let (name, subtitle) = if root == std::process::id() as i32 {
-                ("Gestionnaire des tâches".to_owned(), String::new())
+                (i18n::app_name().to_owned(), String::new())
             } else if let Some(ws) = win_by_pid.get(&root) {
                 let w = ws[0];
                 let pretty = self.desktop.name_for(&w.app_id).map(str::to_owned);
@@ -450,7 +451,7 @@ impl ProcScanner {
                 let titles: Vec<&str> = ws.iter().map(|w| w.title.as_str()).filter(|t| *t != name).collect();
                 let mut sub = titles.join(" · ");
                 if ws.len() > 1 {
-                    sub = format!("{} fenêtres — {sub}", ws.len());
+                    sub = trf!("{} windows — {sub}", "{} fenêtres — {sub}", ws.len());
                 }
                 (name, sub)
             } else {
@@ -475,7 +476,7 @@ impl ProcScanner {
             groups.push(make_group(
                 Category::System,
                 -2,
-                "Threads du noyau".into(),
+                tr!("Kernel threads", "Threads du noyau").into(),
                 format!("{n} threads"),
                 kthreads,
                 procs,

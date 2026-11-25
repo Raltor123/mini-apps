@@ -1,6 +1,7 @@
 mod audio;
 mod collector;
 mod desktop;
+mod i18n;
 mod perf;
 mod procs;
 mod pwconf;
@@ -14,6 +15,7 @@ const WIDTH: u32 = 1150;
 const HEIGHT: u32 = 780;
 
 fn main() -> eframe::Result {
+    i18n::init();
     if std::env::args().any(|a| a == "--dump") {
         dump();
         return Ok(());
@@ -23,13 +25,13 @@ fn main() -> eframe::Result {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Gestionnaire des tâches")
+            .with_title(i18n::app_name())
             .with_app_id("task_manager")
             .with_inner_size([WIDTH as f32, HEIGHT as f32])
             .with_min_inner_size([720.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("Gestionnaire des tâches", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
+    eframe::run_native(i18n::app_name(), options, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
 }
 
 /// Affiche le regroupement des processus dans le terminal (débogage).

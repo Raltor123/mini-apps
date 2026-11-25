@@ -7,6 +7,7 @@ use pango::FontDescription;
 
 use crate::config::{Color, Config};
 use crate::desktop::Item;
+use crate::i18n;
 use crate::ui::Ui;
 
 type Result<T = ()> = std::result::Result<T, cairo::Error>;
@@ -101,11 +102,12 @@ pub fn draw(cr: &Context, cfg: &Config, items: &[Item], ui: &Ui, width: f64, hei
     cr.clip();
     let text = Text::new(cr, cfg);
     let row_h = text.row_height(cfg.padding);
-    let prompt_w = draw_input(&text, cfg, ui, width, row_h)?;
+    let lang_w = draw_language(&text, cfg, width, row_h)?;
+    let prompt_w = draw_input(&text, cfg, ui, width - lang_w, row_h)?;
     if cfg.lines > 0 {
         draw_vertical(&text, cfg, items, ui, width, row_h)?;
     } else {
-        draw_horizontal(&text, cfg, items, ui, width, row_h, prompt_w)?;
+        draw_horizontal(&text, cfg, items, ui, width - lang_w, row_h, prompt_w)?;
     }
     cr.restore()?;
 
@@ -124,15 +126,35 @@ pub fn draw(cr: &Context, cfg: &Config, items: &[Item], ui: &Ui, width: f64, hei
     Ok(())
 }
 
-/// Prompt et champ de saisie ; renvoie la largeur du pavé du prompt.
+/// Pavé « EN » / « FR » au bout de la ligne de saisie (Ctrl+L change de
+/// langue) ; renvoie sa largeur. Absent en mode dmenu.
+fn draw_language(text: &Text, cfg: &Config, width: f64, row_h: f64) -> Result<f64> {
+    if cfg.dmenu {
+        return Ok(0.0);
+    }
+    let cr = text.cr;
+    let pad = f64::from(cfg.padding);
+    let layout = text.layout(&i18n::current().code().to_uppercase());
+    let w = f64::from(layout.pixel_size().0) + pad * 2.0;
+    cr.rectangle(width - w, 0.0, w, row_h);
+    set_color(cr, &cfg.colors.selection_background);
+    cr.fill()?;
+    set_color(cr, &cfg.colors.foreground);
+    text.show(&layout, width - w + pad, 0.0, row_h);
+    Ok(w)
+}
+
+/// Prompt et champ de saisie, sur la largeur `width` ; renvoie la largeur
+/// du pavé du prompt.
 fn draw_input(text: &Text, cfg: &Config, ui: &Ui, width: f64, row_h: f64) -> Result<f64> {
     let cr = text.cr;
     let pad = f64::from(cfg.padding);
     let colors = &cfg.colors;
 
     let mut prompt_w = 0.0;
-    if !cfg.prompt.is_empty() {
-        let layout = text.layout(&cfg.prompt);
+    let prompt = cfg.prompt();
+    if !prompt.is_empty() {
+        let layout = text.layout(prompt);
         prompt_w = f64::from(layout.pixel_size().0) + pad * 2.0;
         cr.rectangle(0.0, 0.0, prompt_w, row_h);
         set_color(cr, &colors.prompt_background);

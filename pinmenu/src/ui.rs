@@ -38,6 +38,8 @@ pub enum Action {
     TogglePin(usize),
     /// Monter / descendre l'entrée épinglée `item` d'un cran (Alt+↑/↓).
     MovePin { item: usize, up: bool },
+    /// Passer de l'anglais au français ou inversement (Ctrl+L).
+    ToggleLanguage,
 }
 
 #[derive(Debug, Default)]
@@ -79,7 +81,7 @@ impl Ui {
         }
     }
 
-    fn refilter(&mut self, items: &[Item], cfg: &Config) {
+    pub fn refilter(&mut self, items: &[Item], cfg: &Config) {
         self.matches = matcher::filter(items, &self.query, cfg.case_sensitive);
         self.selected = 0;
         self.scroll = 0;
@@ -159,6 +161,11 @@ impl Ui {
                 Some(i) if !cfg.dmenu => Action::TogglePin(i),
                 _ => Action::None,
             };
+        }
+
+        if ctrl('l') {
+            // En mode dmenu, les entrées viennent de stdin : rien à traduire.
+            return if cfg.dmenu { Action::None } else { Action::ToggleLanguage };
         }
 
         // Alt+↑/↓ réordonne les épingles ; sur une entrée non épinglée (ou en
@@ -409,6 +416,10 @@ mod tests {
 
         h.cfg.dmenu = true;
         assert_eq!(h.press(Keysym::p, false, true, false), Action::None);
+        assert_eq!(h.ctrl(Keysym::l), Action::None);
+        h.cfg.dmenu = false;
+        assert_eq!(h.ctrl(Keysym::L), Action::ToggleLanguage);
+        h.cfg.dmenu = true;
         h.ui.refresh(&h.items, &h.cfg, 2);
         assert_eq!(h.press(Keysym::Up, false, true, false), Action::Redraw);
     }

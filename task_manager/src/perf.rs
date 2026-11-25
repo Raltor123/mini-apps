@@ -51,7 +51,8 @@ pub struct CpuStatic {
     pub governor: String,
     pub driver: String,
     pub arch: String,
-    pub family_model: String,
+    /// Famille, modèle et stepping (`/proc/cpuinfo`).
+    pub family_model: [String; 3],
     pub microcode: String,
     pub flags_count: usize,
     pub interesting_flags: Vec<String>,
@@ -481,7 +482,7 @@ impl PerfCollector {
                         if name.starts_with("wg") || name.starts_with("tun") || name.starts_with("tailscale") {
                             "VPN"
                         } else {
-                            "Virtuelle"
+                            "Virtual"
                         }
                     } else {
                         "Ethernet"
@@ -717,10 +718,10 @@ fn short_vendor(v: &str) -> String {
 fn engine_label(name: &str) -> String {
     match name {
         "gfx" | "render" | "rcs" => "3D".into(),
-        "compute" | "ccs" => "Calcul".into(),
-        "dma" | "copy" | "bcs" => "Copie".into(),
-        "dec" | "video" | "vcs" => "Décodage vidéo".into(),
-        "enc" | "video-enhance" | "vecs" => "Encodage vidéo".into(),
+        "compute" | "ccs" => "Compute".into(),
+        "dma" | "copy" | "bcs" => "Copy".into(),
+        "dec" | "video" | "vcs" => "Video decode".into(),
+        "enc" | "video-enhance" | "vecs" => "Video encode".into(),
         "jpeg" => "JPEG".into(),
         other => other.to_owned(),
     }
@@ -793,7 +794,7 @@ fn cpu_static() -> CpuStatic {
             _ => {}
         }
     }
-    s.family_model = format!("Famille {family}, modèle {model}, stepping {stepping}");
+    s.family_model = [family, model, stepping];
     let mut i = 0;
     loop {
         let base = PathBuf::from(format!("/sys/devices/system/cpu/cpu{i}"));
@@ -862,11 +863,11 @@ fn disk_static(name: &str, sys: &Path) -> Disk {
     let kind = if name.starts_with("nvme") {
         "SSD (NVMe)"
     } else if name.starts_with("zram") {
-        "zram (RAM compressée)"
+        "zram (compressed RAM)"
     } else if real.contains("/usb") {
         "USB"
     } else if name.starts_with("mmcblk") {
-        "Carte SD/eMMC"
+        "SD card/eMMC"
     } else if rotational {
         "HDD"
     } else {

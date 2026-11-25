@@ -3,6 +3,7 @@
 use eframe::egui::{self, Align, Color32, Layout, RichText, Sense, Vec2};
 
 use super::graph::{self, Series};
+use crate::i18n::{self, tr, trf};
 use crate::perf::{Disk, Gpu, History, NetIf, PerfSnapshot};
 use crate::util::{fmt_bits, fmt_bytes, fmt_duration, fmt_mhz, fmt_rate};
 
@@ -35,7 +36,7 @@ pub fn perf_tab(st: &mut PerfState, ui: &mut egui::Ui, p: &PerfSnapshot) {
                 ui,
                 st,
                 Item::Cpu,
-                "Processeur",
+                tr!("CPU", "Processeur"),
                 &format!("{:.0} %  {}", p.cpu.total.last(), avg_freq(p)),
                 &[Series::filled(&p.cpu.total, graph::CPU)],
                 100.0,
@@ -46,7 +47,15 @@ pub fn perf_tab(st: &mut PerfState, ui: &mut egui::Ui, p: &PerfSnapshot) {
                 fmt_bytes(p.mem.total as f64),
                 p.mem.used_hist.last()
             );
-            side_item(ui, st, Item::Mem, "Mémoire", &mem_txt, &[Series::filled(&p.mem.used_hist, graph::MEM)], 100.0);
+            side_item(
+                ui,
+                st,
+                Item::Mem,
+                tr!("Memory", "Mémoire"),
+                &mem_txt,
+                &[Series::filled(&p.mem.used_hist, graph::MEM)],
+                100.0,
+            );
             for (i, g) in p.gpus.iter().enumerate() {
                 let title = format!("GPU {i}");
                 let temp = g.temps.first().map(|t| format!(" ({:.0} °C)", t.1)).unwrap_or_default();
@@ -62,8 +71,8 @@ pub fn perf_tab(st: &mut PerfState, ui: &mut egui::Ui, p: &PerfSnapshot) {
                 );
             }
             for d in &p.disks {
-                let title = format!("Disque ({})", d.name);
-                let txt = format!("{}\n{:.0} %", d.kind, d.active.last());
+                let title = trf!("Disk ({})", "Disque ({})", d.name);
+                let txt = format!("{}\n{:.0} %", i18n::term(&d.kind), d.active.last());
                 side_item(
                     ui,
                     st,
@@ -75,8 +84,8 @@ pub fn perf_tab(st: &mut PerfState, ui: &mut egui::Ui, p: &PerfSnapshot) {
                 );
             }
             for n in &p.nets {
-                let title = format!("{} ({})", n.kind, n.name);
-                let txt = format!("E : {}  R : {}", fmt_bits(n.tx_rate), fmt_bits(n.rx_rate));
+                let title = format!("{} ({})", i18n::term(&n.kind), n.name);
+                let txt = trf!("S: {}  R: {}", "E : {}  R : {}", fmt_bits(n.tx_rate), fmt_bits(n.rx_rate));
                 let m = graph::nice_max(n.rx.max().max(n.tx.max()));
                 side_item(
                     ui,
@@ -216,13 +225,13 @@ fn graph_height(ui: &egui::Ui) -> f32 {
 fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
     let s = &p.cpu_static;
     let c = &p.cpu;
-    title(ui, "Processeur", &s.model);
+    title(ui, tr!("CPU", "Processeur"), &s.model);
     ui.horizontal(|ui| {
-        ui.weak("Affichage :");
-        ui.selectable_value(&mut st.per_core, false, "Utilisation globale");
-        ui.selectable_value(&mut st.per_core, true, "Processeurs logiques");
+        ui.weak(tr!("Show:", "Affichage :"));
+        ui.selectable_value(&mut st.per_core, false, tr!("Overall utilization", "Utilisation globale"));
+        ui.selectable_value(&mut st.per_core, true, tr!("Logical processors", "Processeurs logiques"));
     });
-    caption(ui, "% d'utilisation sur 60 secondes", "100 %");
+    caption(ui, tr!("% utilization over 60 seconds", "% d'utilisation sur 60 secondes"), "100 %");
     let w = ui.available_width();
     let h = graph_height(ui);
     if st.per_core && !c.per_core.is_empty() {
@@ -252,36 +261,42 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
         big_stats_wrap(
             ui,
             &[
-                ("Utilisation", format!("{:.0} %", c.total.last())),
-                ("Vitesse", avg_freq(p)),
-                ("Température", c.temps.first().map(|t| format!("{:.1} °C", t.1)).unwrap_or_default()),
+                (tr!("Utilization", "Utilisation"), format!("{:.0} %", c.total.last())),
+                (tr!("Speed", "Vitesse"), avg_freq(p)),
+                (
+                    tr!("Temperature", "Température"),
+                    c.temps.first().map(|t| format!("{:.1} °C", t.1)).unwrap_or_default(),
+                ),
             ],
         );
         big_stats_wrap(
             ui,
             &[
-                ("Processus", c.procs.to_string()),
+                (tr!("Processes", "Processus"), c.procs.to_string()),
                 ("Threads", c.threads.to_string()),
-                ("Descripteurs", c.handles.to_string()),
+                (tr!("Handles", "Descripteurs"), c.handles.to_string()),
             ],
         );
-        big_stats_wrap(ui, &[("Temps d'activité", fmt_duration(c.uptime))]);
+        big_stats_wrap(ui, &[(tr!("Up time", "Temps d'activité"), fmt_duration(c.uptime))]);
         ui.add_space(6.0);
         kv_grid(
             ui,
             "cpu_dyn",
             &[
-                ("Utilisateur / Système", format!("{:.1} % / {:.1} %", c.user_pct, c.system_pct)),
-                ("Attente E/S", format!("{:.1} %", c.iowait_pct)),
-                ("Charge moyenne (1/5/15 min)", format!("{:.2} / {:.2} / {:.2}", c.load[0], c.load[1], c.load[2])),
-                ("Changements de contexte", format!("{:.0} /s", c.ctxt_rate)),
-                ("Interruptions", format!("{:.0} /s", c.intr_rate)),
-                ("Puissance (RAPL)", c.power_w.map(|w| format!("{w:.1} W")).unwrap_or_default()),
+                (tr!("User / System", "Utilisateur / Système"), format!("{:.1} % / {:.1} %", c.user_pct, c.system_pct)),
+                (tr!("I/O wait", "Attente E/S"), format!("{:.1} %", c.iowait_pct)),
+                (
+                    tr!("Load average (1/5/15 min)", "Charge moyenne (1/5/15 min)"),
+                    format!("{:.2} / {:.2} / {:.2}", c.load[0], c.load[1], c.load[2]),
+                ),
+                (tr!("Context switches", "Changements de contexte"), format!("{:.0} /s", c.ctxt_rate)),
+                (tr!("Interrupts", "Interruptions"), format!("{:.0} /s", c.intr_rate)),
+                (tr!("Power (RAPL)", "Puissance (RAPL)"), c.power_w.map(|w| format!("{w:.1} W")).unwrap_or_default()),
             ],
         );
         for (k, v) in c.temps.iter().skip(1) {
             ui.horizontal(|ui| {
-                ui.weak(format!("Température {k}"));
+                ui.weak(trf!("Temperature {k}", "Température {k}"));
                 ui.label(format!("{v:.1} °C"));
             });
         }
@@ -295,7 +310,7 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
                 .map(|c| {
                     let total = c.size_kb * c.instances as u64;
                     let kind = match c.kind.as_str() {
-                        "Data" => " (données)",
+                        "Data" => tr!(" (data)", " (données)"),
                         "Instruction" => " (instructions)",
                         _ => "",
                     };
@@ -313,9 +328,9 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
             ui,
             "cpu_static",
             &[
-                ("Vitesse de base", s.base_mhz.map(fmt_mhz).unwrap_or_default()),
+                (tr!("Base speed", "Vitesse de base"), s.base_mhz.map(fmt_mhz).unwrap_or_default()),
                 (
-                    "Fréquence min / max",
+                    tr!("Min / max frequency", "Fréquence min / max"),
                     if s.max_mhz > 0.0 {
                         format!("{} / {}", fmt_mhz(s.min_mhz), fmt_mhz(s.max_mhz))
                     } else {
@@ -323,36 +338,47 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
                     },
                 ),
                 ("Sockets", s.sockets.to_string()),
-                ("Cœurs", s.cores.to_string()),
-                ("Processeurs logiques", s.threads.to_string()),
+                (tr!("Cores", "Cœurs"), s.cores.to_string()),
+                (tr!("Logical processors", "Processeurs logiques"), s.threads.to_string()),
                 (
-                    "Virtualisation",
-                    s.virtualization.map(|v| format!("{v} (disponible)")).unwrap_or_else(|| "Non disponible".into()),
+                    tr!("Virtualization", "Virtualisation"),
+                    s.virtualization
+                        .map(|v| trf!("{v} (available)", "{v} (disponible)"))
+                        .unwrap_or_else(|| tr!("Not available", "Non disponible").into()),
                 ),
                 ("Cache L1", cache(1)),
                 ("Cache L2", cache(2)),
                 ("Cache L3", cache(3)),
-                ("Fabricant", s.vendor.clone()),
-                ("Identification", s.family_model.clone()),
+                (tr!("Vendor", "Fabricant"), s.vendor.clone()),
+                (
+                    "Identification",
+                    trf!(
+                        "Family {}, model {}, stepping {}",
+                        "Famille {}, modèle {}, stepping {}",
+                        s.family_model[0],
+                        s.family_model[1],
+                        s.family_model[2]
+                    ),
+                ),
                 ("Microcode", s.microcode.clone()),
                 ("Architecture", s.arch.clone()),
-                ("Pilote de fréquence", s.driver.clone()),
-                ("Gouverneur", s.governor.clone()),
+                (tr!("Frequency driver", "Pilote de fréquence"), s.driver.clone()),
+                (tr!("Governor", "Gouverneur"), s.governor.clone()),
                 ("Extensions", s.interesting_flags.join(", ")),
-                ("Noyau", format!("Linux {}", p.kernel)),
-                ("Nom d'hôte", p.hostname.clone()),
+                (tr!("Kernel", "Noyau"), format!("Linux {}", p.kernel)),
+                (tr!("Host name", "Nom d'hôte"), p.hostname.clone()),
             ],
         );
     });
 
     ui.add_space(10.0);
-    ui.collapsing(RichText::new("Détail par processeur logique").strong(), |ui| {
+    ui.collapsing(RichText::new(tr!("Per logical processor", "Détail par processeur logique")).strong(), |ui| {
         egui::Grid::new("core_table").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
             ui.strong("CPU");
-            ui.strong("Cœur");
-            ui.strong("Utilisation");
+            ui.strong(tr!("Core", "Cœur"));
+            ui.strong(tr!("Utilization", "Utilisation"));
             ui.strong("");
-            ui.strong("Fréquence");
+            ui.strong(tr!("Frequency", "Fréquence"));
             ui.end_row();
             for (i, h) in c.per_core.iter().enumerate() {
                 let (core, sock) = s.topology.get(i).copied().unwrap_or((i, 0));
@@ -371,14 +397,14 @@ fn cpu_view(ui: &mut egui::Ui, st: &mut PerfState, p: &PerfSnapshot) {
 
 fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
     let m = &p.mem;
-    title(ui, "Mémoire", &fmt_bytes(m.total as f64));
-    caption(ui, "Utilisation de la mémoire", &fmt_bytes(m.total as f64));
+    title(ui, tr!("Memory", "Mémoire"), &fmt_bytes(m.total as f64));
+    caption(ui, tr!("Memory usage", "Utilisation de la mémoire"), &fmt_bytes(m.total as f64));
     let w = ui.available_width();
     graph::graph(ui, Vec2::new(w, graph_height(ui)), &[Series::filled(&m.used_hist, graph::MEM)], 100.0, true, None);
     ui.add_space(6.0);
 
     // Barre de composition.
-    caption(ui, "Composition de la mémoire", "");
+    caption(ui, tr!("Memory composition", "Composition de la mémoire"), "");
     let cached = m.get("Cached") + m.get("Buffers") + m.get("SReclaimable");
     let dirty = m.get("Dirty") + m.get("Writeback");
     let free = m.get("MemFree");
@@ -386,10 +412,10 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 36.0), Sense::hover());
     let tot = m.total.max(1) as f32;
     let parts = [
-        ("En cours d'utilisation", used, graph::MEM.gamma_multiply(0.7)),
-        ("Modifiée (à écrire)", dirty, Color32::from_rgb(180, 120, 200)),
-        ("Cache / tampons", cached.saturating_sub(dirty), graph::MEM.gamma_multiply(0.3)),
-        ("Libre", free, Color32::TRANSPARENT),
+        (tr!("In use", "En cours d'utilisation"), used, graph::MEM.gamma_multiply(0.7)),
+        (tr!("Modified (to be written)", "Modifiée (à écrire)"), dirty, Color32::from_rgb(180, 120, 200)),
+        (tr!("Cache / buffers", "Cache / tampons"), cached.saturating_sub(dirty), graph::MEM.gamma_multiply(0.3)),
+        (tr!("Free", "Libre"), free, Color32::TRANSPARENT),
     ];
     let mut x = rect.left();
     let mut hover = String::new();
@@ -399,7 +425,7 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
         ui.painter().rect_filled(r, 0.0, color);
         ui.painter().line_segment([r.right_top(), r.right_bottom()], egui::Stroke::new(1.0, graph::MEM));
         if resp.hovered() && ui.input(|i| i.pointer.hover_pos()).is_some_and(|pp| r.contains(pp)) {
-            hover = format!("{name} : {}", fmt_bytes(v as f64));
+            hover = trf!("{name}: {}", "{name} : {}", fmt_bytes(v as f64));
         }
         x += wpart;
     }
@@ -411,15 +437,21 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
 
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
-        big_stats_wrap(ui, &[("Utilisée", fmt_bytes(m.used as f64)), ("Disponible", fmt_bytes(m.available as f64))]);
+        big_stats_wrap(
+            ui,
+            &[
+                (tr!("Used", "Utilisée"), fmt_bytes(m.used as f64)),
+                (tr!("Available", "Disponible"), fmt_bytes(m.available as f64)),
+            ],
+        );
         big_stats_wrap(
             ui,
             &[
                 (
-                    "Validée",
+                    tr!("Committed", "Validée"),
                     format!("{} / {}", fmt_bytes(m.get("Committed_AS") as f64), fmt_bytes(m.get("CommitLimit") as f64)),
                 ),
-                ("En cache", fmt_bytes(cached as f64)),
+                (tr!("Cached", "En cache"), fmt_bytes(cached as f64)),
             ],
         );
         if m.swap_total > 0 {
@@ -437,26 +469,35 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
             "mem_kv",
             &[
                 ("Total", b("MemTotal")),
-                ("Libre", b("MemFree")),
-                ("Cache de pages", b("Cached")),
-                ("Tampons", b("Buffers")),
-                ("Partagée (shmem/tmpfs)", b("Shmem")),
+                (tr!("Free", "Libre"), b("MemFree")),
+                (tr!("Page cache", "Cache de pages"), b("Cached")),
+                (tr!("Buffers", "Tampons"), b("Buffers")),
+                (tr!("Shared (shmem/tmpfs)", "Partagée (shmem/tmpfs)"), b("Shmem")),
                 ("Active / Inactive", format!("{} / {}", b("Active"), b("Inactive"))),
-                ("Anonyme", b("AnonPages")),
-                ("Projetée (mmap)", b("Mapped")),
-                ("Modifiée (dirty)", b("Dirty")),
-                ("En écriture", b("Writeback")),
-                ("Slab (récupérable / non)", format!("{} / {}", b("SReclaimable"), b("SUnreclaim"))),
-                ("Piles noyau", b("KernelStack")),
-                ("Tables de pages", b("PageTables")),
-                ("Vmalloc utilisé", b("VmallocUsed")),
-                ("Huge pages transparentes", b("AnonHugePages")),
-                ("Huge pages (total/libres)", format!("{} / {}", m.get("HugePages_Total"), m.get("HugePages_Free"))),
-                ("Zswap (original → compressé)", zswap),
-                ("Swap en cache", b("SwapCached")),
-                ("Swap utilisé", format!("{} / {}", fmt_bytes(m.swap_used as f64), fmt_bytes(m.swap_total as f64))),
+                (tr!("Anonymous", "Anonyme"), b("AnonPages")),
+                (tr!("Mapped (mmap)", "Projetée (mmap)"), b("Mapped")),
+                (tr!("Modified (dirty)", "Modifiée (dirty)"), b("Dirty")),
+                (tr!("Writeback", "En écriture"), b("Writeback")),
                 (
-                    "Matériel corrompu",
+                    tr!("Slab (reclaimable / not)", "Slab (récupérable / non)"),
+                    format!("{} / {}", b("SReclaimable"), b("SUnreclaim")),
+                ),
+                (tr!("Kernel stacks", "Piles noyau"), b("KernelStack")),
+                (tr!("Page tables", "Tables de pages"), b("PageTables")),
+                (tr!("Vmalloc used", "Vmalloc utilisé"), b("VmallocUsed")),
+                (tr!("Transparent huge pages", "Huge pages transparentes"), b("AnonHugePages")),
+                (
+                    tr!("Huge pages (total/free)", "Huge pages (total/libres)"),
+                    format!("{} / {}", m.get("HugePages_Total"), m.get("HugePages_Free")),
+                ),
+                (tr!("Zswap (original → compressed)", "Zswap (original → compressé)"), zswap),
+                (tr!("Swap cached", "Swap en cache"), b("SwapCached")),
+                (
+                    tr!("Swap used", "Swap utilisé"),
+                    format!("{} / {}", fmt_bytes(m.swap_used as f64), fmt_bytes(m.swap_total as f64)),
+                ),
+                (
+                    tr!("Hardware corrupted", "Matériel corrompu"),
                     if m.get("HardwareCorrupted") > 0 { b("HardwareCorrupted") } else { String::new() },
                 ),
             ],
@@ -467,14 +508,18 @@ fn mem_view(ui: &mut egui::Ui, p: &PerfSnapshot) {
 // ------------------------------------------------------------------ Disque
 
 fn disk_view(ui: &mut egui::Ui, d: &Disk) {
-    title(ui, &format!("Disque ({})", d.name), &d.model);
-    caption(ui, "Temps d'activité", "100 %");
+    title(ui, &trf!("Disk ({})", "Disque ({})", d.name), &d.model);
+    caption(ui, tr!("Active time", "Temps d'activité"), "100 %");
     let w = ui.available_width();
     let h = graph_height(ui) * 0.7;
     graph::graph(ui, Vec2::new(w, h), &[Series::filled(&d.active, graph::DISK)], 100.0, true, None);
     ui.add_space(6.0);
     let m = graph::nice_max(d.read.max().max(d.write.max()));
-    caption(ui, "Vitesse de transfert (— lecture, - - écriture)", &fmt_rate(m as f64));
+    caption(
+        ui,
+        tr!("Transfer rate (— read, - - write)", "Vitesse de transfert (— lecture, - - écriture)"),
+        &fmt_rate(m as f64),
+    );
     graph::graph(
         ui,
         Vec2::new(w, h * 0.6),
@@ -489,20 +534,23 @@ fn disk_view(ui: &mut egui::Ui, d: &Disk) {
         big_stats_wrap(
             ui,
             &[
-                ("Temps d'activité", format!("{:.0} %", d.active.last())),
-                ("Temps de réponse moyen", format!("{:.2} ms", d.avg_resp_ms)),
+                (tr!("Active time", "Temps d'activité"), format!("{:.0} %", d.active.last())),
+                (tr!("Average response time", "Temps de réponse moyen"), format!("{:.2} ms", d.avg_resp_ms)),
             ],
         );
         big_stats_wrap(
             ui,
-            &[("Vitesse de lecture", fmt_rate(d.read_rate)), ("Vitesse d'écriture", fmt_rate(d.write_rate))],
+            &[
+                (tr!("Read speed", "Vitesse de lecture"), fmt_rate(d.read_rate)),
+                (tr!("Write speed", "Vitesse d'écriture"), fmt_rate(d.write_rate)),
+            ],
         );
         big_stats_wrap(
             ui,
             &[
-                ("IOPS lecture", format!("{:.0}", d.read_iops)),
-                ("IOPS écriture", format!("{:.0}", d.write_iops)),
-                ("Température", d.temp.map(|t| format!("{t:.0} °C")).unwrap_or_default()),
+                (tr!("Read IOPS", "IOPS lecture"), format!("{:.0}", d.read_iops)),
+                (tr!("Write IOPS", "IOPS écriture"), format!("{:.0}", d.write_iops)),
+                (tr!("Temperature", "Température"), d.temp.map(|t| format!("{t:.0} °C")).unwrap_or_default()),
             ],
         );
         let ui = &mut cols[1];
@@ -510,23 +558,27 @@ fn disk_view(ui: &mut egui::Ui, d: &Disk) {
             ui,
             "disk_kv",
             &[
-                ("Capacité", fmt_bytes(d.size as f64)),
-                ("Type", d.kind.clone()),
-                ("Modèle", d.model.clone()),
-                ("Numéro de série", d.serial.clone()),
-                ("Micrologiciel", d.firmware.clone()),
-                ("Amovible", if d.removable { "Oui".into() } else { "Non".into() }),
-                ("Ordonnanceur E/S", d.scheduler.clone()),
-                ("Total lu depuis le démarrage", fmt_bytes(d.read_total as f64)),
-                ("Total écrit depuis le démarrage", fmt_bytes(d.write_total as f64)),
+                (tr!("Capacity", "Capacité"), fmt_bytes(d.size as f64)),
+                ("Type", i18n::term(&d.kind).to_owned()),
+                (tr!("Model", "Modèle"), d.model.clone()),
+                (tr!("Serial number", "Numéro de série"), d.serial.clone()),
+                (tr!("Firmware", "Micrologiciel"), d.firmware.clone()),
+                (tr!("Removable", "Amovible"), if d.removable { tr!("Yes", "Oui") } else { tr!("No", "Non") }.into()),
+                (tr!("I/O scheduler", "Ordonnanceur E/S"), d.scheduler.clone()),
+                (tr!("Total read since boot", "Total lu depuis le démarrage"), fmt_bytes(d.read_total as f64)),
+                (tr!("Total written since boot", "Total écrit depuis le démarrage"), fmt_bytes(d.write_total as f64)),
             ],
         );
     });
     if !d.mounts.is_empty() {
         ui.add_space(10.0);
-        ui.label(RichText::new("Volumes montés").strong());
+        ui.label(RichText::new(tr!("Mounted volumes", "Volumes montés")).strong());
         egui::Grid::new("mounts").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
-            for h in ["Point de montage", "Périphérique", "Système", "Utilisation", "", "Libre", "Total"] {
+            let headers = tr!(
+                ["Mount point", "Device", "File system", "Usage", "", "Free", "Total"],
+                ["Point de montage", "Périphérique", "Système", "Utilisation", "", "Libre", "Total"]
+            );
+            for h in headers {
                 ui.strong(h);
             }
             ui.end_row();
@@ -549,9 +601,9 @@ fn disk_view(ui: &mut egui::Ui, d: &Disk) {
 // ------------------------------------------------------------------ Réseau
 
 fn net_view(ui: &mut egui::Ui, n: &NetIf) {
-    title(ui, &n.kind, &n.name);
+    title(ui, i18n::term(&n.kind), &n.name);
     let m = graph::nice_max(n.rx.max().max(n.tx.max()));
-    caption(ui, "Débit (— réception, - - envoi)", &fmt_bits(m as f64));
+    caption(ui, tr!("Throughput (— receive, - - send)", "Débit (— réception, - - envoi)"), &fmt_bits(m as f64));
     let w = ui.available_width();
     graph::graph(
         ui,
@@ -564,17 +616,26 @@ fn net_view(ui: &mut egui::Ui, n: &NetIf) {
     ui.add_space(10.0);
     ui.columns(2, |cols| {
         let ui = &mut cols[0];
-        big_stats_wrap(ui, &[("Envoi", fmt_bits(n.tx_rate)), ("Réception", fmt_bits(n.rx_rate))]);
         big_stats_wrap(
             ui,
-            &[("Envoyé (total)", fmt_bytes(n.tx_total as f64)), ("Reçu (total)", fmt_bytes(n.rx_total as f64))],
+            &[(tr!("Send", "Envoi"), fmt_bits(n.tx_rate)), (tr!("Receive", "Réception"), fmt_bits(n.rx_rate))],
+        );
+        big_stats_wrap(
+            ui,
+            &[
+                (tr!("Sent (total)", "Envoyé (total)"), fmt_bytes(n.tx_total as f64)),
+                (tr!("Received (total)", "Reçu (total)"), fmt_bytes(n.rx_total as f64)),
+            ],
         );
         if let Some(q) = n.wifi_quality {
             big_stats_wrap(
                 ui,
                 &[
-                    ("Qualité du signal", format!("{q:.0} %")),
-                    ("Puissance", n.wifi_signal.map(|s| format!("{s:.0} dBm")).unwrap_or_default()),
+                    (tr!("Signal quality", "Qualité du signal"), format!("{q:.0} %")),
+                    (
+                        tr!("Signal strength", "Puissance"),
+                        n.wifi_signal.map(|s| format!("{s:.0} dBm")).unwrap_or_default(),
+                    ),
                 ],
             );
         }
@@ -584,16 +645,25 @@ fn net_view(ui: &mut egui::Ui, n: &NetIf) {
             "net_kv",
             &[
                 ("Interface", n.name.clone()),
-                ("Type de connexion", n.kind.clone()),
-                ("État", if n.up { "Connecté".into() } else { "Déconnecté".into() }),
-                ("Vitesse du lien", n.speed.map(|s| format!("{s} Mbit/s")).unwrap_or_default()),
-                ("Adresse IPv4", n.ipv4.join("\n")),
-                ("Adresse IPv6", n.ipv6.join("\n")),
-                ("Adresse MAC", n.mac.clone()),
+                (tr!("Connection type", "Type de connexion"), i18n::term(&n.kind).to_owned()),
+                (
+                    tr!("State", "État"),
+                    if n.up { tr!("Connected", "Connecté") } else { tr!("Disconnected", "Déconnecté") }.into(),
+                ),
+                (tr!("Link speed", "Vitesse du lien"), n.speed.map(|s| format!("{s} Mbit/s")).unwrap_or_default()),
+                (tr!("IPv4 address", "Adresse IPv4"), n.ipv4.join("\n")),
+                (tr!("IPv6 address", "Adresse IPv6"), n.ipv6.join("\n")),
+                (tr!("MAC address", "Adresse MAC"), n.mac.clone()),
                 ("MTU", n.mtu.to_string()),
-                ("Pilote", n.driver.clone()),
-                ("Paquets reçus / envoyés", format!("{} / {}", n.rx_packets, n.tx_packets)),
-                ("Erreurs réception / envoi", format!("{} / {}", n.rx_errors, n.tx_errors)),
+                (tr!("Driver", "Pilote"), n.driver.clone()),
+                (
+                    tr!("Packets received / sent", "Paquets reçus / envoyés"),
+                    format!("{} / {}", n.rx_packets, n.tx_packets),
+                ),
+                (
+                    tr!("Receive / send errors", "Erreurs réception / envoi"),
+                    format!("{} / {}", n.rx_errors, n.tx_errors),
+                ),
             ],
         );
     });
@@ -606,12 +676,12 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
     let w = ui.available_width();
     let h = graph_height(ui);
     if g.engines.is_empty() {
-        caption(ui, "Utilisation", "100 %");
+        caption(ui, tr!("Utilization", "Utilisation"), "100 %");
         graph::graph(ui, Vec2::new(w, h), &[Series::filled(&g.usage, graph::GPU)], 100.0, true, None);
     } else {
         // Une vue globale + un graphique par moteur, comme Windows.
-        let mut all: Vec<(&str, &History)> = vec![("Utilisation globale", &g.usage)];
-        all.extend(g.engines.iter().map(|(n, h)| (n.as_str(), h)));
+        let mut all: Vec<(&str, &History)> = vec![(tr!("Overall utilization", "Utilisation globale"), &g.usage)];
+        all.extend(g.engines.iter().map(|(n, h)| (i18n::term(n), h)));
         let cols = if all.len() <= 2 {
             all.len()
         } else if all.len() <= 4 {
@@ -643,7 +713,7 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
     }
     if let Some(total) = g.vram_total {
         ui.add_space(6.0);
-        caption(ui, "Mémoire vidéo dédiée", &fmt_bytes(total as f64));
+        caption(ui, tr!("Dedicated video memory", "Mémoire vidéo dédiée"), &fmt_bytes(total as f64));
         graph::graph(ui, Vec2::new(w, 60.0), &[Series::filled(&g.vram_hist, graph::GPU)], 100.0, true, None);
     }
     ui.add_space(10.0);
@@ -653,9 +723,9 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
         big_stats_wrap(
             ui,
             &[
-                ("Utilisation", format!("{:.0} %", g.usage.last())),
+                (tr!("Utilization", "Utilisation"), format!("{:.0} %", g.usage.last())),
                 (
-                    "Mémoire dédiée",
+                    tr!("Dedicated memory", "Mémoire dédiée"),
                     match (g.vram_used, g.vram_total) {
                         (Some(u), Some(t)) => format!("{} / {}", fmt_bytes(u as f64), fmt_bytes(t as f64)),
                         _ => String::new(),
@@ -666,14 +736,17 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
         big_stats_wrap(
             ui,
             &[
-                ("Température", g.temps.first().map(|t| format!("{:.0} °C", t.1)).unwrap_or_default()),
-                ("Puissance", opt(g.power_w, &|w| format!("{w:.0} W"))),
-                ("Fréquence", opt(g.core_mhz, &fmt_mhz)),
+                (
+                    tr!("Temperature", "Température"),
+                    g.temps.first().map(|t| format!("{:.0} °C", t.1)).unwrap_or_default(),
+                ),
+                (tr!("Power", "Puissance"), opt(g.power_w, &|w| format!("{w:.0} W"))),
+                (tr!("Frequency", "Fréquence"), opt(g.core_mhz, &fmt_mhz)),
             ],
         );
         if !g.sclk_levels.is_empty() {
             ui.add_space(6.0);
-            ui.collapsing("États de fréquence (cœur / mémoire)", |ui| {
+            ui.collapsing(tr!("Frequency states (core / memory)", "États de fréquence (cœur / mémoire)"), |ui| {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         for l in &g.sclk_levels {
@@ -690,40 +763,43 @@ fn gpu_view(ui: &mut egui::Ui, g: &Gpu) {
             });
         }
         let ui = &mut cols[1];
-        let temps: Vec<String> = g.temps.iter().map(|(k, v)| format!("{k} : {v:.0} °C")).collect();
+        let temps: Vec<String> = g.temps.iter().map(|(k, v)| trf!("{k}: {v:.0} °C", "{k} : {v:.0} °C")).collect();
         kv_grid(
             ui,
             "gpu_kv",
             &[
-                ("Fabricant", g.vendor.clone()),
-                ("Pilote", g.driver.clone()),
-                ("Emplacement PCI", g.pci_slot.clone()),
-                ("ID PCI", g.pci_id.clone()),
+                (tr!("Vendor", "Fabricant"), g.vendor.clone()),
+                (tr!("Driver", "Pilote"), g.driver.clone()),
+                (tr!("PCI slot", "Emplacement PCI"), g.pci_slot.clone()),
+                (tr!("PCI ID", "ID PCI"), g.pci_id.clone()),
                 ("VBIOS", g.vbios.clone()),
-                ("Charge mémoire (contrôleur)", g.mem_busy.map(|v| format!("{v:.0} %")).unwrap_or_default()),
                 (
-                    "Mémoire partagée (GTT)",
+                    tr!("Memory controller load", "Charge mémoire (contrôleur)"),
+                    g.mem_busy.map(|v| format!("{v:.0} %")).unwrap_or_default(),
+                ),
+                (
+                    tr!("Shared memory (GTT)", "Mémoire partagée (GTT)"),
                     match (g.gtt_used, g.gtt_total) {
                         (Some(u), Some(t)) => format!("{} / {}", fmt_bytes(u as f64), fmt_bytes(t as f64)),
                         _ => String::new(),
                     },
                 ),
-                ("Températures", temps.join("\n")),
-                ("Limite de puissance", opt(g.power_cap_w, &|w| format!("{w:.0} W"))),
-                ("Fréquence mémoire", opt(g.mem_mhz, &fmt_mhz)),
-                ("Tension cœur", opt(g.voltage_mv, &|v| format!("{v:.0} mV"))),
+                (tr!("Temperatures", "Températures"), temps.join("\n")),
+                (tr!("Power limit", "Limite de puissance"), opt(g.power_cap_w, &|w| format!("{w:.0} W"))),
+                (tr!("Memory clock", "Fréquence mémoire"), opt(g.mem_mhz, &fmt_mhz)),
+                (tr!("Core voltage", "Tension cœur"), opt(g.voltage_mv, &|v| format!("{v:.0} mV"))),
                 (
-                    "Ventilateur",
+                    tr!("Fan", "Ventilateur"),
                     match (g.fan_rpm, g.fan_pct) {
-                        (Some(r), Some(p)) => format!("{r} tr/min ({p:.0} %)"),
-                        (Some(r), None) => format!("{r} tr/min"),
+                        (Some(r), Some(p)) => trf!("{r} RPM ({p:.0} %)", "{r} tr/min ({p:.0} %)"),
+                        (Some(r), None) => trf!("{r} RPM", "{r} tr/min"),
                         (None, Some(p)) => format!("{p:.0} %"),
                         _ => String::new(),
                     },
                 ),
-                ("Lien PCIe (actuel)", g.pcie_link.clone()),
-                ("Lien PCIe (max)", g.pcie_max.clone()),
-                ("Niveau de performance", g.perf_level.clone()),
+                (tr!("PCIe link (current)", "Lien PCIe (actuel)"), g.pcie_link.clone()),
+                (tr!("PCIe link (max)", "Lien PCIe (max)"), g.pcie_max.clone()),
+                (tr!("Performance level", "Niveau de performance"), g.perf_level.clone()),
             ],
         );
     });

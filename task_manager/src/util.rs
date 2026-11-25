@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use crate::i18n::tr;
+
 pub fn read_str(path: impl AsRef<Path>) -> Option<String> {
     std::fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
 }
@@ -13,14 +15,16 @@ pub fn read_i64(path: impl AsRef<Path>) -> Option<i64> {
 }
 
 pub fn fmt_bytes(b: f64) -> String {
-    const UNITS: [&str; 6] = ["o", "Ko", "Mo", "Go", "To", "Po"];
+    const UNITS_EN: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    const UNITS_FR: [&str; 6] = ["o", "Ko", "Mo", "Go", "To", "Po"];
+    let units = tr!(UNITS_EN, UNITS_FR);
     let mut v = b;
     let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
+    while v >= 1024.0 && i < units.len() - 1 {
         v /= 1024.0;
         i += 1;
     }
-    if i == 0 || v >= 100.0 { format!("{v:.0} {}", UNITS[i]) } else { format!("{v:.1} {}", UNITS[i]) }
+    if i == 0 || v >= 100.0 { format!("{v:.0} {}", units[i]) } else { format!("{v:.1} {}", units[i]) }
 }
 
 pub fn fmt_rate(b: f64) -> String {

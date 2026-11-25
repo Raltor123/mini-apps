@@ -11,6 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::i18n::{self, Lang, tr};
 use crate::text::fold;
 
 /// Une entrée sélectionnable dans la liste.
@@ -19,6 +20,10 @@ pub struct Item {
     /// Texte affiché, aussi utilisé pour le tri alphabétique.
     pub display: String,
     pub display_folded: String,
+    /// Autres noms de l'application (`Name=` et ses traductions anglaises
+    /// et françaises), repliés : une épingle posée dans une langue la
+    /// désigne encore dans l'autre.
+    pub aliases_folded: Vec<String>,
     /// Nom générique et mots-clés, consultés si le nom ne correspond pas.
     pub search_extra: Option<String>,
     pub search_extra_folded: Option<String>,
@@ -64,8 +69,9 @@ pub fn application_dirs() -> Vec<PathBuf> {
     dirs.into_iter().map(|d| d.join("applications")).collect()
 }
 
-/// Langue préférée pour les clés localisées (`Name[fr_FR]`, `Name[fr]`),
-/// d'après `LC_ALL`, `LC_MESSAGES` puis `LANG`.
+/// Langue préférée pour les clés localisées (`Name[fr_FR]`, `Name[fr]`) :
+/// celle de l'interface, avec le pays de la locale du système s'il s'agit
+/// de la même langue.
 #[derive(Debug, Clone, Default)]
 pub struct Locale {
     lang: String,
@@ -73,13 +79,9 @@ pub struct Locale {
 }
 
 impl Locale {
-    pub fn from_env() -> Self {
-        ["LC_ALL", "LC_MESSAGES", "LANG"]
-            .iter()
-            .filter_map(|v| env::var(v).ok())
-            .find(|v| !v.is_empty())
-            .map(|v| Self::parse(&v))
-            .unwrap_or_default()
+    pub fn for_lang(lang: Lang) -> Self {
+        let system = Self::parse(&i18n::system_locale());
+        if system.lang == lang.code() { system } else { Locale { lang: lang.code().to_owned(), country: None } }
     }
 
     /// `fr_FR.UTF-8@euro` → langue `fr`, pays `FR`.
@@ -111,9 +113,10 @@ impl Locale {
     }
 }
 
-/// Charge toutes les applications installées.
+/// Charge toutes les applications installées, nommées dans la langue de
+/// l'interface.
 pub fn load_applications() -> Vec<Item> {
-    load_from_dirs(&application_dirs(), &Locale::from_env())
+    load_from_dirs(&application_dirs(), &Locale::for_lang(i18n::current()))
 }
 
 /// Parcourt `dirs` (dans l'ordre de priorité) et charge les `.desktop`
@@ -178,6 +181,7 @@ impl Localized {
 /// sans `Exec=`, ou dont le `TryExec=` est introuvable).
 pub fn parse_desktop_entry(content: &str, id: &str, path: &Path, locale: &Locale) -> Option<Item> {
     let mut name = Localized::default();
+    let mut aliases = Vec::new();
     let mut generic = Localized::default();
     let mut keywords = Localized::default();
     let mut exec = None;
@@ -210,6 +214,9 @@ pub fn parse_desktop_entry(content: &str, id: &str, path: &Path, locale: &Locale
             Some((b, rest)) => (b, rest.strip_suffix(']')),
             None => (key, None),
         };
+        if base == "Name" && tag.is_none_or(|t| Lang::parse(t).is_some()) {
+            aliases.push(fold(&unescape_value(value)));
+        }
         let rank = match tag {
             None => 0,
             Some(t) => match locale.rank(t) {
@@ -247,8 +254,13 @@ pub fn parse_desktop_entry(content: &str, id: &str, path: &Path, locale: &Locale
     let extra: Vec<String> = [generic.value, keywords.value].into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let search_extra = (!extra.is_empty()).then(|| extra.join(" ").replace(';', " "));
 
+    let display_folded = fold(&display);
+    aliases.retain(|a| !a.is_empty() && *a != display_folded);
+    aliases.sort_unstable();
+    aliases.dedup();
     Some(Item {
-        display_folded: fold(&display),
+        display_folded,
+        aliases_folded: aliases,
         display,
         search_extra_folded: search_extra.as_deref().map(fold),
         search_extra,
@@ -397,8 +409,9 @@ pub fn shell_argv(command: &str) -> Vec<String> {
 /// Lance `argv` en arrière-plan, dans une nouvelle session (détaché du
 /// terminal éventuel), sans attendre la fin du processus.
 pub fn spawn(argv: &[String]) -> io::Result<()> {
-    let (prog, args) =
-        argv.split_first().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "commande vide"))?;
+    let (prog, args) = argv
+        .split_first()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, tr!("empty command", "commande vide")))?;
     let mut cmd = Command::new(prog);
     cmd.args(args).stdin(Stdio::null());
     // SAFETY : setsid() est async-signal-safe et n'alloue rien.
@@ -435,6 +448,7 @@ mod tests {
         assert_eq!(l.rank("fr_CA"), None);
         assert_eq!(l.rank("de"), None);
         assert_eq!(Locale::parse("C").rank("fr"), None);
+        assert_eq!(Locale::for_lang(Lang::En).rank("en"), Some(1));
     }
 
     #[test]
@@ -447,6 +461,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(it.display, "Navigateur Web Firefox");
+        // Noms anglais et français gardés pour les épingles, pas l'allemand.
+        assert_eq!(it.aliases_folded, ["firefox web browser"]);
         assert_eq!(it.search_extra.as_deref(), Some("Navigateur Web Internet WWW Browser "));
         assert_eq!(it.exec.as_deref(), Some("firefox %u"));
     }

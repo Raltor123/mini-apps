@@ -6,6 +6,7 @@ use eframe::egui::{self, Align, Color32, Key, Layout, RichText, Sense};
 use egui_extras::{Column, TableBuilder};
 
 use super::App;
+use crate::i18n::{tr, trf};
 use crate::perf::PerfSnapshot;
 use crate::procs::{Category, Group, Proc, ProcSnapshot};
 use crate::util::{fmt_bytes, fmt_duration, fmt_rate};
@@ -150,37 +151,37 @@ fn context_items(
     out: &mut Option<Action>,
 ) {
     let enabled = !kill.is_empty();
-    if ui.add_enabled(enabled, egui::Button::new("Signal d'arrêt (SIGTERM)")).clicked() {
+    if ui.add_enabled(enabled, egui::Button::new(tr!("Stop signal (SIGTERM)", "Signal d'arrêt (SIGTERM)"))).clicked() {
         *out = Some(Action::Signal(term.to_vec(), libc::SIGTERM, name.to_owned()));
         ui.close();
     }
-    if ui.add_enabled(enabled, egui::Button::new("Tuer (SIGKILL)")).clicked() {
+    if ui.add_enabled(enabled, egui::Button::new(tr!("Kill (SIGKILL)", "Tuer (SIGKILL)"))).clicked() {
         *out = Some(Action::Signal(kill.to_vec(), libc::SIGKILL, name.to_owned()));
         ui.close();
     }
     ui.separator();
-    if ui.add_enabled(enabled, egui::Button::new("Suspendre (SIGSTOP)")).clicked() {
+    if ui.add_enabled(enabled, egui::Button::new(tr!("Suspend (SIGSTOP)", "Suspendre (SIGSTOP)"))).clicked() {
         *out = Some(Action::Signal(kill.to_vec(), libc::SIGSTOP, name.to_owned()));
         ui.close();
     }
-    if ui.add_enabled(enabled, egui::Button::new("Reprendre (SIGCONT)")).clicked() {
+    if ui.add_enabled(enabled, egui::Button::new(tr!("Resume (SIGCONT)", "Reprendre (SIGCONT)"))).clicked() {
         *out = Some(Action::Signal(kill.to_vec(), libc::SIGCONT, name.to_owned()));
         ui.close();
     }
     ui.separator();
     if let Some(pid) = pid
-        && ui.button("Copier le PID").clicked()
+        && ui.button(tr!("Copy PID", "Copier le PID")).clicked()
     {
         *out = Some(Action::Copy(pid.to_string()));
         ui.close();
     }
-    if !kill.is_empty() && ui.button("Copier tous les PID").clicked() {
+    if !kill.is_empty() && ui.button(tr!("Copy all PIDs", "Copier tous les PID")).clicked() {
         *out = Some(Action::Copy(kill.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" ")));
         ui.close();
     }
     if let Some(c) = cmd
         && !c.is_empty()
-        && ui.button("Copier la ligne de commande").clicked()
+        && ui.button(tr!("Copy command line", "Copier la ligne de commande")).clicked()
     {
         *out = Some(Action::Copy(c.to_owned()));
         ui.close();
@@ -219,13 +220,20 @@ fn action_buttons(app: &mut App, ui: &mut egui::Ui, target: Option<(String, Vec<
         let enabled = target.is_some();
         let kill = ui
             .add_enabled(enabled, egui::Button::new(RichText::new("☠ Kill").strong()).min_size(egui::vec2(90.0, 28.0)))
-            .on_hover_text("Tue immédiatement le processus (SIGKILL) — Maj+Suppr");
+            .on_hover_text(tr!(
+                "Kills the process immediately (SIGKILL) — Shift+Del",
+                "Tue immédiatement le processus (SIGKILL) — Maj+Suppr"
+            ));
         let term = ui
             .add_enabled(
                 enabled,
-                egui::Button::new(RichText::new("⏻ Signal d'arrêt").strong()).min_size(egui::vec2(140.0, 28.0)),
+                egui::Button::new(RichText::new(tr!("⏻ Stop signal", "⏻ Signal d'arrêt")).strong())
+                    .min_size(egui::vec2(140.0, 28.0)),
             )
-            .on_hover_text("Demande au programme de se fermer proprement (SIGTERM) — Suppr");
+            .on_hover_text(tr!(
+                "Asks the program to close cleanly (SIGTERM) — Del",
+                "Demande au programme de se fermer proprement (SIGTERM) — Suppr"
+            ));
         let keys_ok = !ui.ctx().egui_wants_keyboard_input();
         let (del, shift) = ui.input(|i| (i.key_pressed(Key::Delete), i.modifiers.shift));
         if let Some((name, t, k)) = target {
@@ -257,18 +265,19 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
             ui.label("🔍");
             ui.add(
                 egui::TextEdit::singleline(&mut st.search)
-                    .hint_text("Rechercher (nom, PID, commande)…")
+                    .hint_text(tr!("Search (name, PID, command)…", "Rechercher (nom, PID, commande)…"))
                     .desired_width(280.0),
             );
             if !st.search.is_empty() && ui.small_button("✕").clicked() {
                 st.search.clear();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Tout réduire").clicked() {
+                if ui.button(tr!("Collapse all", "Tout réduire")).clicked() {
                     st.expanded.clear();
                 }
                 let napps = snap.groups.iter().filter(|g| g.category == Category::Apps).count();
-                ui.weak(format!(
+                ui.weak(trf!(
+                    "{} processes · {} apps · {} threads",
                     "{} processus · {} applications · {} threads",
                     snap.procs.len(),
                     napps,
@@ -346,12 +355,12 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
             .column(Column::initial(85.0).at_least(50.0))
             .column(Column::initial(65.0).at_least(45.0))
             .header(36.0, |mut h| {
-                h.col(|ui| header(ui, "Nom", "", SortCol::Name, &mut st.sort, &mut st.desc, false));
-                h.col(|ui| header(ui, "Statut", "", SortCol::Status, &mut st.sort, &mut st.desc, false));
+                h.col(|ui| header(ui, tr!("Name", "Nom"), "", SortCol::Name, &mut st.sort, &mut st.desc, false));
+                h.col(|ui| header(ui, tr!("Status", "Statut"), "", SortCol::Status, &mut st.sort, &mut st.desc, false));
                 h.col(|ui| {
                     header(
                         ui,
-                        "Processeur",
+                        tr!("CPU", "Processeur"),
                         &format!("{cpu_total:.0} %"),
                         SortCol::Cpu,
                         &mut st.sort,
@@ -360,15 +369,33 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                     )
                 });
                 h.col(|ui| {
-                    header(ui, "Mémoire", &format!("{mem_pct:.0} %"), SortCol::Mem, &mut st.sort, &mut st.desc, true)
+                    header(
+                        ui,
+                        tr!("Memory", "Mémoire"),
+                        &format!("{mem_pct:.0} %"),
+                        SortCol::Mem,
+                        &mut st.sort,
+                        &mut st.desc,
+                        true,
+                    )
                 });
                 h.col(|ui| {
-                    header(ui, "Disque", &format!("{disk_pct:.0} %"), SortCol::Disk, &mut st.sort, &mut st.desc, true)
+                    header(
+                        ui,
+                        tr!("Disk", "Disque"),
+                        &format!("{disk_pct:.0} %"),
+                        SortCol::Disk,
+                        &mut st.sort,
+                        &mut st.desc,
+                        true,
+                    )
                 });
                 h.col(|ui| {
                     header(ui, "GPU", &format!("{gpu_pct:.0} %"), SortCol::Gpu, &mut st.sort, &mut st.desc, true)
                 });
-                h.col(|ui| header(ui, "Mém. GPU", "", SortCol::GpuMem, &mut st.sort, &mut st.desc, true));
+                h.col(|ui| {
+                    header(ui, tr!("GPU mem.", "Mém. GPU"), "", SortCol::GpuMem, &mut st.sort, &mut st.desc, true)
+                });
                 h.col(|ui| header(ui, "PID", "", SortCol::Pid, &mut st.sort, &mut st.desc, true));
             })
             .body(|body| {
@@ -398,7 +425,14 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                                     let btn = egui::Button::new(RichText::new(arrow).size(14.0))
                                         .frame(false)
                                         .min_size(egui::vec2(20.0, 20.0));
-                                    if ui.add(btn).on_hover_text(if open { "Réduire" } else { "Développer" }).clicked()
+                                    if ui
+                                        .add(btn)
+                                        .on_hover_text(if open {
+                                            tr!("Collapse", "Réduire")
+                                        } else {
+                                            tr!("Expand", "Développer")
+                                        })
+                                        .clicked()
                                     {
                                         action = Some(Action::Toggle(g.key));
                                     }
@@ -416,7 +450,7 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                             });
                             row.col(|ui| {
                                 if g.suspended {
-                                    ui.colored_label(Color32::from_rgb(0, 140, 220), "⏸ Suspendu");
+                                    ui.colored_label(Color32::from_rgb(0, 140, 220), tr!("⏸ Suspended", "⏸ Suspendu"));
                                 }
                             });
                             row.col(|ui| value_cell(ui, fmt_pct(g.cpu), g.cpu / 50.0));
@@ -451,7 +485,14 @@ pub fn processes_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf
                                 context_items(ui, &t, &k, &g.name, (g.key > 0).then_some(g.key), root_cmd, &mut a);
                                 if *expandable {
                                     ui.separator();
-                                    if ui.button(if open { "Réduire" } else { "Développer" }).clicked() {
+                                    if ui
+                                        .button(if open {
+                                            tr!("Collapse", "Réduire")
+                                        } else {
+                                            tr!("Expand", "Développer")
+                                        })
+                                        .clicked()
+                                    {
                                         a = Some(Action::Toggle(g.key));
                                         ui.close();
                                     }
@@ -552,7 +593,9 @@ pub fn details_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf: 
         let st = &mut app.details;
         ui.horizontal(|ui| {
             ui.label("🔍");
-            ui.add(egui::TextEdit::singleline(&mut st.search).hint_text("Filtrer…").desired_width(280.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut st.search).hint_text(tr!("Filter…", "Filtrer…")).desired_width(280.0),
+            );
             if !st.search.is_empty() && ui.small_button("✕").clicked() {
                 st.search.clear();
             }
@@ -599,18 +642,34 @@ pub fn details_tab(app: &mut App, ui: &mut egui::Ui, snap: &ProcSnapshot, perf: 
             .column(Column::initial(75.0))
             .column(Column::remainder().at_least(150.0).clip(true))
             .header(24.0, |mut h| {
-                h.col(|ui| header(ui, "Nom", "", SortCol::Name, &mut st.sort, &mut st.desc, false));
+                h.col(|ui| header(ui, tr!("Name", "Nom"), "", SortCol::Name, &mut st.sort, &mut st.desc, false));
                 h.col(|ui| header(ui, "PID", "", SortCol::Pid, &mut st.sort, &mut st.desc, true));
                 h.col(|ui| header(ui, "PPID", "", SortCol::Ppid, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Statut", "", SortCol::Status, &mut st.sort, &mut st.desc, false));
-                h.col(|ui| header(ui, "Utilisateur", "", SortCol::User, &mut st.sort, &mut st.desc, false));
+                h.col(|ui| header(ui, tr!("Status", "Statut"), "", SortCol::Status, &mut st.sort, &mut st.desc, false));
+                h.col(|ui| {
+                    header(ui, tr!("User", "Utilisateur"), "", SortCol::User, &mut st.sort, &mut st.desc, false)
+                });
                 h.col(|ui| header(ui, "CPU", "", SortCol::Cpu, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Mém. privée", "", SortCol::Mem, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Disque", "", SortCol::Disk, &mut st.sort, &mut st.desc, true));
+                h.col(|ui| {
+                    header(ui, tr!("Private mem.", "Mém. privée"), "", SortCol::Mem, &mut st.sort, &mut st.desc, true)
+                });
+                h.col(|ui| header(ui, tr!("Disk", "Disque"), "", SortCol::Disk, &mut st.sort, &mut st.desc, true));
                 h.col(|ui| header(ui, "GPU", "", SortCol::Gpu, &mut st.sort, &mut st.desc, true));
                 h.col(|ui| header(ui, "Threads", "", SortCol::Threads, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Durée", "", SortCol::Pid, &mut st.sort, &mut st.desc, true));
-                h.col(|ui| header(ui, "Ligne de commande", "", SortCol::Name, &mut st.sort, &mut st.desc, false));
+                h.col(|ui| {
+                    header(ui, tr!("Running time", "Durée"), "", SortCol::Pid, &mut st.sort, &mut st.desc, true)
+                });
+                h.col(|ui| {
+                    header(
+                        ui,
+                        tr!("Command line", "Ligne de commande"),
+                        "",
+                        SortCol::Name,
+                        &mut st.sort,
+                        &mut st.desc,
+                        false,
+                    )
+                });
             })
             .body(|body| {
                 body.rows(22.0, list.len(), |mut row| {

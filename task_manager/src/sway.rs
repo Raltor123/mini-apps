@@ -1,5 +1,6 @@
 //! Client minimal pour l'IPC de sway (protocole compatible i3).
 
+use crate::i18n::tr;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -24,7 +25,7 @@ pub fn available() -> bool {
 }
 
 fn request(kind: u32, payload: &str) -> std::io::Result<Vec<u8>> {
-    let path = socket_path().ok_or_else(|| std::io::Error::other("SWAYSOCK absent"))?;
+    let path = socket_path().ok_or_else(|| std::io::Error::other(tr!("SWAYSOCK not set", "SWAYSOCK absent")))?;
     let mut s = UnixStream::connect(path)?;
     s.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut msg = Vec::with_capacity(14 + payload.len());
@@ -36,7 +37,7 @@ fn request(kind: u32, payload: &str) -> std::io::Result<Vec<u8>> {
     let mut header = [0u8; 14];
     s.read_exact(&mut header)?;
     if &header[..6] != MAGIC {
-        return Err(std::io::Error::other("réponse IPC invalide"));
+        return Err(std::io::Error::other(tr!("invalid IPC reply", "réponse IPC invalide")));
     }
     let len = u32::from_ne_bytes(header[6..10].try_into().unwrap()) as usize;
     let mut body = vec![0u8; len];

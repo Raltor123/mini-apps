@@ -53,7 +53,10 @@ impl PinList {
 fn designates(pattern: &str, item: &Item) -> bool {
     let id = item.desktop_id.as_deref().map(fold);
     let id_short = id.as_deref().and_then(|i| i.strip_suffix(".desktop"));
-    pattern == item.display_folded || Some(pattern) == id.as_deref() || Some(pattern) == id_short
+    pattern == item.display_folded
+        || item.aliases_folded.iter().any(|a| a == pattern)
+        || Some(pattern) == id.as_deref()
+        || Some(pattern) == id_short
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +154,47 @@ pub fn move_pin(names: &mut Vec<String>, items: &[Item], item: &Item, up: bool) 
     true
 }
 
+/// Remplace la valeur de `key` dans un fichier de config : la première
+/// ligne `key = ...` reçoit la nouvelle valeur, les suivantes
+/// disparaissent, et une ligne est ajoutée à la fin s'il n'y en avait
+/// aucune. Le reste du fichier est conservé tel quel.
+pub fn set_key_in_config(content: &str, key: &str, value: &str) -> String {
+    let is_key = |line: &str| {
+        let line = line.trim();
+        !line.starts_with('#') && line.split_once('=').is_some_and(|(k, _)| k.trim() == key)
+    };
+    let new_line = format!("{key} = {value}\n");
+    let mut out = String::with_capacity(content.len() + new_line.len());
+    let mut placed = false;
+    for line in content.split_inclusive('\n') {
+        if !is_key(line) {
+            out.push_str(line);
+        } else if !placed {
+            placed = true;
+            out.push_str(&new_line);
+        }
+    }
+    if !placed {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&new_line);
+    }
+    out
+}
+
+/// Écrit `key = value` dans le fichier de config `path` (créé s'il
+/// n'existe pas).
+pub fn set_key_in_file(path: &Path, key: &str, value: &str) -> io::Result<()> {
+    let content = match fs::read_to_string(path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let updated = set_key_in_config(&content, key, value);
+    if updated != content { replace_file(path, &updated) } else { Ok(()) }
+}
+
 /// Applique `edit` aux épingles du fichier de config `path` (créé s'il
 /// n'existe pas) et réécrit le fichier si la liste a changé. Renvoie la
 /// nouvelle liste.
@@ -194,6 +238,23 @@ mod tests {
 
     fn app(name: &str, id: &str) -> Item {
         Item { desktop_id: Some(id.into()), ..Item::plain(name) }
+    }
+
+    #[test]
+    fn set_key_replaces_first_line_and_keeps_the_rest() {
+        let content = "# language = fr\nlanguage = fr\nfont = Sans 13\nlanguage=de\n";
+        assert_eq!(set_key_in_config(content, "language", "en"), "# language = fr\nlanguage = en\nfont = Sans 13\n");
+        assert_eq!(set_key_in_config("font = x", "language", "fr"), "font = x\nlanguage = fr\n");
+        assert_eq!(set_key_in_config("", "language", "fr"), "language = fr\n");
+    }
+
+    #[test]
+    fn pin_survives_language_switch() {
+        // Épinglé sous son nom français, retrouvé sous son nom anglais.
+        let files = Item { aliases_folded: vec!["fichiers".into()], ..app("Files", "org.gnome.Nautilus.desktop") };
+        let mut pins = PinList::default();
+        pins.add("Fichiers");
+        assert_eq!(pins.find(&files), Some(0));
     }
 
     #[test]

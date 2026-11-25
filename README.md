@@ -12,6 +12,11 @@ un environnement Wayland (sway en particulier) mais utilisables ailleurs.
 Chaque dossier est un projet cargo indépendant, avec son propre README
 (dépendances, utilisation, raccourcis).
 
+Toutes les apps sont en anglais et en français : elles démarrent dans la
+langue du système (français pour une locale `fr*`, anglais sinon) et
+proposent de changer de langue (bouton « EN » / « FR », ou Ctrl+L dans
+pinmenu) ; le choix est retenu.
+
 ## Compilation et installation
 
 Il faut Rust (cargo) ainsi que les bibliothèques système propres à chaque

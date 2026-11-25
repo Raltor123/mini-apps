@@ -1,33 +1,52 @@
 //! Petites fonctions utilitaires : formatage des tailles, des dates, des nombres.
 
+use crate::i18n::{self, Lang};
+
 pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 6] = ["octets", "Ko", "Mo", "Go", "To", "Po"];
+    format_size_in(i18n::current(), bytes)
+}
+
+fn format_size_in(lang: Lang, bytes: u64) -> String {
+    let units: [&str; 6] = match lang {
+        Lang::En => ["bytes", "KB", "MB", "GB", "TB", "PB"],
+        Lang::Fr => ["octets", "Ko", "Mo", "Go", "To", "Po"],
+    };
     if bytes < 1024 {
-        return format!("{bytes} octets");
+        return format!("{bytes} {}", units[0]);
     }
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
+    while value >= 1024.0 && unit < units.len() - 1 {
         value /= 1024.0;
         unit += 1;
     }
-    format!("{value:.1} {}", UNITS[unit])
+    format!("{value:.1} {}", units[unit])
 }
 
-/// Formate un entier avec des espaces comme séparateurs de milliers.
+/// Formate un entier avec un séparateur de milliers : espace fine en
+/// français, virgule en anglais.
 pub fn format_count(n: u64) -> String {
+    format_count_in(i18n::current(), n)
+}
+
+fn format_count_in(lang: Lang, n: u64) -> String {
+    let sep = match lang {
+        Lang::En => ',',
+        Lang::Fr => '\u{202f}',
+    };
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
         if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('\u{202f}');
+            out.push(sep);
         }
         out.push(c);
     }
     out
 }
 
-/// Formate un horodatage Unix (secondes) en date locale.
+/// Formate un horodatage Unix (secondes) en date locale : `jj/mm/aaaa hh:mm`
+/// en français, `aaaa-mm-jj hh:mm` en anglais.
 pub fn format_time(secs: i64) -> String {
     if secs <= 0 {
         return String::new();
@@ -39,7 +58,11 @@ pub fn format_time(secs: i64) -> String {
         if libc::localtime_r(&t, &mut tm).is_null() {
             return String::new();
         }
-        format!("{:02}/{:02}/{:04} {:02}:{:02}", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900, tm.tm_hour, tm.tm_min)
+        let (y, m, d) = (tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+        match i18n::current() {
+            Lang::En => format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", tm.tm_hour, tm.tm_min),
+            Lang::Fr => format!("{d:02}/{m:02}/{y:04} {:02}:{:02}", tm.tm_hour, tm.tm_min),
+        }
     }
 }
 
@@ -53,16 +76,19 @@ mod tests {
 
     #[test]
     fn sizes() {
-        assert_eq!(format_size(0), "0 octets");
-        assert_eq!(format_size(1023), "1023 octets");
-        assert_eq!(format_size(1024), "1.0 Ko");
-        assert_eq!(format_size(1536 * 1024 * 1024), "1.5 Go");
+        assert_eq!(format_size_in(Lang::Fr, 0), "0 octets");
+        assert_eq!(format_size_in(Lang::Fr, 1023), "1023 octets");
+        assert_eq!(format_size_in(Lang::Fr, 1024), "1.0 Ko");
+        assert_eq!(format_size_in(Lang::Fr, 1536 * 1024 * 1024), "1.5 Go");
+        assert_eq!(format_size_in(Lang::En, 1023), "1023 bytes");
+        assert_eq!(format_size_in(Lang::En, 1536 * 1024 * 1024), "1.5 GB");
     }
 
     #[test]
     fn counts() {
-        assert_eq!(format_count(12), "12");
-        assert_eq!(format_count(1234), "1\u{202f}234");
-        assert_eq!(format_count(1234567), "1\u{202f}234\u{202f}567");
+        assert_eq!(format_count_in(Lang::Fr, 12), "12");
+        assert_eq!(format_count_in(Lang::Fr, 1234), "1\u{202f}234");
+        assert_eq!(format_count_in(Lang::Fr, 1234567), "1\u{202f}234\u{202f}567");
+        assert_eq!(format_count_in(Lang::En, 1234567), "1,234,567");
     }
 }

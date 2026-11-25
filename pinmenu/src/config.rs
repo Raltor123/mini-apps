@@ -6,6 +6,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::{self, Lang, tr, trf};
 use crate::pins::PinList;
 
 pub const NAME: &str = env!("CARGO_PKG_NAME");
@@ -32,7 +33,7 @@ impl Color {
     }
 
     fn hex(s: &str) -> Color {
-        Color::parse(s).expect("couleur par défaut invalide")
+        Color::parse(s).expect("invalid default color")
     }
 }
 
@@ -68,7 +69,8 @@ impl Default for Colors {
 pub struct Config {
     /// Description de police Pango, ex. « Sans 13 ».
     pub font: String,
-    pub prompt: String,
+    /// Prompt choisi ; `None` = « Run: » / « Lancer : » selon la langue.
+    pub prompt: Option<String>,
 
     /// Résultats visibles ; 0 = mode horizontal façon dmenu.
     pub lines: u32,
@@ -104,7 +106,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             font: "Sans 13".into(),
-            prompt: "Lancer :".into(),
+            prompt: None,
             lines: 8,
             bottom: false,
             output: None,
@@ -151,18 +153,31 @@ fn parse_num(v: &str) -> Option<u32> {
     v.parse().ok()
 }
 
+/// Prompts par défaut, en anglais et en français.
+const DEFAULT_PROMPTS: [&str; 2] = ["Run:", "Lancer :"];
+
 impl Config {
+    pub fn prompt(&self) -> &str {
+        self.prompt.as_deref().unwrap_or(tr!(DEFAULT_PROMPTS[0], DEFAULT_PROMPTS[1]))
+    }
+
     /// Applique une option `clé = valeur`. Sert au fichier de config ; les
     /// noms correspondent à ceux de `examples/config`.
     fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
-        let invalid = || format!("valeur invalide pour « {key} » : {value}");
+        let invalid = || trf!("invalid value for '{key}': {value}", "valeur invalide pour « {key} » : {value}");
         let num = || parse_num(value).ok_or_else(invalid);
         let boolean = || parse_bool(value).ok_or_else(invalid);
         let color = || Color::parse(value).ok_or_else(invalid);
         let c = &mut self.colors;
         match key {
             "font" => self.font = value.into(),
-            "prompt" => self.prompt = value.into(),
+            // Le prompt par défaut, recopié d'un ancien exemple de config,
+            // continue de suivre la langue.
+            "prompt" if DEFAULT_PROMPTS.contains(&value) => self.prompt = None,
+            "prompt" => self.prompt = Some(value.into()),
+            // Vide : langue du système.
+            "language" if value.is_empty() => i18n::set(i18n::system()),
+            "language" => i18n::set(Lang::parse(value).ok_or_else(invalid)?),
             "lines" => self.lines = num()?,
             "bottom" => self.bottom = boolean()?,
             "output" => self.output = (!value.is_empty()).then(|| value.into()),
@@ -184,7 +199,7 @@ impl Config {
             "border" => c.border = color()?,
             "pinned_foreground" => c.pinned = color()?,
             "pinned" => self.pins.add_list(value),
-            _ => return Err(format!("option inconnue « {key} » ignorée")),
+            _ => return Err(trf!("unknown option '{key}' ignored", "option inconnue « {key} » ignorée")),
         }
         Ok(())
     }
@@ -192,6 +207,10 @@ impl Config {
     /// Applique le contenu d'un fichier de config. Les lignes invalides
     /// sont signalées et ignorées ; renvoie les avertissements.
     pub fn apply_file_content(&mut self, content: &str) -> Vec<String> {
+        // La langue d'abord, pour les avertissements des lignes précédentes.
+        if let Some(lang) = language_in(content) {
+            i18n::set(lang);
+        }
         let mut warnings = Vec::new();
         for (n, line) in content.lines().enumerate() {
             let line = line.trim();
@@ -200,10 +219,10 @@ impl Config {
             }
             let lineno = n + 1;
             match line.split_once('=') {
-                None => warnings.push(format!("ligne {lineno} ignorée (pas de « = »)")),
+                None => warnings.push(trf!("line {lineno} ignored (no '=')", "ligne {lineno} ignorée (pas de « = »)")),
                 Some((k, v)) => {
                     if let Err(e) = self.set(k.trim(), v.trim()) {
-                        warnings.push(format!("ligne {lineno} : {e}"));
+                        warnings.push(trf!("line {lineno}: {e}", "ligne {lineno} : {e}"));
                     }
                 }
             }
@@ -240,6 +259,18 @@ impl Config {
     }
 }
 
+/// Langue demandée par la (dernière) ligne `language = ...` d'un fichier
+/// de config, si elle est valide.
+pub fn language_in(content: &str) -> Option<Lang> {
+    content
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.split_once('='))
+        .filter(|(k, _)| k.trim() == "language")
+        .filter_map(|(_, v)| Lang::parse(v))
+        .next_back()
+}
+
 // ---------------------------------------------------------------------------
 // Ligne de commande
 // ---------------------------------------------------------------------------
@@ -270,16 +301,20 @@ pub fn find_config_arg(args: &[OsString]) -> Option<PathBuf> {
     None
 }
 
-/// Message d'erreur en français pour les erreurs de lexopt.
+/// Message d'erreur traduit pour les erreurs de lexopt.
 fn cli_error(e: lexopt::Error) -> String {
     use lexopt::Error::*;
     match e {
-        MissingValue { option: Some(o) } => format!("l'option « {o} » attend une valeur"),
-        MissingValue { option: None } => "valeur manquante".into(),
-        UnexpectedOption(o) => format!("option inconnue « {o} »"),
-        UnexpectedArgument(a) => format!("argument inattendu « {} »", a.to_string_lossy()),
-        UnexpectedValue { option, .. } => format!("l'option « {option} » ne prend pas de valeur"),
-        NonUnicodeValue(v) => format!("argument non UTF-8 : {}", v.to_string_lossy()),
+        MissingValue { option: Some(o) } => trf!("option '{o}' requires a value", "l'option « {o} » attend une valeur"),
+        MissingValue { option: None } => tr!("missing value", "valeur manquante").into(),
+        UnexpectedOption(o) => trf!("unknown option '{o}'", "option inconnue « {o} »"),
+        UnexpectedArgument(a) => {
+            trf!("unexpected argument '{}'", "argument inattendu « {} »", a.to_string_lossy())
+        }
+        UnexpectedValue { option, .. } => {
+            trf!("option '{option}' does not take a value", "l'option « {option} » ne prend pas de valeur")
+        }
+        NonUnicodeValue(v) => trf!("non-UTF-8 argument: {}", "argument non UTF-8 : {}", v.to_string_lossy()),
         other => other.to_string(),
     }
 }
@@ -289,7 +324,7 @@ fn str_value(parser: &mut lexopt::Parser) -> Result<String, String> {
         .value()
         .map_err(cli_error)?
         .into_string()
-        .map_err(|v| format!("argument non UTF-8 : {}", v.to_string_lossy()))
+        .map_err(|v| trf!("non-UTF-8 argument: {}", "argument non UTF-8 : {}", v.to_string_lossy()))
 }
 
 /// Analyse les arguments (sans le nom du programme) par-dessus `cfg`.
@@ -298,8 +333,8 @@ pub fn parse_args(cfg: &mut Config, args: Vec<OsString>) -> Result<CliAction, St
 
     let mut parser = lexopt::Parser::from_args(args);
     while let Some(arg) = parser.next().map_err(cli_error)? {
-        let num = |v: String| parse_num(&v).ok_or_else(|| format!("nombre invalide : {v}"));
-        let color = |v: String| Color::parse(&v).ok_or_else(|| format!("couleur invalide : {v}"));
+        let num = |v: String| parse_num(&v).ok_or_else(|| trf!("invalid number: {v}", "nombre invalide : {v}"));
+        let color = |v: String| Color::parse(&v).ok_or_else(|| trf!("invalid color: {v}", "couleur invalide : {v}"));
         let c = &mut cfg.colors;
 
         match arg {
@@ -309,6 +344,11 @@ pub fn parse_args(cfg: &mut Config, args: Vec<OsString>) -> Result<CliAction, St
                 str_value(&mut parser)?; // déjà traité par find_config_arg()
             }
             Long("dmenu") => cfg.dmenu = true,
+            Long("lang") => {
+                let v = str_value(&mut parser)?;
+                let lang = Lang::parse(&v).ok_or_else(|| trf!("invalid language: {v}", "langue invalide : {v}"))?;
+                i18n::set(lang);
+            }
             Long("pin") => {
                 let list = str_value(&mut parser)?;
                 cfg.pins.add_list(&list);
@@ -320,7 +360,7 @@ pub fn parse_args(cfg: &mut Config, args: Vec<OsString>) -> Result<CliAction, St
             Short('P') | Long("hidden-input") => cfg.hidden_input = true,
             Short('l') | Long("lines") => cfg.lines = num(str_value(&mut parser)?)?,
             Short('o') | Long("output") => cfg.output = Some(str_value(&mut parser)?),
-            Short('p') | Long("prompt") => cfg.prompt = str_value(&mut parser)?,
+            Short('p') | Long("prompt") => cfg.prompt = Some(str_value(&mut parser)?),
             Short('f') | Long("font") => cfg.font = str_value(&mut parser)?,
             Long("width") => cfg.width = num(str_value(&mut parser)?)?,
             Long("margin") => cfg.margin = num(str_value(&mut parser)?)?,
@@ -344,7 +384,50 @@ pub fn parse_args(cfg: &mut Config, args: Vec<OsString>) -> Result<CliAction, St
 }
 
 pub fn usage() -> String {
-    format!(
+    trf!(
+        "\
+Usage: {NAME} [options]
+       {NAME} --dmenu [options]   (reads lines from standard input)
+
+Without --dmenu, {NAME} scans the installed applications (.desktop) and
+offers them in a menu anchored at the top of the screen, above all
+windows. Pinned applications always come first.
+
+General options:
+  -h, --help                          show this help and exit
+  -v, --version                       show the version and exit
+  --config PATH                       config file
+                                      (default ~/.config/{NAME}/config)
+  --dmenu                             read entries from stdin, one per line,
+                                      and print the choice on stdout
+  --pin NAME[,NAME...]                pin these applications in addition to the config
+                                      (in the menu, Alt+P pins / unpins the
+                                      selected application and Alt+Up/Down
+                                      changes its priority, in the config)
+  --lang en|fr                        interface language (default: the system's;
+                                      Ctrl+L switches it in the menu)
+
+Appearance:
+  -f, --font FONT                     Pango font, e.g. \"Sans 13\"
+  -l, --lines N                       visible results (0 = horizontal, dmenu style)
+  -p, --prompt TEXT                   prompt text
+  -b, --bottom                        anchor at the bottom instead of the top
+  -o, --output NAME                   output (screen) to use
+  --width PIXELS                      0 = full width, otherwise fixed centered width
+  --margin / --padding PIXELS         outer margin / inner padding
+  --border-width / --corner-radius N  border and corner rounding
+  --scale N                           HiDPI scale (default: the screen's)
+  -i, --case-insensitive              case-insensitive search (default)
+  --case-sensitive                    case-sensitive search
+  -P, --hidden-input                  hide the input with asterisks
+  --terminal COMMAND                  terminal for applications that need one
+
+Colors (RRGGBB or RRGGBBAA, # optional):
+  -N, --background / -n, --foreground COLOR
+  -M, --prompt-background / -m, --prompt-foreground COLOR
+  -S, --selection-background / -s, --selection-foreground COLOR
+  --border / --pin-color COLOR
+",
         "\
 Usage : {NAME} [options]
         {NAME} --dmenu [options]   (lit des lignes sur l'entrée standard)
@@ -364,6 +447,8 @@ Options générales :
                                       (dans le menu, Alt+P épingle / désépingle
                                       l'application sélectionnée et Alt+↑/↓
                                       change sa priorité, dans la config)
+  --lang en|fr                        langue de l'interface (défaut : celle du
+                                      système ; Ctrl+L la change dans le menu)
 
 Apparence :
   -f, --font POLICE                   police Pango, ex. \"Sans 13\"
@@ -415,6 +500,7 @@ mod tests {
         let warnings = cfg.apply_file_content(
             "# commentaire\n\
              font = Fira Sans 14\n\
+             prompt = Lancer :\n\
              lines=12\n\
              bottom = yes\n\
              output =\n\
@@ -427,6 +513,7 @@ mod tests {
              lines = beaucoup\n",
         );
         assert_eq!(cfg.font, "Fira Sans 14");
+        assert_eq!(cfg.prompt, None, "« Lancer : » suit la langue");
         assert_eq!(cfg.lines, 12);
         assert!(cfg.bottom);
         assert_eq!(cfg.output, None);
@@ -465,7 +552,7 @@ mod tests {
         assert_eq!(find_config_arg(&a), Some(PathBuf::from("/tmp/x")));
         assert_eq!(parse_args(&mut cfg, a), Ok(CliAction::Run));
         assert!(cfg.bottom && cfg.dmenu);
-        assert_eq!((cfg.lines, cfg.prompt.as_str(), cfg.font.as_str()), (3, "Go", "Mono 9"));
+        assert_eq!((cfg.lines, cfg.prompt(), cfg.font.as_str()), (3, "Go", "Mono 9"));
         assert_eq!(cfg.scale, Some(2));
         assert_eq!(cfg.colors.selection_background.r, 1.0);
         assert_eq!(cfg.pins.find(&Item::plain("B")), Some(1));
@@ -477,12 +564,23 @@ mod tests {
     }
 
     #[test]
+    fn language_line() {
+        assert_eq!(language_in("# language = fr\nfont = x\n"), None);
+        assert_eq!(language_in("language = fr\nlanguage = en_US\n"), Some(Lang::En));
+        assert_eq!(language_in(" language=fr_CA "), Some(Lang::Fr));
+        assert_eq!(language_in("language = klingon"), None);
+        assert!(Config::default().set("language", "klingon").is_err());
+    }
+
+    #[test]
     fn cli_errors_and_actions() {
         let mut cfg = Config::default();
         assert_eq!(parse_args(&mut cfg, args(&["-h"])), Ok(CliAction::Help));
         assert_eq!(parse_args(&mut cfg, args(&["--version"])), Ok(CliAction::Version));
-        assert_eq!(parse_args(&mut cfg, args(&["--nope"])), Err("option inconnue « --nope »".into()));
-        assert_eq!(parse_args(&mut cfg, args(&["-l"])), Err("l'option « -l » attend une valeur".into()));
+        // Les tests tournent en anglais (aucun ne passe en français).
+        assert_eq!(parse_args(&mut cfg, args(&["--nope"])), Err("unknown option '--nope'".into()));
+        assert_eq!(parse_args(&mut cfg, args(&["-l"])), Err("option '-l' requires a value".into()));
+        assert!(parse_args(&mut cfg, args(&["--lang", "klingon"])).is_err());
         assert!(parse_args(&mut cfg, args(&["extra"])).is_err());
         assert!(parse_args(&mut cfg, args(&["--dmenu=oui"])).is_err());
         assert!(parse_args(&mut cfg, args(&["-l", "x"])).is_err());

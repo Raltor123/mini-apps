@@ -1,11 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Cartoctet
-GenericName=Analyseur d'espace disque
-Comment=Voir quels dossiers et fichiers occupent de la place
+GenericName=Disk Usage Analyzer
+GenericName[fr]=Analyseur d'espace disque
+Comment=See which folders and files take up space
+Comment[fr]=Voir quels dossiers et fichiers occupent de la place
 Exec=@BINDIR@/cartoctet %f
 Icon=cartoctet
 Terminal=false
 Categories=System;Filesystem;
-Keywords=disk;usage;space;treemap;wiztree;disque;espace;
+Keywords=disk;usage;space;treemap;wiztree;
+Keywords[fr]=disque;espace;occupation;treemap;wiztree;
 StartupWMClass=cartoctet

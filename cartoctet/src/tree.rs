@@ -1,5 +1,6 @@
 //! Arborescence des fichiers analysés, stockée dans une arène (Vec<Node>).
 
+use crate::i18n::tr;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -49,6 +50,13 @@ pub struct ExtStat {
     pub alloc: u64,
     pub count: u64,
     pub color: [u8; 3],
+}
+
+impl ExtStat {
+    /// Nom affiché : l'extension, ou « (sans extension) » pour le nom vide.
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() { tr!("(no extension)", "(sans extension)") } else { &self.name }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

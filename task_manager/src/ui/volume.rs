@@ -5,6 +5,7 @@ use eframe::egui::{self, Align, Color32, Layout, RichText};
 use std::sync::{Arc, Mutex};
 
 use crate::audio::{Audio, AudioState, ChannelVolumes, Cmd, Device, StreamInfo, percent, with_volume};
+use crate::i18n::{tr, trf};
 use crate::pwconf::{self, Clock, QUANTA, RATES};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -66,7 +67,11 @@ fn vol_control(
         ui.add_enabled_ui(enabled, |ui| {
             let icon = if mute { "🔇" } else { "🔊" };
             let btn = egui::Button::selectable(mute, RichText::new(icon).size(16.0)).min_size(egui::vec2(32.0, 24.0));
-            if ui.add(btn).on_hover_text(if mute { "Réactiver le son" } else { "Couper le son" }).clicked() {
+            if ui
+                .add(btn)
+                .on_hover_text(if mute { tr!("Unmute", "Réactiver le son") } else { tr!("Mute", "Couper le son") })
+                .clicked()
+            {
                 new_mute = Some(!mute);
             }
             let mut pct = percent(cv.max());
@@ -154,7 +159,7 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
     egui::CentralPanel::default_margins().show(ui, |ui| {
         // L'onglet PipeWire reste accessible même si le serveur est arrêté.
         if st.tab == VTab::PipeWire && !s.connected {
-            if ui.button("⟵ Retour").clicked() {
+            if ui.button(tr!("⟵ Back", "⟵ Retour")).clicked() {
                 st.tab = VTab::Playback;
             }
             pipewire_tab(ui, st);
@@ -165,10 +170,10 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
             ui.vertical_centered(|ui| {
                 if let Some(e) = &s.error {
                     ui.colored_label(ui.visuals().error_fg_color, e);
-                    ui.weak("Nouvelle tentative de connexion…");
+                    ui.weak(tr!("Retrying the connection…", "Nouvelle tentative de connexion…"));
                 } else {
                     ui.spinner();
-                    ui.label("Connexion au serveur son…");
+                    ui.label(tr!("Connecting to the sound server…", "Connexion au serveur son…"));
                 }
             });
             return;
@@ -178,12 +183,12 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
         egui::Frame::group(ui.style()).inner_margin(10.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Volume général").size(18.0).strong());
+                ui.label(RichText::new(tr!("Master volume", "Volume général")).size(18.0).strong());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.weak(&s.server));
             });
             if let Some(d) = s.sinks.iter().find(|d| d.name == s.default_sink) {
                 ui.horizontal(|ui| {
-                    ui.label("🔈 Sortie :");
+                    ui.label(tr!("🔈 Output:", "🔈 Sortie :"));
                     ui.strong(&d.description);
                 });
                 let (v, m) = vol_control(ui, &d.volume, d.mute, true, 150.0);
@@ -196,7 +201,7 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
             }
             if let Some(d) = s.sources.iter().find(|d| d.name == s.default_source) {
                 ui.horizontal(|ui| {
-                    ui.label("🎙 Entrée :");
+                    ui.label(tr!("🎙 Input:", "🎙 Entrée :"));
                     ui.strong(&d.description);
                 });
                 let (v, m) = vol_control(ui, &d.volume, d.mute, true, 150.0);
@@ -215,10 +220,10 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
             let n_play = s.sink_inputs.len();
             let n_rec = s.source_outputs.len();
             for (t, label) in [
-                (VTab::Playback, format!("Lecture ({n_play})")),
-                (VTab::Recording, format!("Enregistrement ({n_rec})")),
-                (VTab::Outputs, "Périphériques de sortie".into()),
-                (VTab::Inputs, "Périphériques d'entrée".into()),
+                (VTab::Playback, trf!("Playback ({n_play})", "Lecture ({n_play})")),
+                (VTab::Recording, trf!("Recording ({n_rec})", "Enregistrement ({n_rec})")),
+                (VTab::Outputs, tr!("Output devices", "Périphériques de sortie").into()),
+                (VTab::Inputs, tr!("Input devices", "Périphériques d'entrée").into()),
                 (VTab::Config, "Configuration".into()),
                 (VTab::PipeWire, "PipeWire (quantum)".into()),
             ] {
@@ -232,7 +237,10 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| match st.tab {
             VTab::Playback => {
                 if s.sink_inputs.is_empty() {
-                    ui.weak("Aucune application ne joue de son actuellement.");
+                    ui.weak(tr!(
+                        "No application is playing sound right now.",
+                        "Aucune application ne joue de son actuellement."
+                    ));
                 }
                 for g in group_streams(&s.sink_inputs) {
                     group_card(ui, &g, &s.sinks, true, &mut cmds, &mut st.expanded);
@@ -240,7 +248,10 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
             }
             VTab::Recording => {
                 if s.source_outputs.is_empty() {
-                    ui.weak("Aucune application n'enregistre actuellement.");
+                    ui.weak(tr!(
+                        "No application is recording right now.",
+                        "Aucune application n'enregistre actuellement."
+                    ));
                 }
                 for g in group_streams(&s.source_outputs) {
                     group_card(ui, &g, &s.sources, false, &mut cmds, &mut st.expanded);
@@ -252,7 +263,10 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
                 }
             }
             VTab::Inputs => {
-                ui.checkbox(&mut st.show_monitors, "Afficher les moniteurs (retour des sorties)");
+                ui.checkbox(
+                    &mut st.show_monitors,
+                    tr!("Show monitors (output loopback)", "Afficher les moniteurs (retour des sorties)"),
+                );
                 for d in s.sources.iter().filter(|d| st.show_monitors || d.monitor_of.is_none()) {
                     device_card(ui, d, d.name == s.default_source, false, &mut cmds);
                 }
@@ -272,7 +286,7 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
                             .map(|p| p.description.clone())
                             .unwrap_or(active.clone());
                         ui.horizontal(|ui| {
-                            ui.label("Profil :");
+                            ui.label(tr!("Profile:", "Profil :"));
                             egui::ComboBox::from_id_salt(("card", c.index))
                                 .selected_text(active_desc)
                                 .width((ui.available_width() - 20.0).min(500.0))
@@ -280,7 +294,7 @@ pub fn volume_tab(st: &mut VolumeState, audio: &Audio, ui: &mut egui::Ui) {
                                     for p in &c.profiles {
                                         let mut label = p.description.clone();
                                         if !p.available {
-                                            label.push_str(" (indisponible)");
+                                            label.push_str(tr!(" (unavailable)", " (indisponible)"));
                                         }
                                         if ui.selectable_label(p.name == active, label).clicked() && p.name != active {
                                             cmds.push(Cmd::CardProfile(c.index, p.name.clone()));
@@ -317,7 +331,7 @@ fn stream_card(ui: &mut egui::Ui, si: &StreamInfo, devices: &[Device], playback:
                 ui.add(egui::Label::new(RichText::new(format!("— {}", si.media)).weak()).truncate());
             }
             if si.corked {
-                ui.colored_label(Color32::from_rgb(0, 140, 220), "⏸ en pause");
+                ui.colored_label(Color32::from_rgb(0, 140, 220), tr!("⏸ paused", "⏸ en pause"));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let cur = devices.iter().find(|d| d.index == si.device);
@@ -337,7 +351,7 @@ fn stream_card(ui: &mut egui::Ui, si: &StreamInfo, devices: &[Device], playback:
                             }
                         }
                     });
-                ui.weak(if playback { "sur" } else { "depuis" });
+                ui.weak(if playback { tr!("on", "sur") } else { tr!("from", "depuis") });
             });
         });
         if !si.binary.is_empty() || si.pid.is_some() {
@@ -365,13 +379,16 @@ fn device_card(ui: &mut egui::Ui, d: &Device, is_default: bool, sink: bool, cmds
         ui.horizontal(|ui| {
             ui.label(RichText::new(&d.description).strong().size(15.0));
             if d.running {
-                ui.colored_label(Color32::from_rgb(60, 170, 60), "● actif");
+                ui.colored_label(Color32::from_rgb(60, 170, 60), tr!("● active", "● actif"));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (txt, tip) = if is_default {
-                    ("★ Préféré", "Périphérique par défaut")
+                    (tr!("★ Default", "★ Préféré"), tr!("Default device", "Périphérique par défaut"))
                 } else {
-                    ("☆ Définir comme préféré", "Utiliser ce périphérique par défaut")
+                    (
+                        tr!("☆ Set as default", "☆ Définir comme préféré"),
+                        tr!("Use this device by default", "Utiliser ce périphérique par défaut"),
+                    )
                 };
                 if ui.add(egui::Button::selectable(is_default, txt)).on_hover_text(tip).clicked() && !is_default {
                     cmds.push(if sink { Cmd::DefaultSink(d.name.clone()) } else { Cmd::DefaultSource(d.name.clone()) });
@@ -380,7 +397,7 @@ fn device_card(ui: &mut egui::Ui, d: &Device, is_default: bool, sink: bool, cmds
         });
         if d.ports.len() > 1 {
             ui.horizontal(|ui| {
-                ui.label("Port :");
+                ui.label(tr!("Port:", "Port :"));
                 let active = d.active_port.clone().unwrap_or_default();
                 let desc =
                     d.ports.iter().find(|p| p.name == active).map(|p| p.description.clone()).unwrap_or(active.clone());
@@ -390,7 +407,7 @@ fn device_card(ui: &mut egui::Ui, d: &Device, is_default: bool, sink: bool, cmds
                         for p in &d.ports {
                             let mut label = p.description.clone();
                             if !p.available {
-                                label.push_str(" (débranché)");
+                                label.push_str(tr!(" (unplugged)", " (débranché)"));
                             }
                             if ui.selectable_label(p.name == active, label).clicked() && p.name != active {
                                 cmds.push(if sink {
@@ -454,20 +471,27 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
     }
 
     ui.add_space(4.0);
-    ui.label(RichText::new("Horloge et taille de tampon (quantum) de PipeWire").strong().size(15.0));
-    ui.weak(format!("Fichier : {}", pw.target.display()));
+    ui.label(
+        RichText::new(tr!(
+            "PipeWire clock and buffer size (quantum)",
+            "Horloge et taille de tampon (quantum) de PipeWire"
+        ))
+        .strong()
+        .size(15.0),
+    );
+    ui.weak(trf!("File: {}", "Fichier : {}", pw.target.display()));
     ui.add_space(6.0);
 
     let rt = |k: &str| pw.runtime.get(k).cloned().unwrap_or_else(|| "?".into());
     let rate = pw.edit.rate;
     let mut edit = pw.edit.clone();
     egui::Grid::new("pw_grid").num_columns(3).spacing([18.0, 8.0]).show(ui, |ui| {
-        ui.strong("Paramètre");
-        ui.strong("Valeur");
-        ui.strong("Actuellement actif");
+        ui.strong(tr!("Setting", "Paramètre"));
+        ui.strong(tr!("Value", "Valeur"));
+        ui.strong(tr!("Currently active", "Actuellement actif"));
         ui.end_row();
 
-        ui.label("Fréquence par défaut").on_hover_text("default.clock.rate");
+        ui.label(tr!("Default sample rate", "Fréquence par défaut")).on_hover_text("default.clock.rate");
         egui::ComboBox::from_id_salt("pw_rate").selected_text(format!("{} Hz", edit.rate)).width(170.0).show_ui(
             ui,
             |ui| {
@@ -479,7 +503,7 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
         ui.weak(format!("{} Hz", rt("clock.rate")));
         ui.end_row();
 
-        ui.label("Fréquences autorisées").on_hover_text("default.clock.allowed-rates");
+        ui.label(tr!("Allowed sample rates", "Fréquences autorisées")).on_hover_text("default.clock.allowed-rates");
         ui.vertical(|ui| {
             for chunk in RATES.chunks(3) {
                 ui.horizontal(|ui| {
@@ -501,22 +525,25 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
         ui.weak(rt("clock.allowed-rates"));
         ui.end_row();
 
-        ui.label("Quantum par défaut").on_hover_text("default.clock.quantum");
+        ui.label(tr!("Default quantum", "Quantum par défaut")).on_hover_text("default.clock.quantum");
         quantum_combo(ui, "pw_q", &mut edit.quantum, rate, &[]);
         ui.weak(rt("clock.quantum"));
         ui.end_row();
 
-        ui.label("Quantum minimum").on_hover_text("default.clock.min-quantum");
+        ui.label(tr!("Minimum quantum", "Quantum minimum")).on_hover_text("default.clock.min-quantum");
         quantum_combo(ui, "pw_min", &mut edit.min, rate, &[]);
         ui.weak(rt("clock.min-quantum"));
         ui.end_row();
 
-        ui.label("Quantum maximum").on_hover_text("default.clock.max-quantum");
+        ui.label(tr!("Maximum quantum", "Quantum maximum")).on_hover_text("default.clock.max-quantum");
         quantum_combo(ui, "pw_max", &mut edit.max, rate, &[16384, 32768]);
         ui.weak(rt("clock.max-quantum"));
         ui.end_row();
 
-        ui.label("Limite du quantum").on_hover_text("default.clock.quantum-limit : plafond absolu (8192 par défaut)");
+        ui.label(tr!("Quantum limit", "Limite du quantum")).on_hover_text(tr!(
+            "default.clock.quantum-limit: absolute ceiling (8192 by default)",
+            "default.clock.quantum-limit : plafond absolu (8192 par défaut)"
+        ));
         quantum_combo(ui, "pw_lim", &mut edit.limit, rate, &[16384, 32768, 65536]);
         ui.weak("—");
         ui.end_row();
@@ -524,7 +551,8 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
     pw.edit = edit;
 
     ui.add_space(6.0);
-    ui.weak(format!(
+    ui.weak(trf!(
+        "Default latency: {:.1} ms · range {:.1} – {:.1} ms. A small quantum lowers latency but increases CPU usage and the risk of crackles.",
         "Latence par défaut : {:.1} ms · plage {:.1} – {:.1} ms. Un petit quantum réduit la latence mais augmente l'usage CPU et le risque de craquements.",
         latency_ms(pw.edit.quantum, pw.edit.rate),
         latency_ms(pw.edit.min, pw.edit.rate),
@@ -538,7 +566,7 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
     for w in &warnings {
         ui.horizontal(|ui| {
             ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {w}"));
-            if ui.small_button(format!("Monter la limite à {}", pw.edit.max)).clicked() {
+            if ui.small_button(trf!("Raise the limit to {}", "Monter la limite à {}", pw.edit.max)).clicked() {
                 pw.edit.limit = pw.edit.max;
             }
         });
@@ -548,21 +576,27 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
     let dirty = pw.edit != pw.saved;
     ui.horizontal(|ui| {
         let apply = ui
-            .add_enabled(dirty && errors.is_empty() && !pw.busy, egui::Button::new(RichText::new("✔ Appliquer").strong()))
-            .on_hover_text("Écrit la configuration puis redémarre pipewire, pipewire-pulse et wireplumber (coupure du son de quelques secondes)");
-        if ui.add_enabled(dirty && !pw.busy, egui::Button::new("✖ Annuler")).clicked() {
+            .add_enabled(dirty && errors.is_empty() && !pw.busy, egui::Button::new(RichText::new(tr!("✔ Apply", "✔ Appliquer")).strong()))
+            .on_hover_text(tr!(
+                "Writes the configuration, then restarts pipewire, pipewire-pulse and wireplumber (sound cuts out for a few seconds)",
+                "Écrit la configuration puis redémarre pipewire, pipewire-pulse et wireplumber (coupure du son de quelques secondes)"
+            ));
+        if ui.add_enabled(dirty && !pw.busy, egui::Button::new(tr!("✖ Cancel", "✖ Annuler"))).clicked() {
             pw.edit = pw.saved.clone();
         }
-        if ui.add_enabled(!pw.busy, egui::Button::new("⟳ Recharger")).clicked() {
+        if ui.add_enabled(!pw.busy, egui::Button::new(tr!("⟳ Reload", "⟳ Recharger"))).clicked() {
             *pw = PwEditor::load();
         }
         if pw.busy {
             ui.spinner();
-            ui.label("Redémarrage de PipeWire…");
+            ui.label(tr!("Restarting PipeWire…", "Redémarrage de PipeWire…"));
         } else if !dirty {
-            ui.weak("Aucune modification à appliquer.");
+            ui.weak(tr!("No changes to apply.", "Aucune modification à appliquer."));
         } else if !errors.is_empty() {
-            ui.colored_label(ui.visuals().error_fg_color, "Corrigez les erreurs ci-dessus pour appliquer.");
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                tr!("Fix the errors above to apply.", "Corrigez les erreurs ci-dessus pour appliquer."),
+            );
         }
         if apply.clicked() {
             match pwconf::save(&pw.target, &pw.edit) {
@@ -573,13 +607,16 @@ fn pipewire_tab(ui: &mut egui::Ui, st: &mut VolumeState) {
                     let res = pw.result.clone();
                     let ctx = ui.ctx().clone();
                     std::thread::spawn(move || {
-                        let r = pwconf::restart().map(|_| "Configuration appliquée, PipeWire redémarré.".to_owned());
+                        let r = pwconf::restart().map(|_| {
+                            tr!("Configuration applied, PipeWire restarted.", "Configuration appliquée, PipeWire redémarré.")
+                                .to_owned()
+                        });
                         *res.lock().unwrap() = Some(r);
                         ctx.request_repaint();
                     });
                 }
                 Err(e) => {
-                    *pw.result.lock().unwrap() = Some(Err(format!("Écriture impossible : {e}")));
+                    *pw.result.lock().unwrap() = Some(Err(trf!("Cannot write: {e}", "Écriture impossible : {e}")));
                 }
             }
         }
@@ -630,7 +667,7 @@ fn group_card(
             let arrow = if open { "⏷" } else { "⏵" };
             if ui
                 .add(egui::Button::new(RichText::new(arrow).size(14.0)).frame(false).min_size(egui::vec2(20.0, 20.0)))
-                .on_hover_text("Afficher chaque flux séparément")
+                .on_hover_text(tr!("Show each stream separately", "Afficher chaque flux séparément"))
                 .clicked()
             {
                 if open {
@@ -640,14 +677,18 @@ fn group_card(
                 }
             }
             ui.label(RichText::new(&first.app).strong().size(15.0));
-            ui.weak(format!("{} flux ({} actif{})", group.len(), active, if active > 1 { "s" } else { "" }));
+            ui.weak(if crate::i18n::is_fr() {
+                format!("{} flux ({} actif{})", group.len(), active, if active > 1 { "s" } else { "" })
+            } else {
+                format!("{} streams ({} active)", group.len(), active)
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let dev = first.device;
                 let same = group.iter().all(|s| s.device == dev);
                 let label = if same {
                     devices.iter().find(|d| d.index == dev).map(|d| d.description.clone()).unwrap_or("?".into())
                 } else {
-                    "Plusieurs périphériques".into()
+                    tr!("Several devices", "Plusieurs périphériques").into()
                 };
                 egui::ComboBox::from_id_salt(("gdev", playback, &key)).selected_text(label).width(240.0).show_ui(
                     ui,
@@ -667,7 +708,7 @@ fn group_card(
                         }
                     },
                 );
-                ui.weak(if playback { "sur" } else { "depuis" });
+                ui.weak(if playback { tr!("on", "sur") } else { tr!("from", "depuis") });
             });
         });
         if let Some(pid) = first.pid {

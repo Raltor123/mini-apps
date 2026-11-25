@@ -1,6 +1,7 @@
 //! Cartoctet : visualiser quels dossiers et fichiers occupent de la place sur le disque.
 
 mod app;
+mod i18n;
 mod mounts;
 mod scan;
 mod tree;
@@ -10,6 +11,7 @@ mod util;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    i18n::init();
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()

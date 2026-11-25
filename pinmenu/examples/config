@@ -9,7 +9,16 @@
 # --- Police et texte -------------------------------------------------------
 
 font = Sans 13
-prompt = Lancer :
+
+# Texte du prompt. Par défaut (ligne commentée) : "Run:" en anglais,
+# "Lancer :" en français.
+# prompt = Lancer :
+
+# Langue de l'interface (prompt, noms des applications, messages) : en ou
+# fr. Par défaut (ligne commentée), celle du système d'après LANG ; anglais
+# si ce n'est ni l'une ni l'autre. Ctrl+L dans le menu change de langue et
+# écrit ce choix ici.
+# language = fr
 
 # --- Disposition ------------------------------------------------------------
 
@@ -90,7 +99,7 @@ pinned = Discord, Firefox, kitty
 background            = 1e1e2ef2
 foreground             = cdd6f4ff
 
-# Le prompt ("Lancer :" par défaut) est affiché sur son propre pavé coloré,
+# Le prompt ("Lancer :" / "Run:" par défaut) est affiché sur son propre pavé coloré,
 # comme dans le dmenu/wmenu original.
 prompt_background      = 89b4faff
 prompt_foreground      = 1e1e2eff

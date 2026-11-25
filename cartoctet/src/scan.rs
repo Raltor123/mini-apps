@@ -3,6 +3,7 @@
 //! Chaque dossier lu est envoyé aussitôt à l'interface (message [`Msg::Dir`]),
 //! qui l'ajoute à l'arbre avec un [`Assembler`] : la carte se remplit en direct.
 
+use crate::i18n::trf;
 use crate::mounts::{self, Mount};
 use crate::tree::{ExtStat, NO_EXT, NO_NODE, Node, NodeId, Tree};
 use rayon::prelude::*;
@@ -120,11 +121,13 @@ fn run(root: &Path, cross_mounts: bool, progress: &Progress, tx: &Sender<Msg>) {
     let prepared = fs::canonicalize(root)
         .and_then(|r| fs::symlink_metadata(&r).map(|md| (r, md)))
         .map_err(|e| format!("{}: {e}", root.display()))
-        .and_then(
-            |(r, md)| {
-                if md.is_dir() { Ok((r, md)) } else { Err(format!("{} n'est pas un dossier", r.display())) }
-            },
-        );
+        .and_then(|(r, md)| {
+            if md.is_dir() {
+                Ok((r, md))
+            } else {
+                Err(trf!("{} is not a folder", "{} n'est pas un dossier", r.display()))
+            }
+        });
     let (root, md) = match prepared {
         Ok(v) => v,
         Err(e) => {
@@ -341,7 +344,8 @@ impl Assembler {
 }
 
 /// Extension d'un fichier, en ignorant les suffixes de version
-/// numériques (`libfoo.so.1.2` donne `.so`).
+/// numériques (`libfoo.so.1.2` donne `.so`). Chaîne vide si le fichier
+/// n'a pas d'extension (voir `tree::ext_label`).
 fn extension_of(name: &str) -> String {
     let mut rest = name;
     while let Some((stem, ext)) = rest.rsplit_once('.') {
@@ -357,7 +361,7 @@ fn extension_of(name: &str) -> String {
         }
         break;
     }
-    "(sans extension)".to_string()
+    String::new()
 }
 
 #[cfg(test)]
@@ -369,9 +373,9 @@ mod tests {
         assert_eq!(extension_of("photo.JPG"), ".jpg");
         assert_eq!(extension_of("libc.so.6"), ".so");
         assert_eq!(extension_of("libx.so.1.2.3"), ".so");
-        assert_eq!(extension_of(".bashrc"), "(sans extension)");
-        assert_eq!(extension_of("Makefile"), "(sans extension)");
-        assert_eq!(extension_of("core.12345"), "(sans extension)");
+        assert_eq!(extension_of(".bashrc"), "");
+        assert_eq!(extension_of("Makefile"), "");
+        assert_eq!(extension_of("core.12345"), "");
         assert_eq!(extension_of("a.tar.gz"), ".gz");
     }
 

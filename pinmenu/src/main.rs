@@ -4,6 +4,7 @@
 mod app;
 mod config;
 mod desktop;
+mod i18n;
 mod instance;
 mod matcher;
 mod pins;
@@ -16,6 +17,7 @@ use std::io;
 use std::process::ExitCode;
 
 use config::{CliAction, Config, NAME, VERSION};
+use i18n::{tr, trf};
 
 fn main() -> ExitCode {
     match run() {
@@ -29,6 +31,9 @@ fn main() -> ExitCode {
 
 fn run() -> Result<u8, String> {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+
+    // Langue du système, sauf `language` dans la config ou `--lang`.
+    i18n::set(i18n::system());
 
     // Défauts, puis fichier de config, puis ligne de commande.
     let mut cfg = Config::default();
@@ -57,18 +62,25 @@ fn run() -> Result<u8, String> {
     let _lock = match instance::try_lock(&lock_path) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
-            eprintln!("{NAME}: un menu est déjà ouvert");
+            eprintln!("{NAME}: {}", tr!("a menu is already open", "un menu est déjà ouvert"));
             return Ok(1);
         }
         Err(e) => {
             // Mieux vaut un menu en double qu'aucun menu du tout.
-            eprintln!("{NAME}: verrou {} indisponible ({e}), on continue", lock_path.display());
+            eprintln!(
+                "{NAME}: {}",
+                trf!(
+                    "lock {} unavailable ({e}), continuing",
+                    "verrou {} indisponible ({e}), on continue",
+                    lock_path.display()
+                )
+            );
             None
         }
     };
 
     let mut items = if cfg.dmenu {
-        desktop::load_lines(io::stdin().lock()).map_err(|e| format!("lecture de stdin : {e}"))?
+        desktop::load_lines(io::stdin().lock()).map_err(|e| trf!("reading stdin: {e}", "lecture de stdin : {e}"))?
     } else {
         desktop::load_applications()
     };
