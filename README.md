@@ -1,0 +1,67 @@
+# mini-apps
+
+Petites applications de bureau pour Linux, écrites en Rust, pensées pour
+un environnement Wayland (sway en particulier) mais utilisables ailleurs.
+
+| Application                     | Description                                                                 | Interface          |
+|---------------------------------|-----------------------------------------------------------------------------|--------------------|
+| [cartoctet](cartoctet/)         | Analyseur d'espace disque : arborescence triable et carte (treemap)        | egui (Wayland/X11) |
+| [pinmenu](pinmenu/)             | Lanceur d'applications façon dmenu/wmenu, avec applications épinglées      | layer-shell Wayland |
+| [task_manager](task_manager/)   | Gestionnaire des tâches : processus, performances, volume audio / PipeWire | egui (Wayland/X11) |
+
+Chaque dossier est un projet cargo indépendant, avec son propre README
+(dépendances, utilisation, raccourcis).
+
+## Compilation et installation
+
+Il faut Rust (cargo) ainsi que les bibliothèques système propres à chaque
+app (voir leur README). Sous Arch Linux, pour tout compiler :
+
+```sh
+sudo pacman -S rust wayland libxkbcommon cairo pango libpulse
+```
+
+Depuis la racine du dépôt, les cibles s'appliquent à toutes les apps :
+
+```sh
+make                          # compile tout en release
+make install                  # installe tout dans ~/.local (aucun droit root)
+make uninstall
+make install APPS=pinmenu     # une seule app (ou plusieurs : APPS="pinmenu cartoctet")
+```
+
+Installation système : `make && sudo make install PREFIX=/usr/local`.
+Empaquetage : `make install DESTDIR=pkg PREFIX=/usr`.
+
+On peut aussi travailler dans le dossier d'une app : `make -C pinmenu
+install`, ou `cd pinmenu && make help`.
+
+`make install` met en place, pour chaque app : le binaire dans
+`$PREFIX/bin`, l'entrée de menu `.desktop`, l'icône SVG et la
+documentation dans `$PREFIX/share/doc/<app>`.
+
+## Développement
+
+```sh
+make test       # tests unitaires de toutes les apps
+make lint       # rustfmt --check, clippy -D warnings, desktop-file-validate
+make fmt        # formate le code
+```
+
+## Organisation du dépôt
+
+```
+.
+├── Makefile          # lance une cible sur chaque app
+├── app.mk            # règles make communes (build, install, lint...)
+├── rustfmt.toml      # style de code commun
+└── <app>/
+    ├── Makefile      # NAME, DOCS, puis include ../app.mk
+    ├── Cargo.toml
+    ├── README.md
+    ├── packaging/    # <app>.desktop.in (@BINDIR@ remplacé à l'installation) et <app>.svg
+    └── src/
+```
+
+Pour ajouter une app, reproduire cette structure et l'ajouter à `APPS`
+dans le `Makefile` racine.
