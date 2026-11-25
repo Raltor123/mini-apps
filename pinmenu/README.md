@@ -37,6 +37,9 @@ Compilation : Rust (cargo) et les en-têtes de `wayland-client`,
 ```sh
 # Arch Linux
 sudo pacman -S rust wayland libxkbcommon cairo pango
+# Fedora
+sudo dnf install rust cargo wayland-devel libxkbcommon-devel cairo-devel \
+  pango-devel
 # Debian/Ubuntu
 sudo apt install cargo pkg-config libwayland-dev libxkbcommon-dev \
   libcairo2-dev libpango1.0-dev

@@ -30,6 +30,8 @@ Compilation : Rust (cargo) et les en-têtes de `libpulse`.
 ```sh
 # Arch Linux
 sudo pacman -S rust libpulse
+# Fedora
+sudo dnf install rust cargo pulseaudio-libs-devel
 # Debian/Ubuntu
 sudo apt install cargo pkg-config libpulse-dev
 ```

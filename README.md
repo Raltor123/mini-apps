@@ -15,10 +15,14 @@ Chaque dossier est un projet cargo indépendant, avec son propre README
 ## Compilation et installation
 
 Il faut Rust (cargo) ainsi que les bibliothèques système propres à chaque
-app (voir leur README). Sous Arch Linux, pour tout compiler :
+app (voir leur README). Pour tout compiler :
 
 ```sh
+# Arch Linux
 sudo pacman -S rust wayland libxkbcommon cairo pango libpulse
+# Fedora
+sudo dnf install rust cargo wayland-devel libxkbcommon-devel cairo-devel \
+  pango-devel pulseaudio-libs-devel
 ```
 
 Depuis la racine du dépôt, les cibles s'appliquent à toutes les apps :
