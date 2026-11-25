@@ -1,8 +1,8 @@
 //! Interface graphique principale.
 
 use crate::mounts::{self, DiskSpace, Mount};
-use crate::scan::{self, ScanHandle};
-use crate::tree::{Metric, NO_NODE, NodeId, SortKey, Tree};
+use crate::scan::{self, Msg, ScanHandle};
+use crate::tree::{Metric, NO_NODE, NodeId, SortKey, Tree, assign_ext_colors};
 use crate::treemap::{self, ItemKind};
 use crate::util::{format_count, format_size, format_time, percent};
 use eframe::egui::{
@@ -14,9 +14,11 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ROW_HEIGHT: f32 = 18.0;
+/// Temps maximal passé à intégrer les résultats de l'analyse à chaque image.
+const INGEST_BUDGET: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -109,6 +111,10 @@ pub struct App {
     file_filter: String,
     file_list: Vec<NodeId>,
     file_list_dirty: bool,
+    /// Dernière reconstruction de la liste des fichiers (limitée pendant l'analyse).
+    file_list_built: Instant,
+    /// Dernière attribution des couleurs d'extensions pendant l'analyse.
+    colors_updated: Instant,
 
     /// Éléments en attente de suppression (fenêtre de confirmation ouverte).
     confirm_remove: Option<Vec<NodeId>>,
@@ -153,6 +159,8 @@ impl App {
             file_filter: String::new(),
             file_list: Vec::new(),
             file_list_dirty: true,
+            file_list_built: Instant::now(),
+            colors_updated: Instant::now(),
             confirm_remove: None,
         }
     }
@@ -167,54 +175,115 @@ impl App {
         self.scan = Some(scan::start(path, self.cross_mounts, ctx.clone()));
     }
 
+    /// Intègre les résultats arrivés depuis la dernière image : l'arbre et la
+    /// carte se construisent pendant l'analyse.
     fn poll_scan(&mut self, ctx: &egui::Context) {
-        let Some(handle) = &self.scan else { return };
-        match handle.receiver.try_recv() {
-            Ok(Ok(result)) => {
-                let mut tree = result.tree;
-                if self.sort != (SortKey::Size, true) {
-                    tree.sort_children(self.sort.0, self.sort.1);
+        let Some(mut handle) = self.scan.take() else { return };
+        let deadline = Instant::now() + INGEST_BUDGET;
+        let mut grew = false;
+        let mut finished = None;
+        loop {
+            match handle.receiver.try_recv() {
+                Ok(Msg::Root(tree)) => self.set_tree(tree),
+                Ok(Msg::Dir(listing)) => {
+                    if let Some(tree) = &mut self.tree {
+                        handle.assembler.add(tree, listing);
+                        grew = true;
+                    }
                 }
-                self.expanded = vec![false; tree.nodes.len()];
-                self.expanded[Tree::ROOT as usize] = true;
-                self.disk = mounts::disk_space(&tree.root_path);
-                self.path_input = tree.root_path.to_string_lossy().into_owned();
-                self.tree = Some(tree);
-                self.select_single(Tree::ROOT);
-                self.treemap_root = Tree::ROOT;
-                self.ext_selected = None;
-                self.rows_dirty = true;
-                self.file_list_dirty = true;
-                self.layout.invalidate();
-                self.scan_info = Some(ScanInfo {
-                    elapsed: result.elapsed,
-                    errors: result.errors,
-                    cancelled: result.cancelled,
-                    excluded: result.excluded,
-                });
-                self.scan = None;
+                Ok(Msg::Done(summary)) => {
+                    finished = Some(Ok(summary));
+                    break;
+                }
+                Ok(Msg::Failed(e)) => {
+                    finished = Some(Err(e));
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    break;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err("L'analyse s'est arrêtée de façon inattendue".into()));
+                    break;
+                }
             }
-            Ok(Err(e)) => {
-                self.message = Some(e);
-                self.scan = None;
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.message = Some("L'analyse s'est arrêtée de façon inattendue".into());
-                self.scan = None;
+            if Instant::now() >= deadline {
+                // Il reste des résultats : on les traitera à l'image suivante.
+                ctx.request_repaint();
+                break;
             }
         }
+
+        if let Some(tree) = &mut self.tree
+            && grew
+        {
+            tree.generation += 1;
+            self.expanded.resize(tree.nodes.len(), false);
+            if self.colors_updated.elapsed() > Duration::from_millis(1500) {
+                assign_ext_colors(&mut tree.exts);
+                self.colors_updated = Instant::now();
+            }
+            self.rows_dirty = true;
+            self.file_list_dirty = true;
+            if self.multi.len() > 1 {
+                self.update_summary();
+            }
+        }
+
+        match finished {
+            None => self.scan = Some(handle),
+            Some(Ok(summary)) => {
+                if let Some(tree) = &mut self.tree {
+                    assign_ext_colors(&mut tree.exts);
+                    tree.sort_children(self.sort.0, self.sort.1);
+                    self.disk = mounts::disk_space(&tree.root_path);
+                }
+                self.rows_dirty = true;
+                self.file_list_dirty = true;
+                self.scan_info = Some(ScanInfo {
+                    elapsed: summary.elapsed,
+                    errors: summary.errors,
+                    cancelled: summary.cancelled,
+                    excluded: summary.excluded,
+                });
+            }
+            Some(Err(e)) => self.message = Some(e),
+        }
+    }
+
+    /// Remplace l'arbre affiché par celui d'une nouvelle analyse (encore vide).
+    fn set_tree(&mut self, tree: Tree) {
+        self.expanded = vec![false; tree.nodes.len()];
+        self.expanded[Tree::ROOT as usize] = true;
+        self.disk = mounts::disk_space(&tree.root_path);
+        self.path_input = tree.root_path.to_string_lossy().into_owned();
+        self.tree = Some(tree);
+        self.select_single(Tree::ROOT);
+        self.summary = SelectionSummary::default();
+        self.treemap_root = Tree::ROOT;
+        self.ext_selected = None;
+        self.confirm_remove = None;
+        self.scan_info = None;
+        self.rows_dirty = true;
+        self.file_list_dirty = true;
+        self.colors_updated = Instant::now();
+        self.layout.invalidate();
     }
 
     fn rebuild_rows(&mut self) {
         self.rows.clear();
-        let Some(tree) = &self.tree else { return };
+        let Some(tree) = &mut self.tree else { return };
+        // Pendant l'analyse, l'arbre n'est pas encore trié : on trie à la volée
+        // les seuls dossiers affichés.
+        let live = self.scan.is_some();
         let mut stack: Vec<(NodeId, u16)> = vec![(Tree::ROOT, 0)];
         while let Some((id, depth)) = stack.pop() {
             self.rows.push((id, depth));
             if self.expanded[id as usize] {
+                if live {
+                    tree.sort_dir(id, self.sort.0, self.sort.1);
+                }
                 for &c in tree.node(id).children.iter().rev() {
                     stack.push((c, depth + 1));
                 }
@@ -226,6 +295,7 @@ impl App {
     fn rebuild_file_list(&mut self) {
         self.file_list.clear();
         self.file_list_dirty = false;
+        self.file_list_built = Instant::now();
         let Some(tree) = &self.tree else { return };
         let filter = self.file_filter.trim().to_lowercase();
         let mut stack = vec![Tree::ROOT];
@@ -381,6 +451,9 @@ impl App {
                 }
             }
             Action::CopyPaths(_) => {}
+            Action::AskRemove(_) if self.scan.is_some() => {
+                self.message = Some("Attendez la fin de l'analyse (ou arrêtez-la) avant de supprimer.".into());
+            }
             Action::AskRemove(id) => {
                 if let Some(tree) = &self.tree {
                     let ids: Vec<NodeId> =
@@ -782,7 +855,10 @@ impl App {
             }
             ui.weak(format!("{} fichier(s)", format_count(self.file_list.len() as u64)));
         });
-        if self.file_list_dirty {
+        // Pendant l'analyse, la liste n'est reconstruite qu'une fois par seconde.
+        if self.file_list_dirty
+            && (self.scan.is_none() || self.file_list_built.elapsed() > Duration::from_secs(1))
+        {
             self.rebuild_file_list();
         }
         let Some(tree) = &self.tree else { return };
@@ -970,6 +1046,7 @@ impl App {
             };
             clip.text(header.left_center() + egui::vec2(3.0, 0.0), Align2::LEFT_CENTER, text, font.clone(), Color32::from_gray(225));
         }
+        self.layout.paint_names(&painter, tree);
 
         if self.multi.len() > 1 {
             let stroke = Stroke::new(2.0, Color32::from_rgb(120, 200, 255));
@@ -1394,7 +1471,7 @@ mod tests {
 
     #[test]
     fn permanent_delete_updates_tree() {
-        let base = std::env::temp_dir().join(format!("sv_delete_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("cartoctet_delete_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("a/deep")).unwrap();
         std::fs::write(base.join("a/deep/f"), b"x").unwrap();

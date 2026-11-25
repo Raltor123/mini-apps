@@ -1,12 +1,17 @@
 //! Treemap « squarifiée » avec en-têtes de dossiers et ombrage en coussin.
 
-use crate::tree::{Metric, NO_EXT, NO_NODE, NodeId, Tree};
-use eframe::egui::{Color32, Mesh, Pos2, Rect, Vec2, pos2};
+use crate::tree::{Metric, NO_NODE, NodeId, Tree};
+use crate::util::format_size;
+use eframe::egui::text::{LayoutJob, TextWrapping};
+use eframe::egui::{Color32, FontId, Galley, Mesh, Painter, Pos2, Rect, Vec2, pos2, vec2};
 use std::sync::Arc;
 
 pub const HEADER_HEIGHT: f32 = 14.0;
 /// En dessous de cette surface (px²), les éléments sont regroupés en un seul bloc.
 const MIN_AREA: f64 = 3.0;
+/// Taille minimale d'un bloc (hors marges) pour y écrire son nom.
+const NAME_MIN_WIDTH: f32 = 30.0;
+const NAME_MIN_HEIGHT: f32 = 13.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ItemKind {
@@ -72,6 +77,38 @@ impl Layout {
         builder.layout_node(root, rect);
         self.mesh = Arc::new(build_mesh(tree, &self.items, highlight_ext));
         self.key = Some(key);
+    }
+
+    /// Écrit le nom des fichiers (et des petits dossiers) dans les blocs assez grands,
+    /// avec leur taille en dessous s'il reste de la place.
+    pub fn paint_names(&self, painter: &Painter, tree: &Tree) {
+        let Some(key) = &self.key else { return };
+        let name_font = FontId::proportional(11.0);
+        let size_font = FontId::proportional(10.0);
+        for it in &self.items {
+            if !matches!(it.kind, ItemKind::File | ItemKind::SmallDir) {
+                continue;
+            }
+            let r = it.rect.shrink2(vec2(3.0, 1.0));
+            if r.width() < NAME_MIN_WIDTH || r.height() < NAME_MIN_HEIGHT {
+                continue;
+            }
+            let n = tree.node(it.node);
+            let color = text_color(tree, it, key.highlight_ext);
+            let name = fit_text(painter, n.name_str().into_owned(), name_font.clone(), color, r.width());
+            let mut height = name.size().y;
+            let size = (r.height() >= height * 2.0 + 2.0).then(|| {
+                let g = fit_text(painter, format_size(key.metric.of(n)), size_font.clone(), color.gamma_multiply(0.75), r.width());
+                height += g.size().y;
+                g
+            });
+            let mut y = r.center().y - height / 2.0;
+            for g in std::iter::once(name).chain(size) {
+                let h = g.size().y;
+                painter.galley(pos2(r.center().x - g.size().x / 2.0, y), g, color);
+                y += h;
+            }
+        }
     }
 
     /// L'élément le plus profond sous `pos`.
@@ -226,26 +263,48 @@ const DIR_BG: [u8; 3] = [38, 38, 42];
 const SMALL_DIR: [u8; 3] = [95, 95, 100];
 const REST: [u8; 3] = [70, 70, 74];
 
+/// Couleur de base d'un bloc, s'il est ombré en coussin, et son facteur d'assombrissement
+/// (les blocs d'autres extensions sont estompés quand une extension est mise en évidence).
+fn item_color(tree: &Tree, it: &Item, highlight_ext: Option<u32>) -> ([u8; 3], bool, f32) {
+    let n = tree.node(it.node);
+    let (color, cushion) = match it.kind {
+        ItemKind::Dir => (DIR_BG, false),
+        ItemKind::SmallDir => (SMALL_DIR, true),
+        ItemKind::Rest => (REST, false),
+        ItemKind::File => {
+            let base = tree.exts.get(n.ext as usize).map_or(SMALL_DIR, |e| e.color);
+            (base, true)
+        }
+    };
+    let dim = match (highlight_ext, it.kind) {
+        (Some(e), ItemKind::File) if n.ext != e => 0.25,
+        (Some(_), ItemKind::SmallDir | ItemKind::Rest) => 0.4,
+        _ => 1.0,
+    };
+    (color, cushion, dim)
+}
+
+/// Texte foncé sur les blocs clairs, clair sur les blocs foncés.
+fn text_color(tree: &Tree, it: &Item, highlight_ext: Option<u32>) -> Color32 {
+    let (c, _, dim) = item_color(tree, it, highlight_ext);
+    let luma = (0.299 * f32::from(c[0]) + 0.587 * f32::from(c[1]) + 0.114 * f32::from(c[2])) * dim;
+    let text = if luma > 125.0 { Color32::from_gray(15) } else { Color32::from_gray(240) };
+    if dim < 1.0 { text.gamma_multiply(0.45) } else { text }
+}
+
+/// Texte sur une ligne, tronqué avec « … » s'il dépasse `max_width`.
+fn fit_text(painter: &Painter, text: String, font: FontId, color: Color32, max_width: f32) -> std::sync::Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text, font, color);
+    job.wrap = TextWrapping { max_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    painter.layout_job(job)
+}
+
 fn build_mesh(tree: &Tree, items: &[Item], highlight_ext: Option<u32>) -> Mesh {
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(items.len() * 4);
     mesh.indices.reserve(items.len() * 6);
     for it in items {
-        let n = tree.node(it.node);
-        let (color, cushion) = match it.kind {
-            ItemKind::Dir => (DIR_BG, false),
-            ItemKind::SmallDir => (SMALL_DIR, true),
-            ItemKind::Rest => (REST, false),
-            ItemKind::File => {
-                let base = if n.ext == NO_EXT { SMALL_DIR } else { tree.exts[n.ext as usize].color };
-                (base, true)
-            }
-        };
-        let dim = match (highlight_ext, it.kind) {
-            (Some(e), ItemKind::File) if n.ext != e => 0.25,
-            (Some(_), ItemKind::SmallDir | ItemKind::Rest) => 0.4,
-            _ => 1.0,
-        };
+        let (color, cushion, dim) = item_color(tree, it, highlight_ext);
         let r = if cushion && it.rect.width() > 2.0 && it.rect.height() > 2.0 {
             // Un léger espace entre les fichiers pour les distinguer.
             Rect::from_min_max(it.rect.min, it.rect.max - Vec2::splat(0.5))

@@ -143,27 +143,20 @@ impl Tree {
             self.nodes.iter_mut().map(|n| std::mem::take(&mut n.children)).collect();
         let nodes = &self.nodes;
         all.par_iter_mut().for_each(|children| {
-            children.sort_by(|&a, &b| {
-                let (na, nb) = (&nodes[a as usize], &nodes[b as usize]);
-                let ord = match key {
-                    SortKey::Name => natural_cmp(&na.name_str(), &nb.name_str()),
-                    SortKey::Size => na.size.cmp(&nb.size),
-                    SortKey::Alloc => na.alloc.cmp(&nb.alloc),
-                    SortKey::Items => na.items().cmp(&nb.items()),
-                    SortKey::Files => na.files.cmp(&nb.files),
-                    SortKey::Dirs => na.dirs.cmp(&nb.dirs),
-                    SortKey::Modified => na.mtime.cmp(&nb.mtime),
-                };
-                let ord = if descending { ord.reverse() } else { ord };
-                // Départage stable : par taille décroissante puis par nom.
-                ord.then_with(|| nb.size.cmp(&na.size))
-                    .then_with(|| na.name.cmp(&nb.name))
-            });
+            children.sort_by(|&a, &b| compare(nodes, a, b, key, descending));
         });
         for (n, c) in self.nodes.iter_mut().zip(all) {
             n.children = c;
         }
         self.generation += 1;
+    }
+
+    /// Trie uniquement les enfants directs d'un dossier (utilisé pendant l'analyse).
+    pub fn sort_dir(&mut self, id: NodeId, key: SortKey, descending: bool) {
+        let mut children = std::mem::take(&mut self.nodes[id as usize].children);
+        let nodes = &self.nodes;
+        children.sort_by(|&a, &b| compare(nodes, a, b, key, descending));
+        self.nodes[id as usize].children = children;
     }
 
     /// Retire un nœud (et son sous-arbre) de l'arbre après suppression sur le disque.
@@ -204,6 +197,22 @@ impl Tree {
         }
         self.generation += 1;
     }
+}
+
+fn compare(nodes: &[Node], a: NodeId, b: NodeId, key: SortKey, descending: bool) -> Ordering {
+    let (na, nb) = (&nodes[a as usize], &nodes[b as usize]);
+    let ord = match key {
+        SortKey::Name => natural_cmp(&na.name_str(), &nb.name_str()),
+        SortKey::Size => na.size.cmp(&nb.size),
+        SortKey::Alloc => na.alloc.cmp(&nb.alloc),
+        SortKey::Items => na.items().cmp(&nb.items()),
+        SortKey::Files => na.files.cmp(&nb.files),
+        SortKey::Dirs => na.dirs.cmp(&nb.dirs),
+        SortKey::Modified => na.mtime.cmp(&nb.mtime),
+    };
+    let ord = if descending { ord.reverse() } else { ord };
+    // Départage stable : par taille décroissante puis par nom.
+    ord.then_with(|| nb.size.cmp(&na.size)).then_with(|| na.name.cmp(&nb.name))
 }
 
 /// Comparaison de noms insensible à la casse.
@@ -271,29 +280,15 @@ fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
     ]
 }
 
-/// Attribue les couleurs et trie les extensions par taille décroissante,
-/// en remappant les index stockés dans les nœuds.
-pub fn finalize_exts(nodes: &mut [Node], exts: Vec<ExtStat>) -> Vec<ExtStat> {
+/// Attribue les couleurs selon le rang de chaque extension (la plus volumineuse
+/// reçoit la première couleur de la palette). Les index ne changent pas, ce qui
+/// permet de l'appeler pendant l'analyse.
+pub fn assign_ext_colors(exts: &mut [ExtStat]) {
     let mut order: Vec<usize> = (0..exts.len()).collect();
-    order.sort_by(|&a, &b| exts[b].alloc.cmp(&exts[a].alloc));
-    let mut remap = vec![0u32; exts.len()];
-    let mut sorted = Vec::with_capacity(exts.len());
-    for (new_idx, &old_idx) in order.iter().enumerate() {
-        remap[old_idx] = new_idx as u32;
-        let mut e = exts[old_idx].clone();
-        e.color = if new_idx < PALETTE.len() {
-            PALETTE[new_idx]
-        } else {
-            hashed_color(&e.name)
-        };
-        sorted.push(e);
+    order.sort_by(|&a, &b| exts[b].alloc.cmp(&exts[a].alloc).then_with(|| exts[a].name.cmp(&exts[b].name)));
+    for (rank, &i) in order.iter().enumerate() {
+        exts[i].color = if rank < PALETTE.len() { PALETTE[rank] } else { hashed_color(&exts[i].name) };
     }
-    nodes.par_iter_mut().for_each(|n| {
-        if n.ext != NO_EXT {
-            n.ext = remap[n.ext as usize];
-        }
-    });
-    sorted
 }
 
 #[cfg(test)]
