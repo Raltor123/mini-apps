@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Gestionnaire des tâches
+Name[en]=Task Manager
+GenericName=Moniteur système
+Comment=Processus, performances et volume audio
+Exec=@BIN@
+Icon=task_manager
+Terminal=false
+Categories=System;Monitor;
+Keywords=process;kill;cpu;gpu;memory;audio;volume;pipewire;tâches;processus;
+StartupWMClass=task_manager
+Actions=Performance;Volume;
+
+[Desktop Action Performance]
+Name=Performances
+Exec=@BIN@ --tab perf
+
+[Desktop Action Volume]
+Name=Volume
+Exec=@BIN@ --tab volume
