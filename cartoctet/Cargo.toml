@@ -1,5 +1,5 @@
 [package]
-name = "size_visualizer"
+name = "cartoctet"
 version = "0.1.0"
 edition = "2024"
 

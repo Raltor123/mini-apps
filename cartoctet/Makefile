@@ -7,7 +7,7 @@ DATADIR := $(PREFIX)/share
 APPDIR  := $(DATADIR)/applications
 ICONDIR := $(DATADIR)/icons/hicolor/scalable/apps
 
-NAME    := size_visualizer
+NAME    := cartoctet
 BIN     := target/release/$(NAME)
 
 .PHONY: all build install uninstall clean
