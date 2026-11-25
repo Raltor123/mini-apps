@@ -39,9 +39,18 @@ enum Action {
     Open(PathBuf),
     /// Copie le chemin de l'élément, ou de toute la sélection s'il en fait partie.
     CopyPaths(NodeId),
-    /// Demande la mise à la corbeille de l'élément, ou de toute la sélection s'il en fait partie.
-    AskTrash(NodeId),
+    /// Demande la suppression de l'élément, ou de toute la sélection s'il en fait partie.
+    AskRemove(NodeId, RemoveMode),
     Sort(SortKey),
+}
+
+/// Façon de supprimer des éléments.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RemoveMode {
+    /// Déplacement dans la corbeille (récupérable).
+    Trash,
+    /// Suppression définitive (irréversible).
+    Delete,
 }
 
 /// Liste dans laquelle un clic a eu lieu (pour la sélection par plage avec Maj).
@@ -101,20 +110,17 @@ pub struct App {
     file_list: Vec<NodeId>,
     file_list_dirty: bool,
 
-    confirm_trash: Option<Vec<NodeId>>,
+    confirm_remove: Option<(Vec<NodeId>, RemoveMode)>,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         let path = initial
-            .clone()
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .unwrap_or_else(|| PathBuf::from("/"));
         let mut app = Self::blank(path);
-        if initial.is_some() {
-            app.start_scan(&cc.egui_ctx);
-        }
+        app.start_scan(&cc.egui_ctx);
         app
     }
 
@@ -146,7 +152,7 @@ impl App {
             file_filter: String::new(),
             file_list: Vec::new(),
             file_list_dirty: true,
-            confirm_trash: None,
+            confirm_remove: None,
         }
     }
 
@@ -374,13 +380,13 @@ impl App {
                 }
             }
             Action::CopyPaths(_) => {}
-            Action::AskTrash(id) => {
+            Action::AskRemove(id, mode) => {
                 if let Some(tree) = &self.tree {
                     let ids: Vec<NodeId> =
                         self.selection_for(id).into_iter().filter(|&i| i != Tree::ROOT).collect();
                     let targets = Self::without_nested(tree, &ids);
                     if !targets.is_empty() {
-                        self.confirm_trash = Some(targets);
+                        self.confirm_remove = Some((targets, mode));
                     }
                 }
             }
@@ -396,16 +402,27 @@ impl App {
         }
     }
 
-    fn trash(&mut self, ids: Vec<NodeId>) {
+    fn remove(&mut self, ids: Vec<NodeId>, mode: RemoveMode) {
         let Some(tree) = &mut self.tree else { return };
         let paths: Vec<PathBuf> = ids.iter().map(|&id| tree.path(id)).collect();
-        let mut stderr = String::new();
-        for chunk in paths.chunks(256) {
-            match std::process::Command::new("gio").arg("trash").arg("--").args(chunk).output() {
-                Ok(o) => stderr.push_str(&String::from_utf8_lossy(&o.stderr)),
-                Err(e) => {
-                    self.message = Some(format!("Impossible de lancer « gio trash » : {e}"));
-                    return;
+        let mut errors = String::new();
+        match mode {
+            RemoveMode::Trash => {
+                for chunk in paths.chunks(256) {
+                    match std::process::Command::new("gio").arg("trash").arg("--").args(chunk).output() {
+                        Ok(o) => errors.push_str(&String::from_utf8_lossy(&o.stderr)),
+                        Err(e) => {
+                            self.message = Some(format!("Impossible de lancer « gio trash » : {e}"));
+                            return;
+                        }
+                    }
+                }
+            }
+            RemoveMode::Delete => {
+                for p in &paths {
+                    if let Err(e) = delete_path(p) {
+                        errors.push_str(&format!("{} : {e}\n", p.display()));
+                    }
                 }
             }
         }
@@ -422,7 +439,7 @@ impl App {
 
         let (mut done, mut failed, mut freed) = (0u64, 0u64, 0u64);
         for (&id, p) in ids.iter().zip(&paths) {
-            // On vérifie sur le disque plutôt que de se fier au code de retour de gio.
+            // On vérifie sur le disque plutôt que de se fier aux codes de retour.
             if std::fs::symlink_metadata(p).is_err() {
                 freed += tree.node(id).alloc;
                 tree.detach(id);
@@ -448,10 +465,17 @@ impl App {
         self.rows_dirty = true;
         self.file_list_dirty = true;
         self.disk = mounts::disk_space(&tree.root_path);
-        let mut msg = format!("{done} élément(s) mis à la corbeille ({} libérés)", format_size(freed));
+        let verb = match mode {
+            RemoveMode::Trash => "mis à la corbeille",
+            RemoveMode::Delete => "supprimé(s) définitivement",
+        };
+        let mut msg = format!("{done} élément(s) {verb} ({} libérés)", format_size(freed));
         if failed > 0 {
-            let first = stderr.lines().next().unwrap_or("").trim();
+            let first = errors.lines().next().unwrap_or("").trim();
             msg.push_str(&format!(" — {failed} échec(s) : {first}"));
+            if mode == RemoveMode::Delete {
+                msg.push_str(" (relancez l'analyse : certains dossiers ont pu être vidés en partie)");
+            }
         }
         self.message = Some(msg);
         self.update_summary();
@@ -607,7 +631,7 @@ impl App {
                     format_size(s.alloc)
                 ));
                 ui.separator();
-                ui.weak("Ctrl+clic : ajouter/retirer · Maj+clic : plage · Suppr : corbeille · Échap : désélectionner");
+                ui.weak("Ctrl+clic : ajouter/retirer · Maj+clic : plage · Suppr : corbeille · Maj+Suppr : suppression définitive · Échap : désélectionner");
             } else if let Some(id) = self.selected {
                 let n = tree.node(id);
                 ui.label(format!(
@@ -1017,7 +1041,7 @@ impl App {
     }
 
     fn handle_keys(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        if ctx.egui_wants_keyboard_input() || self.confirm_trash.is_some() {
+        if ctx.egui_wants_keyboard_input() || self.confirm_remove.is_some() {
             return;
         }
         let Some(tree) = self.tree.as_ref() else { return };
@@ -1053,7 +1077,8 @@ impl App {
                 actions.push(Action::ClearSelection);
             }
             if i.key_pressed(Key::Delete) {
-                actions.push(Action::AskTrash(sel));
+                let mode = if mods.shift { RemoveMode::Delete } else { RemoveMode::Trash };
+                actions.push(Action::AskRemove(sel, mode));
             }
             if list != ListKind::Tree {
                 return;
@@ -1081,21 +1106,23 @@ impl App {
         });
     }
 
-    fn trash_dialog(&mut self, ctx: &egui::Context) {
-        let Some(ids) = &self.confirm_trash else { return };
+    fn remove_dialog(&mut self, ctx: &egui::Context) {
+        let Some((ids, mode)) = &self.confirm_remove else { return };
+        let mode = *mode;
         let Some(tree) = &self.tree else { return };
         let (files, alloc) = ids.iter().fold((0, 0), |(f, a), &id| {
             let n = tree.node(id);
             (f + n.files, a + n.alloc)
         });
+        let danger = Color32::from_rgb(255, 110, 90);
         let mut decision = None;
-        egui::Modal::new(egui::Id::unique("confirm_trash")).show(ctx, |ui| {
+        egui::Modal::new(egui::Id::unique("confirm_remove")).show(ctx, |ui| {
             ui.set_max_width(600.0);
-            if ids.len() == 1 {
-                ui.heading("Mettre à la corbeille ?");
-            } else {
-                ui.heading(format!("Mettre {} éléments à la corbeille ?", ids.len()));
-            }
+            let what = if ids.len() == 1 { String::new() } else { format!(" {} éléments", ids.len()) };
+            match mode {
+                RemoveMode::Trash => ui.heading(format!("Mettre{what} à la corbeille ?")),
+                RemoveMode::Delete => ui.heading(RichText::new(format!("Supprimer définitivement{what} ?")).color(danger)),
+            };
             ui.add_space(6.0);
             const SHOWN: usize = 10;
             for &id in ids.iter().take(SHOWN) {
@@ -1110,11 +1137,27 @@ impl App {
             }
             ui.add_space(4.0);
             ui.strong(format!("Total : {} — {} fichier(s)", format_size(alloc), format_count(files)));
+            if mode == RemoveMode::Delete {
+                ui.add_space(4.0);
+                ui.label(RichText::new("⚠ Cette action est irréversible : les fichiers ne passeront pas par la corbeille.").color(danger));
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let trash = ui.button(RichText::new("🗑 Mettre à la corbeille").color(Color32::from_rgb(255, 120, 100)));
-                if trash.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                    decision = Some(true);
+                match mode {
+                    RemoveMode::Trash => {
+                        let b = ui.button(RichText::new("🗑 Mettre à la corbeille").color(danger));
+                        // Entrée valide uniquement la corbeille, jamais la suppression définitive.
+                        if b.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                            decision = Some(true);
+                        }
+                    }
+                    RemoveMode::Delete => {
+                        let b = egui::Button::new(RichText::new("❌ Supprimer définitivement").color(Color32::WHITE))
+                            .fill(Color32::from_rgb(150, 35, 30));
+                        if ui.add(b).clicked() {
+                            decision = Some(true);
+                        }
+                    }
                 }
                 if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     decision = Some(false);
@@ -1123,13 +1166,22 @@ impl App {
         });
         match decision {
             Some(true) => {
-                if let Some(ids) = self.confirm_trash.take() {
-                    self.trash(ids);
+                if let Some((ids, mode)) = self.confirm_remove.take() {
+                    self.remove(ids, mode);
                 }
             }
-            Some(false) => self.confirm_trash = None,
+            Some(false) => self.confirm_remove = None,
             None => {}
         }
+    }
+}
+
+/// Supprime un fichier, un lien ou un dossier et tout son contenu (sans suivre les liens).
+fn delete_path(path: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
     }
 }
 
@@ -1168,7 +1220,7 @@ impl eframe::App for App {
                 Tab::Files => self.files_table(ui, &mut actions),
             }
         });
-        self.trash_dialog(&ctx);
+        self.remove_dialog(&ctx);
 
         let changed = !actions.is_empty();
         for action in actions {
@@ -1222,7 +1274,17 @@ fn context_menu(ui: &mut Ui, tree: &Tree, id: NodeId, count: usize, actions: &mu
             "🗑 Mettre à la corbeille…".into()
         };
         if ui.button(label).clicked() {
-            actions.push(Action::AskTrash(id));
+            actions.push(Action::AskRemove(id, RemoveMode::Trash));
+            ui.close();
+        }
+        let label = if count > 1 {
+            format!("❌ Supprimer définitivement les {count} éléments…")
+        } else {
+            "❌ Supprimer définitivement…".into()
+        };
+        let del = ui.button(RichText::new(label).color(Color32::from_rgb(255, 110, 90)));
+        if del.on_hover_text("Maj+Suppr").clicked() {
+            actions.push(Action::AskRemove(id, RemoveMode::Delete));
             ui.close();
         }
     }
@@ -1326,13 +1388,13 @@ mod tests {
     fn trash_targets_skip_nested_and_root() {
         let mut a = app();
         a.apply(Action::SelectAll(ListKind::Tree));
-        a.apply(Action::AskTrash(3));
+        a.apply(Action::AskRemove(3, RemoveMode::Trash));
         // La racine est exclue, a1/a2 sont déjà couverts par a.
-        assert_eq!(a.confirm_trash, Some(vec![1, 2]));
+        assert_eq!(a.confirm_remove, Some((vec![1, 2], RemoveMode::Trash)));
         // Un élément hors sélection n'est traité que seul.
         a.select_single(1);
-        a.apply(Action::AskTrash(2));
-        assert_eq!(a.confirm_trash, Some(vec![2]));
+        a.apply(Action::AskRemove(2, RemoveMode::Delete));
+        assert_eq!(a.confirm_remove, Some((vec![2], RemoveMode::Delete)));
     }
 
     #[test]
@@ -1343,5 +1405,44 @@ mod tests {
         assert_eq!(a.summary.count, 3);
         // a (10) + b (10) ; a1 est inclus dans a.
         assert_eq!(a.summary.size, 20);
+    }
+
+    #[test]
+    fn permanent_delete_updates_tree() {
+        let base = std::env::temp_dir().join(format!("sv_delete_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("a/deep")).unwrap();
+        std::fs::write(base.join("a/deep/f"), b"x").unwrap();
+        std::fs::write(base.join("b"), b"y").unwrap();
+        std::fs::write(base.join("keep"), b"z").unwrap();
+        // Un lien vers un dossier ne doit pas être suivi.
+        std::os::unix::fs::symlink(base.join("a"), base.join("link")).unwrap();
+
+        let mut a = app();
+        a.tree = Some(Tree {
+            nodes: vec![
+                node("/", NO_NODE, vec![1, 2, 3, 4]),
+                node("a", 0, vec![5]),
+                node("b", 0, vec![]),
+                node("keep", 0, vec![]),
+                node("link", 0, vec![]),
+                node("deep", 1, vec![]),
+            ],
+            exts: vec![],
+            root_path: base.clone(),
+            generation: 0,
+        });
+        a.expanded = vec![true; 6];
+        a.select_single(5);
+        a.remove(vec![4, 1, 2], RemoveMode::Delete);
+
+        assert!(!base.join("a").exists() && !base.join("b").exists());
+        assert!(std::fs::symlink_metadata(base.join("link")).is_err());
+        assert!(base.join("keep").exists());
+        let t = a.tree.as_ref().unwrap();
+        assert_eq!(t.node(Tree::ROOT).children, vec![3]);
+        // La sélection était dans un dossier supprimé : elle remonte à son parent.
+        assert_eq!(a.selected, Some(Tree::ROOT));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
