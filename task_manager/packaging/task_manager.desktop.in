@@ -4,7 +4,7 @@ Name=Gestionnaire des tâches
 Name[en]=Task Manager
 GenericName=Moniteur système
 Comment=Processus, performances et volume audio
-Exec=@BIN@
+Exec=@BINDIR@/task_manager
 Icon=task_manager
 Terminal=false
 Categories=System;Monitor;
@@ -14,8 +14,8 @@ Actions=Performance;Volume;
 
 [Desktop Action Performance]
 Name=Performances
-Exec=@BIN@ --tab perf
+Exec=@BINDIR@/task_manager --tab perf
 
 [Desktop Action Volume]
 Name=Volume
-Exec=@BIN@ --tab volume
+Exec=@BINDIR@/task_manager --tab volume

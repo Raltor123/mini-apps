@@ -2,6 +2,7 @@
 name = "cartoctet"
 version = "0.1.0"
 edition = "2024"
+description = "Analyseur d'espace disque graphique, avec vue en treemap"
 
 [dependencies]
 eframe = "0.37.0"

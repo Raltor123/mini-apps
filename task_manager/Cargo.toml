@@ -2,6 +2,7 @@
 name = "task_manager"
 version = "0.1.0"
 edition = "2024"
+description = "Gestionnaire des tâches pour Linux : processus, performances et volume audio"
 
 [dependencies]
 eframe = "0.37.0"
@@ -9,3 +10,7 @@ egui_extras = "0.37.0"
 libc = "0.2.191"
 libpulse-binding = "2.30.1"
 serde_json = "1.0.154"
+
+[profile.release]
+lto = "thin"
+strip = true
