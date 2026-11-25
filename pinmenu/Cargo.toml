@@ -1,0 +1,17 @@
+[package]
+name = "pinmenu"
+version = "0.1.0"
+edition = "2024"
+description = "Lanceur d'applications Wayland façon dmenu, avec applications épinglées"
+
+[dependencies]
+cairo-rs = "0.22"
+lexopt = "0.3"
+libc = "0.2.191"
+pango = "0.22"
+pangocairo = "0.22"
+smithay-client-toolkit = "0.21"
+
+[profile.release]
+lto = "thin"
+strip = true
