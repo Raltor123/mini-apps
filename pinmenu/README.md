@@ -16,7 +16,8 @@ Réécriture en Rust de `wmenu-pin` (C).
 
 - Scanne les applications installées (fichiers `.desktop` de
   `$XDG_DATA_HOME` et `$XDG_DATA_DIRS`).
-- Épinglage configurable, avec ordre de priorité.
+- Épinglage configurable, avec ordre de priorité, et basculable depuis
+  le menu (Alt+P).
 - Recherche floue (sous-séquence), avec repli sur les mots-clés et le nom
   générique. Casse et accents ignorés : `ecran` trouve « Écran ».
 - Noms dans la langue du système (`Name[fr]=`, d'après `LANG`).
@@ -97,6 +98,12 @@ apparaissent dès l'ouverture, marqués d'un « ★ » et d'une couleur dédiée
 
 En plus de la config : `pinmenu --pin Discord,Firefox`.
 
+**Depuis le menu : Alt+P** épingle l'application sélectionnée (en
+dernière priorité) ou la désépingle. Le changement est enregistré dans la
+ligne `pinned` du fichier de config (créé au besoin) ; les commentaires et
+les autres options sont conservés. Pour changer l'ordre de priorité, il
+suffit d'éditer cette ligne.
+
 ## Fichier de config
 
 `~/.config/pinmenu/config` (ou `$XDG_CONFIG_HOME/pinmenu/config`). Le
@@ -123,6 +130,7 @@ Toute option peut être surchargée en ligne de commande, voir
 | Maj+Entrée                          | Utilise le texte tapé tel quel (mode dmenu : l'affiche ; sinon : l'exécute via `sh -c`) |
 | Échap, Ctrl+C, Ctrl+G               | Annule et ferme                                     |
 | Tab                                 | Recopie l'entrée sélectionnée dans la saisie        |
+| Alt+P                               | Épingle / désépingle l'application sélectionnée     |
 | ↑ / ↓, Ctrl+P / Ctrl+N, Alt+H / Alt+L | Change la sélection                               |
 | Page haut/bas, Alt+K / Alt+J        | Change la sélection d'une page                      |
 | ← / →, Ctrl+B / Ctrl+F              | Déplace le curseur d'un caractère                   |

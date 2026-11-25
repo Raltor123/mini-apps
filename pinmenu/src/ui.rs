@@ -34,6 +34,8 @@ pub enum Action {
     Accept { item: Option<usize>, close: bool },
     /// Utiliser le texte tapé tel quel (Maj+Entrée).
     AcceptRaw(String),
+    /// Épingler / désépingler l'entrée `usize` (Alt+P).
+    TogglePin(usize),
 }
 
 #[derive(Debug, Default)]
@@ -64,6 +66,15 @@ impl Ui {
 
     pub fn selected_item(&self) -> Option<usize> {
         self.matches.get(self.selected).copied()
+    }
+
+    /// Refiltre après un changement d'épingles, en gardant l'entrée `keep`
+    /// sélectionnée là où elle a été déplacée.
+    pub fn refresh(&mut self, items: &[Item], cfg: &Config, keep: usize) {
+        self.refilter(items, cfg);
+        if let Some(pos) = self.matches.iter().position(|&i| i == keep) {
+            self.move_selection(pos as isize, cfg.lines);
+        }
     }
 
     fn refilter(&mut self, items: &[Item], cfg: &Config) {
@@ -138,6 +149,14 @@ impl Ui {
                 return edited(self);
             }
             return Action::None;
+        }
+
+        if alt('p') {
+            // Pas d'épingles en mode dmenu : les entrées viennent de stdin.
+            return match self.selected_item() {
+                Some(i) if !cfg.dmenu => Action::TogglePin(i),
+                _ => Action::None,
+            };
         }
 
         let selection = if sym == Keysym::Down || sym == Keysym::KP_Down || ctrl('n') || alt('l') {
@@ -353,6 +372,24 @@ mod tests {
         assert_eq!(h.ui.query, "Fichiers");
         assert_eq!(h.ui.cursor, "Fichiers".len());
         assert_eq!(h.shown(), ["Fichiers"]);
+    }
+
+    #[test]
+    fn alt_p_toggles_pin_and_selection_follows() {
+        let mut h = Harness::new(&["alpha", "beta", "gamma"], 8);
+        h.key(Keysym::Down);
+        h.key(Keysym::Down);
+        assert_eq!(h.press(Keysym::p, false, true, false), Action::TogglePin(2));
+        assert_eq!(h.press(Keysym::P, false, true, true), Action::TogglePin(2));
+
+        // Ce que fait l'app : gamma passe en tête, la sélection le suit.
+        h.items[2].pinned = Some(0);
+        h.ui.refresh(&h.items, &h.cfg, 2);
+        assert_eq!(h.shown(), ["gamma", "alpha", "beta"]);
+        assert_eq!(h.ui.selected_item(), Some(2));
+
+        h.cfg.dmenu = true;
+        assert_eq!(h.press(Keysym::p, false, true, false), Action::None);
     }
 
     #[test]

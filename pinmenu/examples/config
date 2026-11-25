@@ -76,6 +76,10 @@ terminal = foot
 #
 # On peut aussi répéter la clé "pinned" sur plusieurs lignes : chaque ligne
 # s'ajoute aux précédentes plutôt que de les remplacer.
+#
+# Alt+P dans le menu épingle / désépingle l'application sélectionnée : la
+# liste est alors réécrite sur la première ligne "pinned" (les suivantes
+# sont fusionnées dedans), le reste du fichier n'est pas modifié.
 pinned = Discord, Firefox, kitty
 
 # --- Couleurs -----------------------------------------------------------------

@@ -91,7 +91,13 @@ pub struct Config {
     pub terminal: String,
 
     pub colors: Colors,
+    /// Épingles effectives : celles du fichier, puis celles de `--pin`.
     pub pins: PinList,
+    /// Listes passées à `--pin`, pour recalculer `pins` après un Alt+P.
+    pub cli_pins: Vec<String>,
+    /// Fichier de config utilisé (même s'il n'existe pas encore) : c'est
+    /// lui qu'Alt+P modifie.
+    pub config_path: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -114,6 +120,8 @@ impl Default for Config {
             terminal: env::var("TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "foot".into()),
             colors: Colors::default(),
             pins: PinList::default(),
+            cli_pins: Vec::new(),
+            config_path: None,
         }
     }
 }
@@ -210,6 +218,7 @@ impl Config {
         let Some(path) = path.map(Path::to_path_buf).or_else(default_config_path) else {
             return Ok(());
         };
+        self.config_path = Some(path.clone());
         let content = match fs::read_to_string(&path) {
             Ok(c) => c,
             Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -219,6 +228,15 @@ impl Config {
             eprintln!("{NAME}: {}: {w}", path.display());
         }
         Ok(())
+    }
+
+    /// Recalcule les épingles après une modification du fichier : `names`
+    /// (celles du fichier), puis celles de `--pin`.
+    pub fn set_file_pins(&mut self, names: &[String]) {
+        let mut pins = PinList::default();
+        names.iter().for_each(|n| pins.add(n));
+        self.cli_pins.iter().for_each(|l| pins.add_list(l));
+        self.pins = pins;
     }
 }
 
@@ -291,7 +309,11 @@ pub fn parse_args(cfg: &mut Config, args: Vec<OsString>) -> Result<CliAction, St
                 str_value(&mut parser)?; // déjà traité par find_config_arg()
             }
             Long("dmenu") => cfg.dmenu = true,
-            Long("pin") => cfg.pins.add_list(&str_value(&mut parser)?),
+            Long("pin") => {
+                let list = str_value(&mut parser)?;
+                cfg.pins.add_list(&list);
+                cfg.cli_pins.push(list);
+            }
             Short('b') | Long("bottom") => cfg.bottom = true,
             Short('i') | Long("case-insensitive") => cfg.case_sensitive = false,
             Long("case-sensitive") => cfg.case_sensitive = true,
@@ -339,6 +361,8 @@ Options générales :
   --dmenu                             lit les entrées sur stdin, une par ligne,
                                       et affiche le choix sur stdout
   --pin NOM[,NOM...]                  épingle ces applications en plus de la config
+                                      (Alt+P dans le menu épingle / désépingle
+                                      l'application sélectionnée dans la config)
 
 Apparence :
   -f, --font POLICE                   police Pango, ex. \"Sans 13\"
@@ -444,6 +468,11 @@ mod tests {
         assert_eq!(cfg.scale, Some(2));
         assert_eq!(cfg.colors.selection_background.r, 1.0);
         assert_eq!(cfg.pins.find(&Item::plain("B")), Some(1));
+
+        // Après un Alt+P, les épingles du fichier passent devant celles de --pin.
+        cfg.set_file_pins(&["C".to_owned()]);
+        assert_eq!(cfg.pins.find(&Item::plain("C")), Some(0));
+        assert_eq!(cfg.pins.find(&Item::plain("B")), Some(2));
     }
 
     #[test]

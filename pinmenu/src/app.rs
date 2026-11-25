@@ -36,6 +36,7 @@ use smithay_client_toolkit::{
 
 use crate::config::{Config, NAME};
 use crate::desktop::{self, Item};
+use crate::pins;
 use crate::render;
 use crate::ui::{Action, KeyInput, Ui};
 
@@ -230,6 +231,27 @@ impl App {
                 }
                 self.exit = Some(0);
             }
+            Action::TogglePin(i) => {
+                self.toggle_pin(i);
+                self.draw();
+            }
+        }
+    }
+
+    /// Épingle / désépingle l'entrée dans le fichier de config, puis
+    /// réordonne les résultats.
+    fn toggle_pin(&mut self, index: usize) {
+        let Some(path) = self.cfg.config_path.clone() else {
+            eprintln!("{NAME}: aucun fichier de config (HOME non défini), épinglage impossible");
+            return;
+        };
+        match pins::toggle_in_file(&path, &self.items[index]) {
+            Ok(names) => {
+                self.cfg.set_file_pins(&names);
+                self.cfg.pins.apply(&mut self.items);
+                self.ui.refresh(&self.items, &self.cfg, index);
+            }
+            Err(e) => eprintln!("{NAME}: {} : {e}", path.display()),
         }
     }
 
