@@ -39,8 +39,8 @@ enum Action {
     Open(PathBuf),
     /// Copie le chemin de l'élément, ou de toute la sélection s'il en fait partie.
     CopyPaths(NodeId),
-    /// Demande la suppression de l'élément, ou de toute la sélection s'il en fait partie.
-    AskRemove(NodeId, RemoveMode),
+    /// Ouvre la fenêtre de suppression pour l'élément, ou toute la sélection s'il en fait partie.
+    AskRemove(NodeId),
     Sort(SortKey),
 }
 
@@ -110,7 +110,8 @@ pub struct App {
     file_list: Vec<NodeId>,
     file_list_dirty: bool,
 
-    confirm_remove: Option<(Vec<NodeId>, RemoveMode)>,
+    /// Éléments en attente de suppression (fenêtre de confirmation ouverte).
+    confirm_remove: Option<Vec<NodeId>>,
 }
 
 impl App {
@@ -380,13 +381,13 @@ impl App {
                 }
             }
             Action::CopyPaths(_) => {}
-            Action::AskRemove(id, mode) => {
+            Action::AskRemove(id) => {
                 if let Some(tree) = &self.tree {
                     let ids: Vec<NodeId> =
                         self.selection_for(id).into_iter().filter(|&i| i != Tree::ROOT).collect();
                     let targets = Self::without_nested(tree, &ids);
                     if !targets.is_empty() {
-                        self.confirm_remove = Some((targets, mode));
+                        self.confirm_remove = Some(targets);
                     }
                 }
             }
@@ -631,7 +632,7 @@ impl App {
                     format_size(s.alloc)
                 ));
                 ui.separator();
-                ui.weak("Ctrl+clic : ajouter/retirer · Maj+clic : plage · Suppr : corbeille · Maj+Suppr : suppression définitive · Échap : désélectionner");
+                ui.weak("Ctrl+clic : ajouter/retirer · Maj+clic : plage · Suppr : supprimer · Échap : désélectionner");
             } else if let Some(id) = self.selected {
                 let n = tree.node(id);
                 ui.label(format!(
@@ -1077,8 +1078,7 @@ impl App {
                 actions.push(Action::ClearSelection);
             }
             if i.key_pressed(Key::Delete) {
-                let mode = if mods.shift { RemoveMode::Delete } else { RemoveMode::Trash };
-                actions.push(Action::AskRemove(sel, mode));
+                actions.push(Action::AskRemove(sel));
             }
             if list != ListKind::Tree {
                 return;
@@ -1106,23 +1106,24 @@ impl App {
         });
     }
 
+    /// Fenêtre de résumé : corbeille ou suppression définitive.
     fn remove_dialog(&mut self, ctx: &egui::Context) {
-        let Some((ids, mode)) = &self.confirm_remove else { return };
-        let mode = *mode;
+        let Some(ids) = &self.confirm_remove else { return };
         let Some(tree) = &self.tree else { return };
         let (files, alloc) = ids.iter().fold((0, 0), |(f, a), &id| {
             let n = tree.node(id);
             (f + n.files, a + n.alloc)
         });
         let danger = Color32::from_rgb(255, 110, 90);
-        let mut decision = None;
+        // None : pas encore de choix ; Some(None) : annulé ; Some(Some(mode)) : confirmé.
+        let mut decision: Option<Option<RemoveMode>> = None;
         egui::Modal::new(egui::Id::unique("confirm_remove")).show(ctx, |ui| {
             ui.set_max_width(600.0);
-            let what = if ids.len() == 1 { String::new() } else { format!(" {} éléments", ids.len()) };
-            match mode {
-                RemoveMode::Trash => ui.heading(format!("Mettre{what} à la corbeille ?")),
-                RemoveMode::Delete => ui.heading(RichText::new(format!("Supprimer définitivement{what} ?")).color(danger)),
-            };
+            if ids.len() == 1 {
+                ui.heading("Supprimer cet élément ?");
+            } else {
+                ui.heading(format!("Supprimer {} éléments ?", ids.len()));
+            }
             ui.add_space(6.0);
             const SHOWN: usize = 10;
             for &id in ids.iter().take(SHOWN) {
@@ -1137,40 +1138,38 @@ impl App {
             }
             ui.add_space(4.0);
             ui.strong(format!("Total : {} — {} fichier(s)", format_size(alloc), format_count(files)));
-            if mode == RemoveMode::Delete {
-                ui.add_space(4.0);
-                ui.label(RichText::new("⚠ Cette action est irréversible : les fichiers ne passeront pas par la corbeille.").color(danger));
-            }
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
-                match mode {
-                    RemoveMode::Trash => {
-                        let b = ui.button(RichText::new("🗑 Mettre à la corbeille").color(danger));
-                        // Entrée valide uniquement la corbeille, jamais la suppression définitive.
-                        if b.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                            decision = Some(true);
-                        }
-                    }
-                    RemoveMode::Delete => {
-                        let b = egui::Button::new(RichText::new("❌ Supprimer définitivement").color(Color32::WHITE))
-                            .fill(Color32::from_rgb(150, 35, 30));
-                        if ui.add(b).clicked() {
-                            decision = Some(true);
-                        }
-                    }
+                let trash = ui
+                    .button(RichText::new("🗑 Mettre à la corbeille").strong())
+                    .on_hover_text("Récupérable depuis la corbeille (Entrée)");
+                // Entrée choisit la corbeille, jamais la suppression définitive.
+                if trash.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    decision = Some(Some(RemoveMode::Trash));
+                }
+                let del = egui::Button::new(RichText::new("❌ Supprimer définitivement").color(Color32::WHITE))
+                    .fill(Color32::from_rgb(150, 35, 30));
+                if ui.add(del).on_hover_text("Irréversible : ne passe pas par la corbeille").clicked() {
+                    decision = Some(Some(RemoveMode::Delete));
                 }
                 if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    decision = Some(false);
+                    decision = Some(None);
                 }
             });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("⚠ « Supprimer définitivement » est irréversible : les fichiers ne passent pas par la corbeille.")
+                    .small()
+                    .color(danger),
+            );
         });
         match decision {
-            Some(true) => {
-                if let Some((ids, mode)) = self.confirm_remove.take() {
+            Some(Some(mode)) => {
+                if let Some(ids) = self.confirm_remove.take() {
                     self.remove(ids, mode);
                 }
             }
-            Some(false) => self.confirm_remove = None,
+            Some(None) => self.confirm_remove = None,
             None => {}
         }
     }
@@ -1268,23 +1267,9 @@ fn context_menu(ui: &mut Ui, tree: &Tree, id: NodeId, count: usize, actions: &mu
     }
     if id != Tree::ROOT || count > 1 {
         ui.separator();
-        let label = if count > 1 {
-            format!("🗑 Mettre les {count} éléments à la corbeille…")
-        } else {
-            "🗑 Mettre à la corbeille…".into()
-        };
-        if ui.button(label).clicked() {
-            actions.push(Action::AskRemove(id, RemoveMode::Trash));
-            ui.close();
-        }
-        let label = if count > 1 {
-            format!("❌ Supprimer définitivement les {count} éléments…")
-        } else {
-            "❌ Supprimer définitivement…".into()
-        };
-        let del = ui.button(RichText::new(label).color(Color32::from_rgb(255, 110, 90)));
-        if del.on_hover_text("Maj+Suppr").clicked() {
-            actions.push(Action::AskRemove(id, RemoveMode::Delete));
+        let label = if count > 1 { format!("🗑 Supprimer les {count} éléments…") } else { "🗑 Supprimer…".into() };
+        if ui.button(label).on_hover_text("Suppr").clicked() {
+            actions.push(Action::AskRemove(id));
             ui.close();
         }
     }
@@ -1388,13 +1373,13 @@ mod tests {
     fn trash_targets_skip_nested_and_root() {
         let mut a = app();
         a.apply(Action::SelectAll(ListKind::Tree));
-        a.apply(Action::AskRemove(3, RemoveMode::Trash));
+        a.apply(Action::AskRemove(3));
         // La racine est exclue, a1/a2 sont déjà couverts par a.
-        assert_eq!(a.confirm_remove, Some((vec![1, 2], RemoveMode::Trash)));
+        assert_eq!(a.confirm_remove, Some(vec![1, 2]));
         // Un élément hors sélection n'est traité que seul.
         a.select_single(1);
-        a.apply(Action::AskRemove(2, RemoveMode::Delete));
-        assert_eq!(a.confirm_remove, Some((vec![2], RemoveMode::Delete)));
+        a.apply(Action::AskRemove(2));
+        assert_eq!(a.confirm_remove, Some(vec![2]));
     }
 
     #[test]
