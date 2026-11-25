@@ -12,3 +12,4 @@ rfd = "0.18.0"
 
 [profile.release]
 lto = "thin"
+strip = true

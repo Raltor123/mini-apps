@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Size Visualizer
+GenericName=Analyseur d'espace disque
+Comment=Voir quels dossiers et fichiers occupent de la place
+Exec=@BINDIR@/size_visualizer %f
+Icon=size_visualizer
+Terminal=false
+Categories=System;Filesystem;
+Keywords=disk;usage;space;treemap;wiztree;disque;espace;
+StartupWMClass=size_visualizer
