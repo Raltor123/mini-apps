@@ -85,6 +85,45 @@ pub struct Platform {
     pub native: Option<Arc<dyn NativeUi>>,
 }
 
+/// Réglages de l'appli, enregistrés à côté du choix de la langue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Settings {
+    /// Déplacements et rotations animés.
+    animations: bool,
+    /// À l'ouverture d'un plan, afficher sa carte (image de fond).
+    map_on_open: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { animations: true, map_on_open: true }
+    }
+}
+
+impl Settings {
+    /// Lit « clé=0|1 » ligne par ligne ; ce qui manque garde sa valeur par défaut.
+    fn load(path: &Path) -> Self {
+        let mut s = Settings::default();
+        for line in fs::read_to_string(path).unwrap_or_default().lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let on = value.trim() == "1";
+            match key.trim() {
+                "animations" => s.animations = on,
+                "map_on_open" => s.map_on_open = on,
+                _ => {}
+            }
+        }
+        s
+    }
+
+    fn save(&self, path: &Path) {
+        let text = format!("animations={}\nmap_on_open={}\n", u8::from(self.animations), u8::from(self.map_on_open));
+        if let Err(e) = fs::write(path, text) {
+            log::warn!("{}: {e}", path.display());
+        }
+    }
+}
+
 /// Fréquence de rafraîchissement de l'écran quand la boussole est active.
 const COMPASS_FRAME: Duration = Duration::from_millis(40);
 /// Au-delà de cette imprécision (degrés), on propose de calibrer la boussole.
@@ -107,6 +146,9 @@ pub struct PhoneApp {
     dir: PathBuf,
     platform: Platform,
     lang_file: Option<PathBuf>,
+    settings: Settings,
+    /// Fichier des réglages (à côté de celui de la langue).
+    settings_file: Option<PathBuf>,
     files: Vec<PlanFile>,
     /// Date du plus récent fichier vu : un fichier plus récent vient d'être
     /// envoyé, on l'ouvre directement.
@@ -157,11 +199,15 @@ impl PhoneApp {
             log::warn!("{}: {e}", dir.display());
         }
         log::info!("plans: {}", dir.display());
+        let settings_file = lang_file.as_deref().and_then(Path::parent).map(|d| d.join("settings"));
+        let settings = settings_file.as_deref().map(Settings::load).unwrap_or_default();
         PhoneApp {
             screen: Screen::Map,
             photos: PhotoCache::new(dir.join(PHOTOS_SUBDIR)),
             dir,
             platform,
+            settings,
+            settings_file,
             lang_file,
             files: vec![],
             newest_seen: None,
@@ -174,7 +220,7 @@ impl PhoneApp {
             toast: None,
             // 2 fils de décodage, 96 tuiles (~96 Mo) en mémoire graphique.
             map: MapLayer::new(2, 96),
-            show_background: true,
+            show_background: settings.map_on_open,
             pin: None,
             confirm_delete: false,
             search: SearchState::default(),
@@ -234,6 +280,7 @@ impl PhoneApp {
                 self.map.reload();
                 if !same {
                     self.view = View::default();
+                    self.show_background = self.settings.map_on_open;
                     self.selected = None;
                     self.search.clear();
                     self.screen = Screen::Map;
@@ -573,6 +620,29 @@ impl PhoneApp {
         }
         ui.add_space(16.0);
 
+        ui.label(egui::RichText::new(tr!("Display", "Affichage")).strong());
+        let mut changed = false;
+        for (value, label) in [
+            (
+                &mut self.settings.animations,
+                tr!("Animations (moves, rotations)", "Animations (déplacements, rotations)"),
+            ),
+            (
+                &mut self.settings.map_on_open,
+                tr!("Show the map when opening a plan", "Afficher la carte à l'ouverture d'un plan"),
+            ),
+        ] {
+            let button = egui::Button::selectable(*value, label).min_size(egui::vec2(ui.available_width(), 44.0));
+            if ui.add(button).clicked() {
+                *value = !*value;
+                changed = true;
+            }
+        }
+        if changed && let Some(f) = &self.settings_file {
+            self.settings.save(f);
+        }
+        ui.add_space(16.0);
+
         ui.label(egui::RichText::new(tr!("Plans folder", "Dossier des plans")).strong());
         ui.label(match self.files.len() {
             0 => tr!("No plan received", "Aucun plan reçu").to_owned(),
@@ -663,7 +733,7 @@ impl PhoneApp {
     pub fn set_follow_compass(&mut self, on: bool) {
         self.follow_compass = on;
         if !on {
-            self.view.rotation_deg = 0.0;
+            self.view.rotate_to(0.0);
         }
     }
 
@@ -676,10 +746,10 @@ impl PhoneApp {
     fn compass_clicked(&mut self, heading: Option<Heading>) {
         if self.follow_compass {
             self.follow_compass = false;
-            self.view.rotation_deg = 0.0;
+            self.view.rotate_to(0.0);
             self.toast(tr!("Plan orientation", "Orientation du plan"));
         } else if self.view.is_rotated() {
-            self.view.rotation_deg = 0.0;
+            self.view.rotate_to(0.0);
             self.toast(tr!("Plan orientation", "Orientation du plan"));
         } else if heading.is_some() {
             self.follow_compass = true;
@@ -902,9 +972,14 @@ impl PhoneApp {
             if resp.compass_clicked {
                 self.compass_clicked(heading);
             } else if resp.response.clicked() && self.search.open {
-                // Recherche ouverte : toucher la carte la referme, sans rien
+                // Recherche ouverte : toucher la carte défait la sélection
+                // (détails d'un nœud), puis referme la recherche, sans rien
                 // poser ni sélectionner.
-                self.search.open = false;
+                if self.selected.is_some() {
+                    self.selected = None;
+                } else {
+                    self.search.open = false;
+                }
             } else if resp.response.clicked() {
                 let tap = resp.response.interact_pointer_pos();
                 let on_pin =
@@ -1095,6 +1170,7 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool) -> egui::Response {
 impl eframe::App for PhoneApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.view.animate = self.settings.animations;
         if self.last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY) {
             self.scan();
         }

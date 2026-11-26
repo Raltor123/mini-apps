@@ -488,13 +488,21 @@ impl<'a> PlanView<'a> {
             Some(e) => plan.end_pos(e, a).zip(plan.end_pos(e, b)),
             None => plan.node(a).map(|n| n.pos).zip(plan.node(b).map(|n| n.pos)),
         };
+        // Couloirs des carrefours en rose clair, chemins pris en rose foncé
+        // par-dessus ; les résultats non choisis en pâle.
         for h in self.highlights.iter().filter(|h| !h.strong).chain(self.highlights.iter().filter(|h| h.strong)) {
-            let (alpha, width) = if h.strong { (130, 4.5) } else { (55, 3.0) };
-            let stroke = Stroke::new(style.edge_width * width, Color32::from_rgba_unmultiplied(200, 40, 140, alpha));
-            let segments = h.path.windows(2).map(|w| (w[0], w[1])).chain(h.corridors.iter().copied());
-            for (a, b) in segments {
+            let (corridor_alpha, path_alpha, width) = if h.strong { (150, 190, 4.5) } else { (40, 60, 3.0) };
+            let light =
+                Stroke::new(style.edge_width * width, Color32::from_rgba_unmultiplied(245, 150, 205, corridor_alpha));
+            let dark = Stroke::new(style.edge_width * width, Color32::from_rgba_unmultiplied(185, 25, 115, path_alpha));
+            for &(a, b) in &h.corridors {
                 if let Some((pa, pb)) = ends(a, b) {
-                    painter.line_segment([screen(pa), screen(pb)], stroke);
+                    painter.line_segment([screen(pa), screen(pb)], light);
+                }
+            }
+            for w in h.path.windows(2) {
+                if let Some((pa, pb)) = ends(w[0], w[1]) {
+                    painter.line_segment([screen(pa), screen(pb)], dark);
                 }
             }
         }

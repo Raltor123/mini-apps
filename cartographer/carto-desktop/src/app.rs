@@ -1418,7 +1418,7 @@ impl App {
         }
 
         if resp.compass_clicked {
-            self.view.rotation_deg = 0.0;
+            self.view.rotate_to(0.0);
         } else if r.clicked()
             && let (Some(pos), Some(screen)) = (resp.pointer_plan, r.interact_pointer_pos())
         {
