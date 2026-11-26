@@ -168,8 +168,10 @@ Sur le téléphone :
   des crans : le nord s'aimante sur les huit directions, tous les 45°) ;
 - toucher un nœud (ou l'intérieur d'une salle) affiche sa description et le
   cap de chaque sortie ;
-- si le plan a été envoyé avec son image, le bouton en haut à gauche de la
-  carte l'affiche ou la masque ;
+- en haut à gauche de la carte, trois petits boutons affichent ou masquent :
+  la carte (si le plan a été envoyé avec son image), les textes (« T » :
+  noms des nœuds et des passages) et les annotations (bulle : notes et
+  leurs pastilles ; masquées, elles ne se touchent plus) ;
 - la **rose des vents** (en haut à droite) suit la boussole du téléphone :
   l'aiguille rouge montre le vrai nord magnétique, le repère bleu sur son
   bord le nord du plan, et le nombre dessous est le cap vers lequel pointe

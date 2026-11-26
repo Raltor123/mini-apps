@@ -163,6 +163,10 @@ pub struct PhoneApp {
     map: MapLayer,
     /// Afficher l'image de fond du plan (si elle est sur le téléphone).
     show_background: bool,
+    /// Afficher les textes (noms des nœuds et des passages).
+    show_labels: bool,
+    /// Afficher les annotations (notes).
+    show_notes: bool,
     /// Message bref affiché en bas de la carte.
     toast: Option<(String, Instant)>,
     /// Endroit choisi sur la carte (toucher dans le vide) : le « + » y pose
@@ -221,6 +225,8 @@ impl PhoneApp {
             // 2 fils de décodage, 96 tuiles (~96 Mo) en mémoire graphique.
             map: MapLayer::new(2, 96),
             show_background: settings.map_on_open,
+            show_labels: true,
+            show_notes: true,
             pin: None,
             confirm_delete: false,
             search: SearchState::default(),
@@ -944,19 +950,47 @@ impl PhoneApp {
                 .highlights(&highlights)
                 .badges(&badges)
                 .pin(self.pin)
+                .labels(self.show_labels)
+                .notes(self.show_notes)
                 .map(self.show_background.then_some(&mut self.map))
                 .show(ui);
             // Boutons posés sur la carte : ils prennent le toucher avant elle.
-            if has_map {
-                let at = egui::Rect::from_min_size(resp.rect.min + egui::vec2(12.0, 12.0), egui::vec2(52.0, 44.0));
-                if image_button(ui, at, self.show_background, self.map.is_loading()).clicked() {
-                    self.show_background = !self.show_background;
-                    self.toast(if self.show_background {
-                        tr!("Map image shown", "Image de la carte affichée")
-                    } else {
-                        tr!("Map image hidden", "Image de la carte masquée")
-                    });
+            // En haut à gauche : carte (si le plan en a une), textes, annotations.
+            let size = egui::vec2(40.0, 34.0);
+            let mut at = resp.rect.min + egui::vec2(10.0, 10.0);
+            let mut next = || {
+                let r = egui::Rect::from_min_size(at, size);
+                at.x += size.x + 6.0;
+                r
+            };
+            if has_map
+                && overlay_button(ui, next(), self.show_background, self.map.is_loading(), Overlay::Map).clicked()
+            {
+                self.show_background = !self.show_background;
+                self.toast(if self.show_background {
+                    tr!("Map image shown", "Image de la carte affichée")
+                } else {
+                    tr!("Map image hidden", "Image de la carte masquée")
+                });
+            }
+            if overlay_button(ui, next(), self.show_labels, false, Overlay::Text).clicked() {
+                self.show_labels = !self.show_labels;
+                self.toast(if self.show_labels {
+                    tr!("Names shown", "Noms affichés")
+                } else {
+                    tr!("Names hidden", "Noms masqués")
+                });
+            }
+            if overlay_button(ui, next(), self.show_notes, false, Overlay::Notes).clicked() {
+                self.show_notes = !self.show_notes;
+                if !self.show_notes && matches!(self.selected, Some(Item::Note(_))) {
+                    self.selected = None;
                 }
+                self.toast(if self.show_notes {
+                    tr!("Notes shown", "Annotations affichées")
+                } else {
+                    tr!("Notes hidden", "Annotations masquées")
+                });
             }
             // « + » : seulement quand un endroit (épingle) ou un nœud est choisi.
             let target_node = match self.selected {
@@ -1094,28 +1128,61 @@ fn round_plus_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool) -> egui::Res
     resp
 }
 
-/// Bouton « image de la carte » : un cadre avec une montagne et un soleil,
-/// sur fond accentué quand l'image est affichée.
-fn image_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool, loading: bool) -> egui::Response {
-    let resp = ui.put(rect, egui::Button::selectable(on, ""));
+#[derive(Clone, Copy)]
+enum Overlay {
+    /// Image de la carte : un cadre avec une montagne et un soleil.
+    Map,
+    /// Textes : un « T ».
+    Text,
+    /// Annotations : une bulle de dialogue.
+    Notes,
+}
+
+/// Petit bouton posé sur la carte, accentué quand ce qu'il montre est
+/// affiché (`on`), atténué pendant un chargement.
+fn overlay_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool, loading: bool, icon: Overlay) -> egui::Response {
+    let resp = ui.put(rect, egui::Button::new("").selected(on));
     let painter = ui.painter_at(rect);
     let color = if on { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() };
     let color = if loading { color.gamma_multiply(0.4) } else { color };
-    let frame = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.height() * 0.75, rect.height() * 0.55));
     let stroke = egui::Stroke::new(2.0, color);
-    painter.rect_stroke(frame, 2.0, stroke, egui::StrokeKind::Middle);
-    let (l, b, w, h) = (frame.left(), frame.bottom(), frame.width(), frame.height());
-    painter.add(egui::Shape::line(
-        vec![
-            egui::pos2(l + w * 0.08, b - h * 0.12),
-            egui::pos2(l + w * 0.38, b - h * 0.62),
-            egui::pos2(l + w * 0.6, b - h * 0.3),
-            egui::pos2(l + w * 0.75, b - h * 0.48),
-            egui::pos2(l + w * 0.92, b - h * 0.12),
-        ],
-        stroke,
-    ));
-    painter.circle_filled(egui::pos2(l + w * 0.75, frame.top() + h * 0.28), h * 0.11, color);
+    let c = rect.center();
+    let h = rect.height();
+    match icon {
+        Overlay::Map => {
+            let frame = egui::Rect::from_center_size(c, egui::vec2(h * 0.75, h * 0.55));
+            painter.rect_stroke(frame, 2.0, stroke, egui::StrokeKind::Middle);
+            let (l, b, w, fh) = (frame.left(), frame.bottom(), frame.width(), frame.height());
+            painter.add(egui::Shape::line(
+                vec![
+                    egui::pos2(l + w * 0.08, b - fh * 0.12),
+                    egui::pos2(l + w * 0.38, b - fh * 0.62),
+                    egui::pos2(l + w * 0.6, b - fh * 0.3),
+                    egui::pos2(l + w * 0.75, b - fh * 0.48),
+                    egui::pos2(l + w * 0.92, b - fh * 0.12),
+                ],
+                stroke,
+            ));
+            painter.circle_filled(egui::pos2(l + w * 0.75, frame.top() + fh * 0.28), fh * 0.11, color);
+        }
+        Overlay::Text => {
+            // Un T dessiné : barre du haut et jambage.
+            let (half, top, bottom) = (h * 0.24, c.y - h * 0.26, c.y + h * 0.28);
+            let bar = egui::Stroke::new(3.0, color);
+            painter.line_segment([egui::pos2(c.x - half, top), egui::pos2(c.x + half, top)], bar);
+            painter.line_segment([egui::pos2(c.x, top), egui::pos2(c.x, bottom)], bar);
+        }
+        Overlay::Notes => {
+            // Bulle de dialogue : un rectangle arrondi et sa pointe.
+            let bubble = egui::Rect::from_center_size(c - egui::vec2(0.0, h * 0.06), egui::vec2(h * 0.72, h * 0.46));
+            painter.rect_stroke(bubble, 5.0, stroke, egui::StrokeKind::Middle);
+            let base = bubble.left_bottom() + egui::vec2(bubble.width() * 0.25, 0.0);
+            painter.add(egui::Shape::line(
+                vec![base, base + egui::vec2(-h * 0.06, h * 0.16), base + egui::vec2(h * 0.14, 0.0)],
+                stroke,
+            ));
+        }
+    }
     resp
 }
 

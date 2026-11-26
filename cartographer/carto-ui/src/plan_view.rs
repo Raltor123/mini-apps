@@ -284,6 +284,8 @@ pub struct PlanView<'a> {
     highlights: &'a [Highlight],
     badges: &'a [NodeId],
     pin: Option<[f32; 2]>,
+    show_labels: bool,
+    show_notes: bool,
     map: Option<&'a mut crate::MapLayer>,
 }
 
@@ -317,6 +319,8 @@ impl<'a> PlanView<'a> {
             highlights: &[],
             badges: &[],
             pin: None,
+            show_labels: true,
+            show_notes: true,
             map: None,
         }
     }
@@ -377,6 +381,19 @@ impl<'a> PlanView<'a> {
     /// Nœuds portant une pastille « note » (notes de terrain rattachées).
     pub fn badges(mut self, nodes: &'a [NodeId]) -> Self {
         self.badges = nodes;
+        self
+    }
+
+    /// Afficher les textes : noms des nœuds et des passages.
+    pub fn labels(mut self, show: bool) -> Self {
+        self.show_labels = show;
+        self
+    }
+
+    /// Afficher les annotations : notes (et leurs pastilles sur les nœuds).
+    /// Masquées, elles ne se touchent pas non plus.
+    pub fn notes(mut self, show: bool) -> Self {
+        self.show_notes = show;
         self
     }
 
@@ -523,7 +540,7 @@ impl<'a> PlanView<'a> {
                     painter.rect(sq, 1.0, color, Stroke::new(1.0, style.node_outline), egui::StrokeKind::Middle);
                 }
             }
-            if !e.name.is_empty() {
+            if !e.name.is_empty() && self.show_labels {
                 painter.text(
                     a + (b - a) / 2.0,
                     Align2::CENTER_BOTTOM,
@@ -572,7 +589,7 @@ impl<'a> PlanView<'a> {
                 painter.circle_stroke(p, r * 1.8, Stroke::new(2.0, style.accent));
             }
             let show_name = !compact || n.area.is_some() || sel || hl;
-            if !n.name.is_empty() && show_name {
+            if !n.name.is_empty() && show_name && self.show_labels {
                 // Salle : nom au milieu de la salle ; croisement : en haut à droite.
                 let (at, align) = if let Some(area) = &n.area {
                     (screen(area.label_pos(n.pos)) + vec2(0.0, r + 2.0), Align2::CENTER_TOP)
@@ -591,7 +608,7 @@ impl<'a> PlanView<'a> {
         }
 
         let mut note_rects = Vec::with_capacity(plan.notes.len());
-        for n in &plan.notes {
+        for n in plan.notes.iter().filter(|_| self.show_notes) {
             let p = screen(n.pos);
             let sel = is_selected(Item::Note(n.id));
             let text = if n.text.is_empty() { "…" } else { n.text.as_str() };
@@ -620,7 +637,7 @@ impl<'a> PlanView<'a> {
         }
 
         // Pastille « note » : petit carré en bas à gauche du nœud.
-        for id in self.badges {
+        for id in self.badges.iter().filter(|_| self.show_notes) {
             let Some(n) = plan.node(*id) else { continue };
             let p = screen(n.pos) + vec2(-style.node_radius * 1.6, style.node_radius * 1.2);
             let r = Rect::from_center_size(p, Vec2::splat(style.node_radius * 1.4));
