@@ -24,6 +24,11 @@ pub struct Observation {
     /// Couloir pris pour aller à l'observation suivante (indice dans
     /// `bearings`).
     pub taken: Option<usize>,
+    /// Couloir par lequel on est arrivé (indice dans `bearings`) : il doit
+    /// être le passage effectivement emprunté, quel que soit son angle (le
+    /// couloir a pu tourner en chemin). En mode relatif, il fixe aussi
+    /// l'orientation du carrefour.
+    pub arrival: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +142,36 @@ fn assign(observed: &[f32], exits: &[f32], offset: f32) -> Option<(f32, Vec<usiz
 
 /// Comparaison d'un nœud à une observation : (coût, écart cumulé, sortie
 /// de chaque angle observé).
-fn match_node(observed: &[f32], exit_bearings: &[f32], mode: Mode) -> Option<(f32, f32, Vec<usize>)> {
+///
+/// `arrival` : (angle observé, sortie) imposés — le couloir d'arrivée est
+/// forcément le passage emprunté ; il ne compte pas dans l'écart.
+fn match_node(
+    observed: &[f32],
+    exit_bearings: &[f32],
+    mode: Mode,
+    arrival: Option<(usize, usize)>,
+) -> Option<(f32, f32, Vec<usize>)> {
+    if let Some((ao, ae)) = arrival {
+        if ao >= observed.len() || ae >= exit_bearings.len() {
+            return None;
+        }
+        let obs_idx: Vec<usize> = (0..observed.len()).filter(|&i| i != ao).collect();
+        let ex_idx: Vec<usize> = (0..exit_bearings.len()).filter(|&j| j != ae).collect();
+        let obs_rest: Vec<f32> = obs_idx.iter().map(|&i| observed[i]).collect();
+        let ex_rest: Vec<f32> = ex_idx.iter().map(|&j| exit_bearings[j]).collect();
+        // Relatif : le couloir d'arrivée donne l'orientation.
+        let offset = match mode {
+            Mode::Absolute => 0.0,
+            Mode::Relative => exit_bearings[ae] - observed[ao],
+        };
+        let (sum, map) = if obs_rest.is_empty() { (0.0, vec![]) } else { assign(&obs_rest, &ex_rest, offset)? };
+        let mut full = vec![ae; observed.len()];
+        for (k, &i) in obs_idx.iter().enumerate() {
+            full[i] = ex_idx[map[k]];
+        }
+        let missing = (ex_rest.len() - obs_rest.len()) as f32 * MISSING_EXIT_COST;
+        return Some((sum + missing, sum, full));
+    }
     if observed.is_empty() {
         return Some((0.0, 0.0, vec![]));
     }
@@ -196,7 +230,7 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
         .iter()
         .filter_map(|n| {
             let ex: Vec<f32> = exits(plan, n.id).iter().map(|e| e.bearing).collect();
-            let (cost, err, assignment) = match_node(&first.bearings, &ex, mode)?;
+            let (cost, err, assignment) = match_node(&first.bearings, &ex, mode, None)?;
             Some(Partial { nodes: vec![n.id], path: vec![n.id], cost, error_sum: err, assignment })
         })
         .collect();
@@ -215,8 +249,18 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
             let Some(exit) = p.assignment.get(taken).and_then(|&i| ex.get(i)) else { continue };
             let walked = walk(plan, here, exit.edge);
             for (k, &node) in walked.iter().enumerate() {
-                let bearings: Vec<f32> = exits(plan, node).iter().map(|e| e.bearing).collect();
-                if let Some((cost, err, assignment)) = match_node(&obs.bearings, &bearings, mode) {
+                let node_exits = exits(plan, node);
+                let bearings: Vec<f32> = node_exits.iter().map(|e| e.bearing).collect();
+                // Sortie par laquelle on arrive : le passage venant du nœud précédent.
+                let prev = if k == 0 { here } else { walked[k - 1] };
+                let arrival = match obs.arrival {
+                    Some(a) => match node_exits.iter().position(|e| e.edge.other(node) == Some(prev)) {
+                        Some(j) => Some((a, j)),
+                        None => continue,
+                    },
+                    None => None,
+                };
+                if let Some((cost, err, assignment)) = match_node(&obs.bearings, &bearings, mode, arrival) {
                     let mut nodes = p.nodes.clone();
                     nodes.push(node);
                     let mut path = p.path.clone();
@@ -229,7 +273,12 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
         prune(&mut beam);
     }
 
-    let observed: usize = observations.iter().map(|o| o.bearings.len()).sum::<usize>().max(1);
+    // L'écart moyen porte sur les angles relevés (pas les couloirs d'arrivée).
+    let observed: usize = observations
+        .iter()
+        .map(|o| o.bearings.len() - usize::from(o.arrival.is_some_and(|a| a < o.bearings.len())))
+        .sum::<usize>()
+        .max(1);
     let mut out: Vec<Candidate> = vec![];
     for p in beam {
         let here = *p.nodes.last().unwrap();
@@ -263,7 +312,12 @@ mod tests {
     }
 
     fn obs(bearings: &[f32], taken: Option<usize>) -> Observation {
-        Observation { bearings: bearings.to_vec(), taken }
+        Observation { bearings: bearings.to_vec(), taken, arrival: None }
+    }
+
+    /// Carrefour où l'on arrive par le couloir `bearings[0]`.
+    fn arrived(bearings: &[f32], taken: Option<usize>) -> Observation {
+        Observation { bearings: bearings.to_vec(), taken, arrival: Some(0) }
     }
 
     #[test]
@@ -340,6 +394,48 @@ mod tests {
         let two = [obs(&[90.0, 270.0, 0.0], Some(2)), obs(&[180.0], None)];
         let found = search(&p, &two, Mode::Absolute, 5);
         assert_eq!(found[0].nodes[0], t2);
+    }
+
+    #[test]
+    fn arrival_corridor_is_the_one_walked() {
+        let plan = Plan::sample();
+        // On part de l'entrée vers le nord (340°) ; au carrefour, le couloir
+        // d'arrivée est à 160°, les autres à 70° et 250°.
+        let seq = [obs(&[340.0], Some(0)), arrived(&[160.0, 70.0, 250.0], None)];
+        let found = search(&plan, &seq, Mode::Absolute, 3);
+        assert_eq!(found[0].nodes, vec![node(&plan, "Entrée"), node(&plan, "Carrefour")]);
+        assert!(found[0].mean_error_deg < 1.0, "{:?}", found[0]);
+        // Relatif : le carrefour est dessiné dans le repère du marcheur (il
+        // croit aller « au nord ») ; le couloir d'arrivée donne l'orientation.
+        let seq = [obs(&[0.0], Some(0)), arrived(&[180.0, 90.0, 270.0], None)];
+        let found = search(&plan, &seq, Mode::Relative, 3);
+        assert_eq!(found[0].here(), node(&plan, "Carrefour"));
+        assert!(found[0].mean_error_deg < 1.0, "{:?}", found[0]);
+        // ... alors qu'en absolu ces angles sont décalés de 20°.
+        let found = search(&plan, &seq, Mode::Absolute, 3);
+        assert!(found.iter().all(|c| c.mean_error_deg > 5.0));
+    }
+
+    #[test]
+    fn arrival_ignores_bends_angle() {
+        // Le couloir tourne : on part vers le nord, on arrive au carrefour
+        // par l'ouest. Le couloir d'arrivée reste le passage emprunté.
+        let mut p = Plan::new("t");
+        let start = p.add_node([0.0, 0.0]);
+        let bend = p.add_node([0.0, -100.0]);
+        let x = p.add_node([100.0, -100.0]);
+        let n = p.add_node([100.0, -200.0]);
+        let s = p.add_node([100.0, 0.0]);
+        p.add_edge(start, bend);
+        p.add_edge(bend, x);
+        p.add_edge(x, n);
+        p.add_edge(x, s);
+        // Dessiné naïvement : arrivée à 180° (demi-tour du cap de départ) ;
+        // en réalité elle est à 270°. Les autres couloirs : 0° et 180°.
+        let seq = [obs(&[0.0], Some(0)), arrived(&[180.0, 0.0, 180.0], None)];
+        let found = search(&p, &seq, Mode::Absolute, 3);
+        assert_eq!(found[0].nodes, vec![start, x]);
+        assert!(found[0].mean_error_deg < 1.0);
     }
 
     #[test]
