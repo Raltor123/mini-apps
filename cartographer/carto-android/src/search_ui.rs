@@ -45,8 +45,12 @@ pub struct SearchState {
     hits: Vec<Hit>,
     // --- Graphe
     pub mode: Mode,
-    /// Les carrefours décrits ; le dernier est celui où l'on est.
+    /// Les carrefours décrits, dans l'ordre du trajet.
     pub observations: Vec<Observation>,
+    /// Carrefour où l'on est (indice dans `observations`). Revenir en
+    /// arrière ne supprime pas les carrefours suivants : on les retrouve en
+    /// reprenant le même couloir.
+    current: usize,
     pub results: Vec<Candidate>,
     /// Résultat dont le chemin est surligné.
     chosen: usize,
@@ -66,6 +70,7 @@ impl Default for SearchState {
             hits: vec![],
             mode: Mode::Absolute,
             observations: vec![Observation::default()],
+            current: 0,
             results: vec![],
             chosen: 0,
             selected_ray: None,
@@ -96,13 +101,14 @@ impl SearchState {
 
     fn clear_graph(&mut self) {
         self.observations = vec![Observation::default()];
+        self.current = 0;
         self.results.clear();
         self.selected_ray = None;
         self.chosen = 0;
     }
 
     pub fn add_bearing(&mut self, deg: f32) {
-        if let Some(last) = self.observations.last_mut() {
+        if let Some(last) = self.observations.get_mut(self.current) {
             last.bearings.push(geom::normalize_deg(deg));
             self.dirty = true;
         }
@@ -125,9 +131,11 @@ impl SearchState {
         }
         self.dirty = false;
         self.chosen = 0;
-        // Les carrefours en fin de liste encore vides ne comptent pas.
-        let n = self.observations.iter().rposition(|o| !o.bearings.is_empty()).map_or(0, |i| i + 1);
-        self.results = if n == 0 { vec![] } else { search::search(plan, &self.observations[..n], self.mode, RESULTS) };
+        // Jusqu'au carrefour où l'on est ; ceux de la fin encore vides ne
+        // comptent pas.
+        let upto = &self.observations[..=self.current.min(self.observations.len() - 1)];
+        let n = upto.iter().rposition(|o| !o.bearings.is_empty()).map_or(0, |i| i + 1);
+        self.results = if n == 0 { vec![] } else { search::search(plan, &upto[..n], self.mode, RESULTS) };
     }
 
     /// Repères à poser sur la carte : le rang de chaque résultat.
@@ -232,8 +240,8 @@ impl SearchState {
                     self.dirty = true;
                 }
             }
-            let n = self.observations.len();
-            ui.label(if n == 1 {
+            let n = self.current + 1;
+            ui.label(if self.observations.len() == 1 {
                 tr!("Crossing here", "Carrefour ici").to_owned()
             } else {
                 trf!("Crossing {n} (here)", "Carrefour {n} (ici)")
@@ -246,7 +254,7 @@ impl SearchState {
             self.sketch(ui, side, heading);
             ui.vertical(|ui| {
                 let w = vec2(ui.available_width(), 36.0);
-                let arrival = self.observations.last().and_then(|o| o.arrival);
+                let arrival = self.observations.get(self.current).and_then(|o| o.arrival);
                 match self.selected_ray {
                     // Le couloir d'arrivée : on peut revenir en arrière.
                     Some(r) if arrival == Some(r) => {
@@ -330,10 +338,16 @@ impl SearchState {
     }
 
     fn remove_ray(&mut self, r: usize) {
-        if let Some(o) = self.observations.last_mut()
+        let current = self.current;
+        if let Some(o) = self.observations.get_mut(current)
             && r < o.bearings.len()
             && o.arrival != Some(r)
         {
+            // Supprimer le couloir pris abandonne la suite du trajet.
+            if o.taken == Some(r) {
+                self.observations.truncate(current + 1);
+            }
+            let o = &mut self.observations[current];
             o.bearings.remove(r);
             let shift = |i: Option<usize>| match i {
                 Some(t) if t > r => Some(t - 1),
@@ -348,27 +362,32 @@ impl SearchState {
 
     /// Prendre le couloir `r` : on arrive au carrefour suivant, qui a déjà
     /// un couloir, celui par lequel on arrive (dans l'autre sens).
+    ///
+    /// Si c'est le couloir déjà pris auparavant, on retrouve le carrefour
+    /// suivant tel qu'on l'avait décrit ; sinon la suite est remplacée.
     pub fn go_along(&mut self, r: usize) {
-        let Some(o) = self.observations.last_mut() else { return };
+        let current = self.current;
+        let len = self.observations.len();
+        let Some(o) = self.observations.get_mut(current) else { return };
         let Some(&b) = o.bearings.get(r) else { return };
-        o.taken = Some(r);
-        self.observations.push(Observation {
-            bearings: vec![geom::normalize_deg(b + 180.0)],
-            taken: None,
-            arrival: Some(0),
-        });
+        let known = o.taken == Some(r) && current + 1 < len;
+        if !known {
+            o.taken = Some(r);
+            self.observations.truncate(current + 1);
+            self.observations.push(Observation {
+                bearings: vec![geom::normalize_deg(b + 180.0)],
+                taken: None,
+                arrival: Some(0),
+            });
+        }
+        self.current += 1;
         self.selected_ray = None;
         self.dirty = true;
     }
 
-    /// Retour au carrefour précédent.
+    /// Retour au carrefour précédent ; celui qu'on quitte est gardé.
     fn go_back(&mut self) {
-        if self.observations.len() > 1 {
-            self.observations.pop();
-            if let Some(o) = self.observations.last_mut() {
-                o.taken = None;
-            }
-        }
+        self.current = self.current.saturating_sub(1);
         self.selected_ray = None;
         self.dirty = true;
     }
@@ -398,7 +417,7 @@ impl SearchState {
             spots.push(last + step);
         }
         // Le courant au centre, avec un glissement animé.
-        let here = *spots.last().unwrap();
+        let here = spots[self.current.min(spots.len() - 1)];
         let id = egui::Id::unique("sketch_center");
         let ctx = ui.ctx().clone();
         let cx = ctx.animate_value_with_time(id.with("x"), here.x, 0.3);
@@ -414,7 +433,7 @@ impl SearchState {
         );
         let path_color = Color32::from_rgb(200, 40, 140);
         let accent = v.selection.stroke.color;
-        let current = self.observations.len() - 1;
+        let current = self.current;
         for (k, o) in self.observations.iter().enumerate() {
             let c = to_screen(spots[k]);
             let is_current = k == current;
@@ -462,7 +481,7 @@ impl SearchState {
         {
             let d = p - to_screen(here);
             let deg = geom::normalize_deg(d.x.atan2(-d.y).to_degrees());
-            let near = self.observations.last().and_then(|o| {
+            let near = self.observations.get(self.current).and_then(|o| {
                 o.bearings
                     .iter()
                     .enumerate()
@@ -476,5 +495,61 @@ impl SearchState {
                 _ => None,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn going_back_keeps_what_was_described() {
+        let plan = Plan::sample();
+        let mut s = SearchState::default();
+        // À l'entrée : un couloir vers 340°, on y va.
+        s.add_bearing(340.0);
+        s.go_along(0);
+        // Au carrefour : le couloir d'arrivée (160°) est déjà là ; on ajoute
+        // les deux autres.
+        assert_eq!(s.observations[1].bearings, vec![160.0]);
+        s.add_bearing(70.0);
+        s.add_bearing(250.0);
+        s.update(&plan);
+        let carrefour = plan.nodes.iter().find(|n| n.name == "Carrefour").unwrap().id;
+        assert_eq!(s.results[0].here(), carrefour);
+
+        // Revenir : le carrefour décrit est gardé, les résultats sont ceux de
+        // l'entrée.
+        s.go_back();
+        assert_eq!(s.observations.len(), 2);
+        s.update(&plan);
+        let entree = plan.nodes.iter().find(|n| n.name == "Entrée").unwrap().id;
+        assert!(s.results.iter().any(|c| c.here() == entree));
+
+        // Reprendre le même couloir : on retrouve le carrefour tel quel.
+        s.go_along(0);
+        assert_eq!(s.observations[1].bearings, vec![160.0, 70.0, 250.0]);
+        s.update(&plan);
+        assert_eq!(s.results[0].here(), carrefour);
+
+        // Revenir et prendre un autre couloir : la suite est remplacée.
+        s.go_back();
+        s.add_bearing(90.0);
+        s.go_along(1);
+        assert_eq!(s.observations.len(), 2);
+        assert_eq!(s.observations[1].bearings, vec![270.0]);
+    }
+
+    #[test]
+    fn deleting_the_taken_corridor_drops_the_rest() {
+        let mut s = SearchState::default();
+        s.add_bearing(0.0);
+        s.add_bearing(90.0);
+        s.go_along(1);
+        s.go_back();
+        s.remove_ray(1);
+        assert_eq!(s.observations.len(), 1);
+        assert_eq!(s.observations[0].bearings, vec![0.0]);
+        assert_eq!(s.observations[0].taken, None);
     }
 }
