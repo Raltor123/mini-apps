@@ -45,7 +45,21 @@ pub struct View {
     /// zoomant).
     gesture_rotation: f32,
     gesture_rotating: bool,
+    /// Déplacement animé en cours (voir [`View::fly_to`]).
+    flight: Option<Flight>,
 }
+
+/// Déplacement animé du centre de la vue.
+#[derive(Clone, Debug)]
+struct Flight {
+    from: [f32; 2],
+    to: [f32; 2],
+    /// Début (temps d'egui, secondes), fixé à la première image.
+    start: Option<f64>,
+}
+
+/// Durée d'un déplacement animé, en secondes.
+const FLIGHT_SECS: f64 = 0.45;
 
 impl Default for View {
     fn default() -> Self {
@@ -58,6 +72,7 @@ impl Default for View {
             fitted_size: Vec2::ZERO,
             gesture_rotation: 0.0,
             gesture_rotating: false,
+            flight: None,
         }
     }
 }
@@ -109,6 +124,7 @@ impl View {
         let x = (screen_delta.x * c + screen_delta.y * s) / self.zoom;
         let y = (-screen_delta.x * s + screen_delta.y * c) / self.zoom;
         self.auto_fit = false;
+        self.flight = None;
         self.center[0] -= x;
         self.center[1] -= y;
     }
@@ -116,6 +132,7 @@ impl View {
     /// Zoome d'un facteur en gardant fixe le point d'écran `anchor`.
     pub fn zoom_about(&mut self, rect: Rect, anchor: Pos2, factor: f32) {
         self.auto_fit = false;
+        self.flight = None;
         let before = self.to_plan(rect, anchor);
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
         let after = self.to_plan(rect, anchor);
@@ -140,6 +157,27 @@ impl View {
         self.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         self.needs_fit = false;
         self.auto_fit = false;
+    }
+
+    /// Amène en douceur le centre de la vue sur `center` (coordonnées de
+    /// plan), sans changer le zoom. Un déplacement à la main l'interrompt.
+    pub fn fly_to(&mut self, center: [f32; 2]) {
+        self.flight = Some(Flight { from: self.center, to: center, start: None });
+        self.needs_fit = false;
+        self.auto_fit = false;
+    }
+
+    /// Fait avancer le déplacement animé ; vrai s'il continue.
+    fn advance_flight(&mut self, now: f64) -> bool {
+        let Some(f) = &mut self.flight else { return false };
+        let start = *f.start.get_or_insert(now);
+        let t = ((now - start) / FLIGHT_SECS).clamp(0.0, 1.0) as f32;
+        let e = t * t * (3.0 - 2.0 * t); // départ et arrivée en douceur
+        self.center = [f.from[0] + (f.to[0] - f.from[0]) * e, f.from[1] + (f.to[1] - f.from[1]) * e];
+        if t >= 1.0 {
+            self.flight = None;
+        }
+        self.flight.is_some()
     }
 
     /// La vue est-elle tournée (à un demi-degré près) ?
@@ -297,6 +335,9 @@ impl<'a> PlanView<'a> {
         if view.needs_fit || (view.auto_fit && view.fitted_size != rect.size()) {
             view.fit(self.plan, rect);
         }
+        if view.advance_flight(ui.input(|i| i.time)) {
+            ui.ctx().request_repaint();
+        }
 
         // --- Navigation ---------------------------------------------------
         let (scroll, zoom_delta, multi_touch) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.multi_touch()));
@@ -355,7 +396,14 @@ impl<'a> PlanView<'a> {
             (Some(layer), Some(bg)) => layer.paint(ui.ctx(), &painter, view, rect, bg),
             _ => false,
         };
-        let style = Style::new(ui, self.touch, on_image);
+        let mut style = Style::new(ui, self.touch, on_image);
+        // Vue d'ensemble : quand les passages deviennent courts à l'écran,
+        // nœuds et traits s'amincissent pour que les chemins restent visibles,
+        // et les noms des simples croisements s'effacent.
+        let scale = detail_scale(plan, view.zoom);
+        style.node_radius = (style.node_radius * scale).max(2.0);
+        style.edge_width = (style.edge_width * (scale * 1.3).min(1.0)).max(1.2);
+        let compact = scale < 0.5;
         let screen = |p: [f32; 2]| view.to_screen(rect, p);
         let is_selected = |item: Item| self.selected.contains(&item);
         let node_selected = |id: NodeId| is_selected(Item::Node(id));
@@ -451,7 +499,8 @@ impl<'a> PlanView<'a> {
             if hl {
                 painter.circle_stroke(p, r * 1.8, Stroke::new(2.0, style.accent));
             }
-            if !n.name.is_empty() {
+            let show_name = !compact || n.area.is_some() || sel || hl;
+            if !n.name.is_empty() && show_name {
                 // Salle : nom au milieu de la salle ; croisement : en haut à droite.
                 let (at, align) = if let Some(area) = &n.area {
                     (screen(area.label_pos(n.pos)) + vec2(0.0, r + 2.0), Align2::CENTER_TOP)
@@ -553,6 +602,25 @@ impl<'a> PlanView<'a> {
 
         PlanViewResponse { response, rect, hovered, pointer_plan, compass_clicked, user_rotated }
     }
+}
+
+/// Facteur de taille des nœuds et des traits (0,25 à 1) selon la longueur
+/// à l'écran des passages (médiane) : 1 quand ils font 60 points ou plus.
+fn detail_scale(plan: &Plan, zoom: f32) -> f32 {
+    let mut lens: Vec<f32> = plan
+        .edges
+        .iter()
+        .filter_map(|e| {
+            let (a, b) = (plan.end_pos(e, e.a)?, plan.end_pos(e, e.b)?);
+            Some((b[0] - a[0]).hypot(b[1] - a[1]) * zoom)
+        })
+        .collect();
+    if lens.is_empty() {
+        return 1.0;
+    }
+    let mid = lens.len() / 2;
+    let (_, median, _) = lens.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
+    (*median / 60.0).clamp(0.25, 1.0)
 }
 
 /// Nœud, sinon passage, situé à moins de `radius` points du point d'écran `p`.
@@ -789,6 +857,30 @@ mod tests {
         view.rotation_deg = 90.0;
         let s = view.to_screen(rect, [100.0, 0.0]);
         assert!((s - (rect.center() + vec2(0.0, 100.0))).length() < 1e-3);
+    }
+
+    #[test]
+    fn flight_eases_to_target() {
+        let mut view = View { center: [0.0, 0.0], zoom: 1.0, ..Default::default() };
+        view.fly_to([100.0, -50.0]);
+        assert!(view.advance_flight(10.0)); // départ
+        assert_eq!(view.center, [0.0, 0.0]);
+        assert!(view.advance_flight(10.0 + FLIGHT_SECS / 2.0));
+        assert!((view.center[0] - 50.0).abs() < 1e-3); // à mi-temps, à mi-chemin
+        assert!(!view.advance_flight(10.0 + FLIGHT_SECS));
+        assert_eq!(view.center, [100.0, -50.0]);
+        // Un déplacement à la main interrompt l'animation.
+        view.fly_to([0.0, 0.0]);
+        view.pan(vec2(1.0, 0.0));
+        assert!(!view.advance_flight(20.0));
+    }
+
+    #[test]
+    fn nodes_shrink_when_passages_are_short() {
+        let plan = Plan::sample(); // passages de 250 à 350 unités
+        assert_eq!(detail_scale(&plan, 1.0), 1.0);
+        assert!(detail_scale(&plan, 0.05) < 0.5);
+        assert_eq!(detail_scale(&plan, 0.001), 0.25);
     }
 
     #[test]
