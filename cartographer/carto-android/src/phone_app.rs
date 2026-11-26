@@ -96,7 +96,6 @@ const TOAST_FOR: Duration = Duration::from_millis(2500);
 enum Screen {
     Map,
     Settings,
-    Search,
     /// Une note de terrain.
     Note(u32),
     /// Une photo d'une note de terrain (note, rang de la photo).
@@ -303,6 +302,12 @@ impl PhoneApp {
         };
         let (kind, arg) = r.tag.split_once(':').unwrap_or((r.tag.as_str(), ""));
         match kind {
+            "query" => {
+                let Some(o) = self.opened.as_ref() else { return };
+                let extra = Self::node_texts(o);
+                let action = self.search.set_query(&o.display, &extra, &value);
+                self.search_action(action);
+            }
             "angle" => match value.trim().replace(',', ".").parse::<f32>() {
                 Ok(deg) => self.search.add_bearing(deg),
                 Err(_) => self.toast(tr!("Not a number.", "Ce n'est pas un nombre.")),
@@ -537,8 +542,8 @@ impl PhoneApp {
                 if icon_button(ui, Icon::Gear, false).clicked() {
                     self.screen = Screen::Settings;
                 }
-                if self.opened.is_some() && icon_button(ui, Icon::Search, self.search.is_active()).clicked() {
-                    self.screen = Screen::Search;
+                if self.opened.is_some() && icon_button(ui, Icon::Search, self.search.open).clicked() {
+                    self.search.open = !self.search.open;
                 }
                 if icon_button(ui, Icon::Fit, false).clicked() {
                     self.view.needs_fit = true;
@@ -633,7 +638,8 @@ impl PhoneApp {
                 self.search.add_bearing(*a);
             }
         }
-        self.screen = Screen::Search;
+        self.search.open = true;
+        self.screen = Screen::Map;
     }
 
     /// Aperçu : ajoute une note de terrain au centre du plan et l'ouvre
@@ -688,9 +694,10 @@ impl PhoneApp {
     fn back(&mut self, ctx: &egui::Context) {
         match self.screen {
             Screen::Photo(id, _) => self.screen = Screen::Note(id),
-            Screen::Note(_) | Screen::Settings | Screen::Search => self.screen = Screen::Map,
+            Screen::Note(_) | Screen::Settings => self.screen = Screen::Map,
             Screen::Map if self.pin.is_some() => self.pin = None,
             Screen::Map if self.selected.is_some() => self.selected = None,
+            Screen::Map if self.search.open => self.search.open = false,
             Screen::Map => match &self.platform.leave {
                 Some(leave) => leave(),
                 None => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
@@ -822,6 +829,12 @@ impl PhoneApp {
             return;
         };
         let mut open_note = None;
+        if self.search.open {
+            let native = self.platform.native.is_some();
+            let action =
+                egui::Panel::bottom("search").show(ui, |ui| self.search.ui(ui, &opened.display, heading, native)).inner;
+            self.search_action(action);
+        }
         if self.selected.is_some() {
             egui::Panel::bottom("details").show(ui, |ui| {
                 ui.add_space(6.0);
@@ -840,7 +853,8 @@ impl PhoneApp {
         let image_path = opened.plan.background.as_ref().map(|bg| bg.resolve(Some(&opened.path)));
         self.map.sync(ctx, image_path.as_deref());
         let has_map = !matches!(self.map.status(), LayerStatus::Empty | LayerStatus::NeedsTiles);
-        let marks = if self.search.is_active() { self.search.marks() } else { vec![] };
+        let marks = self.search.marks();
+        let path = self.search.path().to_vec();
         let badges: Vec<NodeId> = opened.notes.notes.iter().filter_map(|n| n.node).collect();
         let mut new_note = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -850,6 +864,7 @@ impl PhoneApp {
                 .device_heading(heading.map(|h| h.deg))
                 .compass_active(self.follow_compass)
                 .marks(&marks)
+                .path(&path)
                 .badges(&badges)
                 .pin(self.pin)
                 .map(self.show_background.then_some(&mut self.map))
@@ -946,29 +961,26 @@ impl PhoneApp {
         }
     }
 
-    fn search_screen(&mut self, ui: &mut egui::Ui, heading: Option<Heading>) {
-        let Some(o) = self.opened.take() else {
-            self.screen = Screen::Map;
-            return;
-        };
-        let native = self.platform.native.is_some();
-        let action = egui::ScrollArea::vertical().show(ui, |ui| self.search.ui(ui, &o.display, heading, native)).inner;
-        if self.opened.is_none() {
-            self.opened = Some(o);
-        }
+    /// Textes rattachés aux nœuds (notes de terrain), pour la recherche par mot.
+    fn node_texts(o: &Opened) -> Vec<(NodeId, String)> {
+        o.notes.notes.iter().filter_map(|n| Some((n.node?, n.text.clone()))).collect()
+    }
+
+    fn search_action(&mut self, action: SearchAction) {
         match action {
             SearchAction::None => {}
-            SearchAction::Back => self.screen = Screen::Map,
+            SearchAction::Close => self.search.open = false,
+            SearchAction::AskQuery => {
+                self.ask_text("query", tr!("Search", "Chercher"), "", false, false);
+            }
             SearchAction::AskAngle => {
                 self.ask_text("angle", tr!("Corridor direction (°)", "Direction du couloir (°)"), "", true, false)
             }
-            SearchAction::ShowOnMap(id) => {
-                if let Some(pos) = self.opened.as_ref().and_then(|o| o.display.node(id)).map(|n| n.pos) {
-                    let zoom = self.view.zoom;
-                    self.view.look_at(pos, zoom);
-                }
-                self.selected = Some(Item::Node(id));
-                self.screen = Screen::Map;
+            SearchAction::Goto(pos, item) => {
+                let zoom = self.view.zoom;
+                self.view.look_at(pos, zoom);
+                self.selected = item;
+                self.pin = None;
             }
         }
     }
@@ -1100,16 +1112,13 @@ impl eframe::App for PhoneApp {
             self.back(&ctx);
         }
         let heading = self.platform.compass.as_ref().and_then(|c| c.heading());
-        if self.platform.compass.is_some() && matches!(self.screen, Screen::Map | Screen::Search) {
+        if self.platform.compass.is_some() && self.screen == Screen::Map {
             ctx.request_repaint_after(COMPASS_FRAME);
         }
         match self.screen {
             Screen::Settings => {
                 egui::CentralPanel::default()
                     .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui)));
-            }
-            Screen::Search => {
-                egui::CentralPanel::default().show(ui, |ui| self.search_screen(ui, heading));
             }
             Screen::Note(id) => {
                 egui::CentralPanel::default()
