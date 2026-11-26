@@ -49,6 +49,11 @@ pub struct Candidate {
     pub cost: f32,
     /// Écart angulaire moyen entre angles observés et sorties du plan.
     pub mean_error_deg: f32,
+    /// Plus grand écart d'un angle relevé.
+    pub max_error_deg: f32,
+    /// Passages du dernier carrefour qui correspondent aux couloirs relevés
+    /// (y compris celui d'arrivée).
+    pub corridors: Vec<(NodeId, NodeId)>,
 }
 
 impl Candidate {
@@ -57,6 +62,11 @@ impl Candidate {
     }
 }
 
+/// Un endroit n'est retenu que si aucun angle relevé n'est à plus de ce
+/// nombre de degrés de son couloir...
+pub const MAX_ANGLE_ERROR_DEG: f32 = 30.0;
+/// ... et si l'écart moyen ne dépasse pas celui-ci.
+pub const MAX_MEAN_ERROR_DEG: f32 = 18.0;
 /// Coût d'une sortie du plan non signalée (couloir peu visible, oublié...).
 const MISSING_EXIT_COST: f32 = 10.0;
 /// Nombre de séquences gardées d'une observation à la suivante.
@@ -140,52 +150,67 @@ fn assign(observed: &[f32], exits: &[f32], offset: f32) -> Option<(f32, Vec<usiz
     }
 }
 
-/// Comparaison d'un nœud à une observation : (coût, écart cumulé, sortie
-/// de chaque angle observé).
+/// Résultat de la comparaison d'un nœud à une observation.
+struct Match {
+    /// Écarts et pénalités : plus bas = mieux.
+    cost: f32,
+    /// Somme des écarts d'angle (angles relevés seulement).
+    error_sum: f32,
+    /// Plus grand écart d'un angle relevé.
+    max_error: f32,
+    /// Sortie du nœud de chaque angle observé.
+    assignment: Vec<usize>,
+}
+
+/// Compare un nœud (caps de ses sorties) à une observation.
 ///
 /// `arrival` : (angle observé, sortie) imposés — le couloir d'arrivée est
 /// forcément le passage emprunté ; il ne compte pas dans l'écart.
-fn match_node(
-    observed: &[f32],
-    exit_bearings: &[f32],
-    mode: Mode,
-    arrival: Option<(usize, usize)>,
-) -> Option<(f32, f32, Vec<usize>)> {
-    if let Some((ao, ae)) = arrival {
-        if ao >= observed.len() || ae >= exit_bearings.len() {
-            return None;
+fn match_node(observed: &[f32], exit_bearings: &[f32], mode: Mode, arrival: Option<(usize, usize)>) -> Option<Match> {
+    let (offset, assignment) = match arrival {
+        Some((ao, ae)) => {
+            if ao >= observed.len() || ae >= exit_bearings.len() {
+                return None;
+            }
+            let obs_idx: Vec<usize> = (0..observed.len()).filter(|&i| i != ao).collect();
+            let ex_idx: Vec<usize> = (0..exit_bearings.len()).filter(|&j| j != ae).collect();
+            let obs_rest: Vec<f32> = obs_idx.iter().map(|&i| observed[i]).collect();
+            let ex_rest: Vec<f32> = ex_idx.iter().map(|&j| exit_bearings[j]).collect();
+            // Relatif : le couloir d'arrivée donne l'orientation.
+            let offset = match mode {
+                Mode::Absolute => 0.0,
+                Mode::Relative => exit_bearings[ae] - observed[ao],
+            };
+            let map = if obs_rest.is_empty() { vec![] } else { assign(&obs_rest, &ex_rest, offset)?.1 };
+            let mut full = vec![ae; observed.len()];
+            for (k, &i) in obs_idx.iter().enumerate() {
+                full[i] = ex_idx[map[k]];
+            }
+            (offset, full)
         }
-        let obs_idx: Vec<usize> = (0..observed.len()).filter(|&i| i != ao).collect();
-        let ex_idx: Vec<usize> = (0..exit_bearings.len()).filter(|&j| j != ae).collect();
-        let obs_rest: Vec<f32> = obs_idx.iter().map(|&i| observed[i]).collect();
-        let ex_rest: Vec<f32> = ex_idx.iter().map(|&j| exit_bearings[j]).collect();
-        // Relatif : le couloir d'arrivée donne l'orientation.
-        let offset = match mode {
-            Mode::Absolute => 0.0,
-            Mode::Relative => exit_bearings[ae] - observed[ao],
-        };
-        let (sum, map) = if obs_rest.is_empty() { (0.0, vec![]) } else { assign(&obs_rest, &ex_rest, offset)? };
-        let mut full = vec![ae; observed.len()];
-        for (k, &i) in obs_idx.iter().enumerate() {
-            full[i] = ex_idx[map[k]];
-        }
-        let missing = (ex_rest.len() - obs_rest.len()) as f32 * MISSING_EXIT_COST;
-        return Some((sum + missing, sum, full));
-    }
-    if observed.is_empty() {
-        return Some((0.0, 0.0, vec![]));
-    }
-    let best = match mode {
-        Mode::Absolute => assign(observed, exit_bearings, 0.0),
-        Mode::Relative => {
-            // Orientation inconnue : on essaie d'aligner chaque angle observé
-            // sur chaque sortie, et on garde le meilleur décalage.
-            let offsets = exit_bearings.iter().map(|e| e - observed[0]);
-            offsets.filter_map(|off| assign(observed, exit_bearings, off)).min_by(|a, b| a.0.total_cmp(&b.0))
-        }
-    }?;
+        None if observed.is_empty() => (0.0, vec![]),
+        None => match mode {
+            Mode::Absolute => (0.0, assign(observed, exit_bearings, 0.0)?.1),
+            Mode::Relative => {
+                // Orientation inconnue : on essaie d'aligner le premier angle
+                // observé sur chaque sortie, et on garde le meilleur décalage.
+                exit_bearings
+                    .iter()
+                    .map(|e| e - observed[0])
+                    .filter_map(|off| assign(observed, exit_bearings, off).map(|(sum, map)| (sum, off, map)))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, off, map)| (off, map))?
+            }
+        },
+    };
+    let errors: Vec<f32> = (0..observed.len())
+        .filter(|&i| arrival.is_none_or(|(ao, _)| ao != i))
+        .map(|i| delta_deg(observed[i] + offset, exit_bearings[assignment[i]]).abs())
+        .collect();
+    let error_sum: f32 = errors.iter().sum();
+    let max_error = errors.iter().copied().fold(0.0, f32::max);
     let missing = (exit_bearings.len() - observed.len()) as f32 * MISSING_EXIT_COST;
-    Some((best.0 + missing, best.0, best.1))
+    Some(Match { cost: error_sum + missing, error_sum, max_error, assignment })
 }
 
 /// Une séquence en cours d'évaluation.
@@ -195,6 +220,8 @@ struct Partial {
     path: Vec<NodeId>,
     cost: f32,
     error_sum: f32,
+    /// Plus grand écart d'angle sur toute la séquence.
+    max_error: f32,
     /// Sortie de chaque angle de la dernière observation.
     assignment: Vec<usize>,
 }
@@ -230,8 +257,15 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
         .iter()
         .filter_map(|n| {
             let ex: Vec<f32> = exits(plan, n.id).iter().map(|e| e.bearing).collect();
-            let (cost, err, assignment) = match_node(&first.bearings, &ex, mode, None)?;
-            Some(Partial { nodes: vec![n.id], path: vec![n.id], cost, error_sum: err, assignment })
+            let m = match_node(&first.bearings, &ex, mode, None)?;
+            Some(Partial {
+                nodes: vec![n.id],
+                path: vec![n.id],
+                cost: m.cost,
+                error_sum: m.error_sum,
+                max_error: m.max_error,
+                assignment: m.assignment,
+            })
         })
         .collect();
     prune(&mut beam);
@@ -260,12 +294,19 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
                     },
                     None => None,
                 };
-                if let Some((cost, err, assignment)) = match_node(&obs.bearings, &bearings, mode, arrival) {
+                if let Some(m) = match_node(&obs.bearings, &bearings, mode, arrival) {
                     let mut nodes = p.nodes.clone();
                     nodes.push(node);
                     let mut path = p.path.clone();
                     path.extend_from_slice(&walked[..=k]);
-                    next.push(Partial { nodes, path, cost: p.cost + cost, error_sum: p.error_sum + err, assignment });
+                    next.push(Partial {
+                        nodes,
+                        path,
+                        cost: p.cost + m.cost,
+                        error_sum: p.error_sum + m.error_sum,
+                        max_error: p.max_error.max(m.max_error),
+                        assignment: m.assignment,
+                    });
                 }
             }
         }
@@ -281,15 +322,24 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
         .max(1);
     let mut out: Vec<Candidate> = vec![];
     for p in beam {
+        let mean = p.error_sum / observed as f32;
+        // Trop loin de ce qui a été relevé : ce n'est pas cet endroit.
+        if p.max_error > MAX_ANGLE_ERROR_DEG || mean > MAX_MEAN_ERROR_DEG {
+            continue;
+        }
         let here = *p.nodes.last().unwrap();
         if out.iter().any(|c| c.here() == here) {
             continue; // déjà mieux expliqué (le faisceau est trié)
         }
+        let ex = exits(plan, here);
+        let corridors = p.assignment.iter().filter_map(|&i| ex.get(i)).map(|e| (e.edge.a, e.edge.b)).collect();
         out.push(Candidate {
             nodes: p.nodes,
             path: p.path,
             cost: p.cost,
-            mean_error_deg: p.error_sum / observed as f32,
+            mean_error_deg: mean,
+            max_error_deg: p.max_error,
+            corridors,
         });
         if out.len() >= max {
             break;
@@ -339,9 +389,10 @@ mod tests {
         let found = search(&plan, &[obs(&[0.0, 90.0, 180.0], None)], Mode::Relative, 3);
         assert_eq!(found[0].here(), node(&plan, "Carrefour"));
         assert!(found[0].mean_error_deg < 1.0);
-        // En absolu, ces angles-là ne collent pas.
+        // En absolu, ces angles-là (20° de décalage partout) ne collent pas :
+        // aucun endroit n'est proposé.
         let found = search(&plan, &[obs(&[0.0, 90.0, 180.0], None)], Mode::Absolute, 3);
-        assert!(found[0].mean_error_deg > 20.0);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]
@@ -436,6 +487,32 @@ mod tests {
         let found = search(&p, &seq, Mode::Absolute, 3);
         assert_eq!(found[0].nodes, vec![start, x]);
         assert!(found[0].mean_error_deg < 1.0);
+    }
+
+    #[test]
+    fn far_off_places_are_not_proposed() {
+        let plan = Plan::sample();
+        // Carrefour : 70°, 160°, 250°. Un angle à 40° de son couloir suffit
+        // à l'écarter, même si les autres collent.
+        let found = search(&plan, &[obs(&[70.0, 160.0, 210.0], None)], Mode::Absolute, 5);
+        assert!(found.iter().all(|c| c.here() != node(&plan, "Carrefour")), "{found:?}");
+        // Tous les résultats proposés respectent les seuils.
+        for c in search(&plan, &[obs(&[75.0, 165.0], None)], Mode::Absolute, 5) {
+            assert!(c.max_error_deg <= MAX_ANGLE_ERROR_DEG && c.mean_error_deg <= MAX_MEAN_ERROR_DEG);
+        }
+    }
+
+    #[test]
+    fn corridors_of_the_match_are_reported() {
+        let plan = Plan::sample();
+        let carrefour = node(&plan, "Carrefour");
+        let found = search(&plan, &[obs(&[72.0, 158.0], None)], Mode::Absolute, 1);
+        assert_eq!(found[0].here(), carrefour);
+        // Deux couloirs relevés : les deux passages correspondants.
+        assert_eq!(found[0].corridors.len(), 2);
+        for (a, b) in &found[0].corridors {
+            assert!(*a == carrefour || *b == carrefour);
+        }
     }
 
     #[test]
