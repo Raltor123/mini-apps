@@ -192,15 +192,17 @@ Sur le téléphone :
     compte des majuscules, accents, ponctuation ni des fautes de frappe
     (« apero » trouve « Salle de l'apéro ») ; la carte va au premier
     résultat, les autres sont listés ;
-  - **Graphe** : dessinez le carrefour où vous êtes en touchant le schéma
-    dans la direction de chaque couloir (nord en haut ; ou « + cap » pour
-    le cap de la boussole). Les endroits du plan qui correspondent sont
-    numérotés en direct sur la carte. Pour lever une ambiguïté, touchez le
-    couloir que vous prenez (« Je prends celui-ci »), puis « Carrefour
-    suivant » et dessinez le suivant : le chemin parcouru par le résultat
-    choisi est surligné (les simples coudes sont traversés). Mode
-    « Relatif » si la boussole n'est pas fiable : seule compte la
-    disposition des couloirs entre eux ;
+  - **Graphe** : ajoutez chaque couloir du carrefour où vous êtes, en
+    visant avec le téléphone (« + cap ») ou en saisissant l'angle lu sur
+    une boussole. Les endroits du plan qui correspondent sont numérotés en
+    direct sur la carte. Toucher un couloir du schéma propose **Y aller**
+    ou **Supprimer** : en y allant, le schéma se recentre sur le carrefour
+    suivant, qui contient déjà le couloir par lequel on arrive (le toucher
+    propose de **revenir**). Le couloir d'arrivée doit être le passage
+    réellement emprunté, même s'il tourne en chemin ; le chemin parcouru
+    par le résultat choisi est surligné sur la carte. Mode « Relatif » si
+    la boussole n'est pas fiable : seule compte la disposition des couloirs
+    entre eux, orientée par le couloir d'arrivée ;
 - si la boussole est imprécise, l'appli propose de décrire un 8 avec le
   téléphone. En souterrain ou près de structures métalliques, le champ
   magnétique peut être faussé : à garder en tête avant de se fier au cap ;
