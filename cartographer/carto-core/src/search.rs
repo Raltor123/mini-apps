@@ -353,11 +353,14 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
         .map(|o| o.bearings.len() - usize::from(o.arrival.is_some_and(|a| a < o.bearings.len())))
         .sum::<usize>()
         .max(1);
-    // Une seule fois chaque possibilité : le faisceau étant trié, une séquence
-    // est écartée si elle aboutit à un endroit déjà couvert (le même nœud,
-    // ou un voisin : un carrefour dessiné par plusieurs nœuds proches, ou
-    // une suite de coudes), ou si son chemin recouvre pour moitié celui d'un
-    // résultat déjà retenu.
+    // Une seule fois chaque possibilité (le faisceau est trié) :
+    // - un seul carrefour décrit : un endroit voisin d'un endroit déjà vu est
+    //   le même (carrefour dessiné par plusieurs nœuds proches, suite de
+    //   coudes) ;
+    // - plusieurs : deux trajets différents qui finissent sur des nœuds
+    //   voisins sont deux possibilités ; on n'écarte que le même nœud final,
+    //   ou un chemin qui recouvre pour moitié celui d'un résultat retenu.
+    let single = observations.len() == 1;
     let mut out: Vec<Candidate> = vec![];
     let mut covered: Vec<NodeId> = vec![];
     let mut kept_edges: Vec<Vec<(NodeId, NodeId)>> = vec![];
@@ -368,7 +371,11 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
             continue;
         }
         let here = *p.nodes.last().unwrap();
-        let near = covered.iter().any(|&c| c == here || plan.has_edge(c, here));
+        let near = if single {
+            covered.iter().any(|&c| c == here || plan.has_edge(c, here))
+        } else {
+            out.iter().any(|c| c.here() == here)
+        };
         let edges = path_edges(&p.path);
         let overlapping = !edges.is_empty()
             && kept_edges.iter().any(|k| edges.iter().filter(|e| k.contains(e)).count() * 2 >= edges.len());
@@ -626,6 +633,32 @@ mod tests {
         ];
         let found = search(&plan, &seq, Mode::Absolute, 5);
         assert_eq!(found[0].here(), carrefour);
+    }
+
+    #[test]
+    fn neighbouring_ends_of_different_routes_are_both_kept() {
+        // Deux culs-de-sac identiques (couloir vers 146°) menant chacun à un
+        // carrefour ; les deux carrefours sont voisins. Prendre le couloir
+        // donne deux possibilités, pas une.
+        let mut p = Plan::new("t");
+        let x = p.add_node([100.0, 100.0]);
+        let y = p.add_node([300.0, 100.0]);
+        p.add_edge(x, y);
+        let dir = [146f32.to_radians().sin() * 50.0, -146f32.to_radians().cos() * 50.0];
+        for c in [x, y] {
+            let at = p.node(c).unwrap().pos;
+            let dead_end = p.add_node([at[0] - dir[0], at[1] - dir[1]]);
+            p.add_edge(dead_end, c);
+            let other = p.add_node([at[0], at[1] + 100.0]);
+            p.add_edge(c, other);
+        }
+        let seq = [
+            Observation { bearings: vec![146.0], taken: Some(0), arrival: None, complete: false },
+            Observation { bearings: vec![326.0], taken: None, arrival: Some(0), complete: false },
+        ];
+        let found = search(&p, &seq, Mode::Absolute, 5);
+        let ends: Vec<NodeId> = found.iter().map(|c| c.here()).collect();
+        assert!(ends.contains(&x) && ends.contains(&y), "{found:?}");
     }
 
     #[test]
