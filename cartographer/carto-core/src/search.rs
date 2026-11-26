@@ -51,8 +51,8 @@ pub struct Candidate {
     pub mean_error_deg: f32,
     /// Plus grand écart d'un angle relevé.
     pub max_error_deg: f32,
-    /// Passages du dernier carrefour qui correspondent aux couloirs relevés
-    /// (y compris celui d'arrivée).
+    /// Passages qui correspondent aux couloirs relevés, à chaque carrefour
+    /// (y compris ceux d'arrivée).
     pub corridors: Vec<(NodeId, NodeId)>,
 }
 
@@ -224,6 +224,19 @@ struct Partial {
     max_error: f32,
     /// Sortie de chaque angle de la dernière observation.
     assignment: Vec<usize>,
+    /// Passages correspondant aux couloirs relevés, à tous les carrefours.
+    corridors: Vec<(NodeId, NodeId)>,
+}
+
+/// Passages d'un nœud correspondant aux angles relevés (affectation).
+fn matched_corridors(plan: &Plan, node: NodeId, assignment: &[usize]) -> Vec<(NodeId, NodeId)> {
+    let ex = exits(plan, node);
+    assignment.iter().filter_map(|&i| ex.get(i)).map(|e| (e.edge.a, e.edge.b)).collect()
+}
+
+/// Passages d'un chemin, chacun sous une forme unique (petit nœud d'abord).
+fn path_edges(path: &[NodeId]) -> Vec<(NodeId, NodeId)> {
+    path.windows(2).map(|w| (w[0].min(w[1]), w[0].max(w[1]))).collect()
 }
 
 /// Nœuds atteignables en prenant le passage `edge` depuis `from` : le voisin,
@@ -264,6 +277,7 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
                 cost: m.cost,
                 error_sum: m.error_sum,
                 max_error: m.max_error,
+                corridors: matched_corridors(plan, n.id, &m.assignment),
                 assignment: m.assignment,
             })
         })
@@ -299,12 +313,15 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
                     nodes.push(node);
                     let mut path = p.path.clone();
                     path.extend_from_slice(&walked[..=k]);
+                    let mut corridors = p.corridors.clone();
+                    corridors.extend(matched_corridors(plan, node, &m.assignment));
                     next.push(Partial {
                         nodes,
                         path,
                         cost: p.cost + m.cost,
                         error_sum: p.error_sum + m.error_sum,
                         max_error: p.max_error.max(m.max_error),
+                        corridors,
                         assignment: m.assignment,
                     });
                 }
@@ -320,7 +337,14 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
         .map(|o| o.bearings.len() - usize::from(o.arrival.is_some_and(|a| a < o.bearings.len())))
         .sum::<usize>()
         .max(1);
+    // Une seule fois chaque possibilité : le faisceau étant trié, une séquence
+    // est écartée si elle aboutit à un endroit déjà couvert (le même nœud,
+    // ou un voisin : un carrefour dessiné par plusieurs nœuds proches, ou
+    // une suite de coudes), ou si son chemin recouvre pour moitié celui d'un
+    // résultat déjà retenu.
     let mut out: Vec<Candidate> = vec![];
+    let mut covered: Vec<NodeId> = vec![];
+    let mut kept_edges: Vec<Vec<(NodeId, NodeId)>> = vec![];
     for p in beam {
         let mean = p.error_sum / observed as f32;
         // Trop loin de ce qui a été relevé : ce n'est pas cet endroit.
@@ -328,18 +352,22 @@ pub fn search(plan: &Plan, observations: &[Observation], mode: Mode, max: usize)
             continue;
         }
         let here = *p.nodes.last().unwrap();
-        if out.iter().any(|c| c.here() == here) {
-            continue; // déjà mieux expliqué (le faisceau est trié)
+        let near = covered.iter().any(|&c| c == here || plan.has_edge(c, here));
+        let edges = path_edges(&p.path);
+        let overlapping = !edges.is_empty()
+            && kept_edges.iter().any(|k| edges.iter().filter(|e| k.contains(e)).count() * 2 >= edges.len());
+        covered.push(here);
+        if near || overlapping {
+            continue;
         }
-        let ex = exits(plan, here);
-        let corridors = p.assignment.iter().filter_map(|&i| ex.get(i)).map(|e| (e.edge.a, e.edge.b)).collect();
+        kept_edges.push(edges);
         out.push(Candidate {
             nodes: p.nodes,
             path: p.path,
             cost: p.cost,
             mean_error_deg: mean,
             max_error_deg: p.max_error,
-            corridors,
+            corridors: p.corridors,
         });
         if out.len() >= max {
             break;
@@ -513,6 +541,38 @@ mod tests {
         for (a, b) in &found[0].corridors {
             assert!(*a == carrefour || *b == carrefour);
         }
+    }
+
+    #[test]
+    fn one_result_per_possibility() {
+        // Un couloir droit fait de plusieurs nœuds : relever « est-ouest »
+        // correspond à chacun, mais c'est une seule possibilité.
+        let mut p = Plan::new("t");
+        let ids: Vec<NodeId> = (0..6).map(|i| p.add_node([i as f32 * 100.0, 0.0])).collect();
+        for w in ids.windows(2) {
+            p.add_edge(w[0], w[1]);
+        }
+        let found = search(&p, &[obs(&[90.0, 270.0], None)], Mode::Absolute, 5);
+        assert_eq!(found.len(), 1, "{found:?}");
+        // Deux couloirs séparés : deux possibilités.
+        let a = p.add_node([0.0, 500.0]);
+        let b = p.add_node([100.0, 500.0]);
+        let c = p.add_node([200.0, 500.0]);
+        p.add_edge(a, b);
+        p.add_edge(b, c);
+        let found = search(&p, &[obs(&[90.0, 270.0], None)], Mode::Absolute, 5);
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    #[test]
+    fn corridors_of_every_crossing_are_reported() {
+        let plan = Plan::sample();
+        let entree = node(&plan, "Entrée");
+        let seq = [obs(&[340.0], Some(0)), arrived(&[160.0, 70.0, 250.0], None)];
+        let found = search(&plan, &seq, Mode::Absolute, 1);
+        // Le couloir de l'entrée et les trois du carrefour.
+        assert!(found[0].corridors.iter().any(|(a, b)| *a == entree || *b == entree));
+        assert_eq!(found[0].corridors.len(), 4);
     }
 
     #[test]
