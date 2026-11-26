@@ -197,7 +197,9 @@ Sur le téléphone :
   - **Graphe** : ajoutez chaque couloir du carrefour où vous êtes, en
     visant avec le téléphone (« + cap ») ou en saisissant l'angle lu sur
     une boussole. Les endroits du plan qui correspondent sont numérotés en
-    direct sur la carte. Toucher un couloir du schéma propose **Y aller**
+    direct sur la carte. Tant que le carrefour n'est pas validé, les
+    endroits qui ont plus de couloirs restent proposés (on ne les a peut-être
+    pas tous vus) ; « Tous les couloirs sont là » exige le nombre exact. Toucher un couloir du schéma propose **Y aller**
     ou **Supprimer** : en y allant, le schéma se recentre sur le carrefour
     suivant, qui contient déjà le couloir par lequel on arrive (le toucher
     propose de **revenir**). Le couloir d'arrivée doit être le passage

@@ -295,6 +295,17 @@ impl SearchState {
                         }
                     }
                 }
+                // Valider le nombre de couloirs du carrefour courant.
+                let current = self.current;
+                if let Some(o) = self.observations.get_mut(current)
+                    && !o.bearings.is_empty()
+                {
+                    let label = tr!("All corridors are here", "Tous les couloirs sont là");
+                    if ui.add(egui::Button::selectable(o.complete, label).min_size(w)).clicked() {
+                        o.complete = !o.complete;
+                        self.dirty = true;
+                    }
+                }
                 if self.is_active() && ui.add(egui::Button::new(tr!("Start over", "Effacer")).min_size(w)).clicked() {
                     self.clear_graph();
                 }
@@ -378,6 +389,7 @@ impl SearchState {
                 bearings: vec![geom::normalize_deg(b + 180.0)],
                 taken: None,
                 arrival: Some(0),
+                complete: false,
             });
         }
         self.current += 1;
@@ -464,6 +476,10 @@ impl SearchState {
             }
             let dot = if is_current { v.strong_text_color() } else { v.weak_text_color() };
             painter.circle(c, if is_current { 6.0 } else { 4.0 }, dot, Stroke::NONE);
+            // Carrefour validé (tous ses couloirs relevés) : un anneau.
+            if o.complete {
+                painter.circle_stroke(c, if is_current { 11.0 } else { 7.0 }, Stroke::new(2.0, dot));
+            }
         }
         // Cap actuel du téléphone : trait fin rouge depuis le carrefour courant.
         if let Some(h) = heading {
