@@ -296,6 +296,8 @@ pub struct PlanViewResponse {
     pub pointer_plan: Option<[f32; 2]>,
     /// La rose des vents a été touchée (le clic ne vaut pas pour le plan).
     pub compass_clicked: bool,
+    /// Appui long sur la rose des vents (écran tactile).
+    pub compass_long_pressed: bool,
     /// L'utilisateur a tourné la vue (deux doigts) pendant cette image.
     pub user_rotated: bool,
 }
@@ -663,6 +665,7 @@ impl<'a> PlanView<'a> {
         let pointer = response.interact_pointer_pos().or_else(|| response.hover_pos());
         let on_compass = pointer.is_some_and(|p| p.distance(rose_center) <= rose_radius + style.hit_radius * 0.5);
         let compass_clicked = on_compass && response.clicked();
+        let compass_long_pressed = on_compass && response.long_touched();
         let hovered = pointer.filter(|_| !on_compass).and_then(|p| {
             hit_test(plan, view, rect, p, style.hit_radius)
                 .or_else(|| note_rects.iter().rev().find(|(_, r)| r.contains(p)).map(|(id, _)| Item::Note(*id)))
@@ -670,7 +673,7 @@ impl<'a> PlanView<'a> {
         });
         let pointer_plan = pointer.map(|p| view.to_plan(rect, p));
 
-        PlanViewResponse { response, rect, hovered, pointer_plan, compass_clicked, user_rotated }
+        PlanViewResponse { response, rect, hovered, pointer_plan, compass_clicked, compass_long_pressed, user_rotated }
     }
 }
 

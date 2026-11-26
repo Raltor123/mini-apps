@@ -681,12 +681,12 @@ impl PhoneApp {
             }
         }
         ui.weak(tr!(
-            "Tap the compass rose on the map: the map follows the phone's compass; tap again to release it \
-             (the map keeps its orientation); a third time puts north back up. If it is imprecise, move the \
-             phone in a figure 8. Metal and cables nearby disturb it.",
-            "Touchez la rose des vents sur la carte : la carte suit la boussole du téléphone ; touchez encore \
-             pour la lâcher (la carte garde son orientation) ; une troisième fois, le nord revient en haut. Si \
-             elle est imprécise, décrivez un 8 avec le téléphone. Le métal et les câbles proches la perturbent."
+            "Compass rose on the map: long press to make the map follow the phone's compass, tap to put north \
+             back up (or to stop following). If it is imprecise, move the phone in a figure 8. Metal and \
+             cables nearby disturb it.",
+            "Rose des vents sur la carte : appui long pour que la carte suive la boussole du téléphone, simple \
+             appui pour remettre le nord en haut (ou arrêter de suivre). Si elle est imprécise, décrivez un 8 \
+             avec le téléphone. Le métal et les câbles proches la perturbent."
         ));
         ui.add_space(16.0);
 
@@ -742,17 +742,23 @@ impl PhoneApp {
         self.toast = Some((text.to_owned(), Instant::now()));
     }
 
-    /// Touche de la rose des vents, trois étapes : suivre la boussole du
-    /// téléphone ; la lâcher (la carte garde son orientation) ; remettre le
-    /// plan dans son orientation (nord du plan en haut).
-    fn compass_clicked(&mut self, heading: Option<Heading>) {
+    /// Toucher la rose des vents : en mode suivi, le quitter (la carte garde
+    /// son orientation) ; sinon, remettre le nord du plan en haut.
+    fn compass_clicked(&mut self) {
         if self.follow_compass {
             self.follow_compass = false;
             self.toast(tr!("Compass released", "Boussole lâchée"));
         } else if self.view.is_rotated() {
             self.view.rotate_to(0.0);
-            self.toast(tr!("Plan orientation", "Orientation du plan"));
-        } else if heading.is_some() {
+            self.toast(tr!("North up", "Nord en haut"));
+        } else {
+            self.toast(tr!("Long press: follow the compass", "Appui long : suivre la boussole"));
+        }
+    }
+
+    /// Appui long sur la rose des vents : la carte suit la boussole.
+    fn compass_long_pressed(&mut self, heading: Option<Heading>) {
+        if heading.is_some() {
             self.follow_compass = true;
             self.toast(tr!("Map follows the compass", "Carte orientée selon la boussole"));
         } else {
@@ -970,8 +976,10 @@ impl PhoneApp {
             if resp.user_rotated && self.follow_compass {
                 self.follow_compass = false;
             }
-            if resp.compass_clicked {
-                self.compass_clicked(heading);
+            if resp.compass_long_pressed {
+                self.compass_long_pressed(heading);
+            } else if resp.compass_clicked {
+                self.compass_clicked();
             } else if resp.response.clicked() && self.search.open {
                 // Recherche ouverte : toucher la carte défait la sélection
                 // (détails d'un nœud), puis referme la recherche, sans rien

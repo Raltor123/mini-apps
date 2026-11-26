@@ -173,11 +173,11 @@ Sur le téléphone :
 - la **rose des vents** (en haut à droite) suit la boussole du téléphone :
   l'aiguille rouge montre le vrai nord magnétique, le repère bleu sur son
   bord le nord du plan, et le nombre dessous est le cap vers lequel pointe
-  le haut du téléphone (ou l'appareil photo s'il est tenu droit). La toucher
-  **oriente la carte selon la boussole** (cercle bleu), en continu ; la
-  toucher encore **lâche la boussole** (la carte garde son orientation) ; une
-  troisième fois **remet le plan dans son orientation**. Tourner la carte à la
-  main lâche aussi la boussole ;
+  le haut du téléphone (ou l'appareil photo s'il est tenu droit). Un **appui long**
+  dessus **oriente la carte selon la boussole** (cercle bleu), en continu ;
+  un simple appui **remet le nord du plan en haut**, ou, si la carte suit la
+  boussole, arrête de la suivre (la carte garde son orientation). Tourner la
+  carte à la main arrête aussi le suivi ;
 - **choisir un endroit** : toucher la carte dans le vide y pose une épingle
   (toucher ailleurs la déplace, la toucher l'annule) ; toucher un nœud le
   sélectionne (le retoucher annule) ;
