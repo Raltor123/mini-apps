@@ -901,6 +901,10 @@ impl PhoneApp {
             }
             if resp.compass_clicked {
                 self.compass_clicked(heading);
+            } else if resp.response.clicked() && self.search.open {
+                // Recherche ouverte : toucher la carte la referme, sans rien
+                // poser ni sélectionner.
+                self.search.open = false;
             } else if resp.response.clicked() {
                 let tap = resp.response.interact_pointer_pos();
                 let on_pin =
@@ -977,8 +981,7 @@ impl PhoneApp {
                 self.ask_text("angle", tr!("Corridor direction (°)", "Direction du couloir (°)"), "", true, false)
             }
             SearchAction::Goto(pos, item) => {
-                let zoom = self.view.zoom;
-                self.view.look_at(pos, zoom);
+                self.view.fly_to(pos);
                 self.selected = item;
                 self.pin = None;
             }
