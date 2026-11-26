@@ -254,6 +254,18 @@ impl SearchState {
             self.sketch(ui, side, heading);
             ui.vertical(|ui| {
                 let w = vec2(ui.available_width(), 36.0);
+                // Valider le nombre de couloirs du carrefour courant.
+                let current = self.current;
+                if let Some(o) = self.observations.get_mut(current)
+                    && !o.bearings.is_empty()
+                {
+                    let label = tr!("All corridors are here", "Tous les couloirs sont là");
+                    if ui.add(egui::Button::new(label).selected(o.complete).min_size(w)).clicked() {
+                        o.complete = !o.complete;
+                        self.dirty = true;
+                    }
+                }
+                let complete = self.observations.get(current).is_some_and(|o| o.complete);
                 let arrival = self.observations.get(self.current).and_then(|o| o.arrival);
                 match self.selected_ray {
                     // Le couloir d'arrivée : on peut revenir en arrière.
@@ -270,6 +282,8 @@ impl SearchState {
                             self.remove_ray(r);
                         }
                     }
+                    // Carrefour validé : plus rien à ajouter.
+                    None if complete => {}
                     None => {
                         if let Some(h) = heading {
                             let label = trf!("+ heading {:.0}°", "+ cap {:.0}°", h.deg);
@@ -293,17 +307,6 @@ impl SearchState {
                                 }
                             });
                         }
-                    }
-                }
-                // Valider le nombre de couloirs du carrefour courant.
-                let current = self.current;
-                if let Some(o) = self.observations.get_mut(current)
-                    && !o.bearings.is_empty()
-                {
-                    let label = tr!("All corridors are here", "Tous les couloirs sont là");
-                    if ui.add(egui::Button::selectable(o.complete, label).min_size(w)).clicked() {
-                        o.complete = !o.complete;
-                        self.dirty = true;
                     }
                 }
                 if self.is_active() && ui.add(egui::Button::new(tr!("Start over", "Effacer")).min_size(w)).clicked() {

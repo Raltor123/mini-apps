@@ -981,13 +981,14 @@ impl PhoneApp {
             } else if resp.compass_clicked {
                 self.compass_clicked();
             } else if resp.response.clicked() && self.search.open {
-                // Recherche ouverte : toucher la carte défait la sélection
-                // (détails d'un nœud), puis referme la recherche, sans rien
-                // poser ni sélectionner.
-                if self.selected.is_some() {
-                    self.selected = None;
-                } else {
-                    self.search.open = false;
+                // Recherche ouverte : toucher un élément le sélectionne (le
+                // retoucher annule) ; toucher le vide défait la sélection,
+                // puis referme la recherche. Pas d'épingle.
+                match resp.hovered {
+                    Some(item) if self.selected == Some(item) => self.selected = None,
+                    Some(item) => self.selected = Some(item),
+                    None if self.selected.is_some() => self.selected = None,
+                    None => self.search.open = false,
                 }
             } else if resp.response.clicked() {
                 let tap = resp.response.interact_pointer_pos();
