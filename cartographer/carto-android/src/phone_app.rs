@@ -124,8 +124,9 @@ pub struct PhoneApp {
     show_background: bool,
     /// Message bref affiché en bas de la carte.
     toast: Option<(String, Instant)>,
-    /// Bouton « + » touché : le prochain toucher sur la carte place une note.
-    placing_note: bool,
+    /// Endroit choisi sur la carte (toucher dans le vide) : le « + » y pose
+    /// une note. Toucher ailleurs le déplace, le toucher l'annule.
+    pin: Option<[f32; 2]>,
     /// Demande de suppression de la note en attente de confirmation.
     confirm_delete: bool,
     photos: PhotoCache,
@@ -175,7 +176,7 @@ impl PhoneApp {
             // 2 fils de décodage, 96 tuiles (~96 Mo) en mémoire graphique.
             map: MapLayer::new(2, 96),
             show_background: true,
-            placing_note: false,
+            pin: None,
             confirm_delete: false,
             search: SearchState::default(),
             pending_native: 0,
@@ -324,9 +325,11 @@ impl PhoneApp {
 
     // --- Notes de terrain ---------------------------------------------------
 
-    fn add_note(&mut self, pos: [f32; 2]) {
+    /// Nouvelle note : rattachée au nœud `node`, ou posée en `pos`.
+    fn add_note(&mut self, pos: [f32; 2], node: Option<NodeId>) {
         let Some(o) = self.opened.as_mut() else { return };
-        let id = o.notes.add(pos, None, now_secs());
+        let id = o.notes.add(pos, node, now_secs());
+        self.pin = None;
         if let Err(e) = o.save_notes() {
             self.toast(&e);
         }
@@ -351,6 +354,9 @@ impl PhoneApp {
             self.screen = Screen::Map;
             return;
         };
+        if let Some(node) = note.node {
+            ui.weak(trf!("On: {}", "Sur : {}", node_name(&o.plan, node)));
+        }
         ui.add_space(8.0);
 
         // Texte.
@@ -683,7 +689,7 @@ impl PhoneApp {
         match self.screen {
             Screen::Photo(id, _) => self.screen = Screen::Note(id),
             Screen::Note(_) | Screen::Settings | Screen::Search => self.screen = Screen::Map,
-            Screen::Map if self.placing_note => self.placing_note = false,
+            Screen::Map if self.pin.is_some() => self.pin = None,
             Screen::Map if self.selected.is_some() => self.selected = None,
             Screen::Map => match &self.platform.leave {
                 Some(leave) => leave(),
@@ -716,6 +722,19 @@ impl PhoneApp {
                         carto_ui::passage::swatch(ui, kind);
                         ui.label(format!("{bearing:>4.0}°   {to}"));
                     });
+                }
+                // Notes de terrain rattachées au nœud.
+                for note in o.notes.for_node(id) {
+                    let first_line = note.text.lines().next().unwrap_or("").to_owned();
+                    let label = match (first_line.is_empty(), note.photos.len()) {
+                        (true, 0) => tr!("Note", "Note").to_owned(),
+                        (true, n) => trf!("Note ({n} photos)", "Note ({n} photos)"),
+                        (false, 0) => first_line,
+                        (false, n) => format!("{first_line} ({n})"),
+                    };
+                    if ui.add(egui::Button::new(label).min_size(egui::vec2(ui.available_width(), 36.0))).clicked() {
+                        open_note = Some(note.id);
+                    }
                 }
             }
             Some(Item::Note(id)) => {
@@ -822,6 +841,7 @@ impl PhoneApp {
         self.map.sync(ctx, image_path.as_deref());
         let has_map = !matches!(self.map.status(), LayerStatus::Empty | LayerStatus::NeedsTiles);
         let marks = if self.search.is_active() { self.search.marks() } else { vec![] };
+        let badges: Vec<NodeId> = opened.notes.notes.iter().filter_map(|n| n.node).collect();
         let mut new_note = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             let resp = PlanView::new(&opened.display, &mut self.view)
@@ -830,6 +850,8 @@ impl PhoneApp {
                 .device_heading(heading.map(|h| h.deg))
                 .compass_active(self.follow_compass)
                 .marks(&marks)
+                .badges(&badges)
+                .pin(self.pin)
                 .map(self.show_background.then_some(&mut self.map))
                 .show(ui);
             // Boutons posés sur la carte : ils prennent le toucher avant elle.
@@ -844,12 +866,18 @@ impl PhoneApp {
                     });
                 }
             }
-            let plus =
-                egui::Rect::from_center_size(resp.rect.right_bottom() - egui::vec2(48.0, 48.0), egui::vec2(60.0, 60.0));
-            if round_plus_button(ui, plus, self.placing_note).clicked() {
-                self.placing_note = !self.placing_note;
-                if self.placing_note {
-                    self.selected = None;
+            // « + » : seulement quand un endroit (épingle) ou un nœud est choisi.
+            let target_node = match self.selected {
+                Some(Item::Node(id)) => Some(id),
+                _ => None,
+            };
+            if let Some(pos) = self.pin.or(target_node.and_then(|id| opened.display.node(id)).map(|n| n.pos)) {
+                let plus = egui::Rect::from_center_size(
+                    resp.rect.right_bottom() - egui::vec2(48.0, 48.0),
+                    egui::vec2(60.0, 60.0),
+                );
+                if round_plus_button(ui, plus, true).clicked() {
+                    new_note = Some((pos, if self.pin.is_some() { None } else { target_node }));
                 }
             }
 
@@ -859,23 +887,29 @@ impl PhoneApp {
             if resp.compass_clicked {
                 self.compass_clicked(heading);
             } else if resp.response.clicked() {
-                if self.placing_note {
-                    new_note = resp.pointer_plan;
-                    self.placing_note = false;
-                } else {
-                    self.selected = resp.hovered;
+                let tap = resp.response.interact_pointer_pos();
+                let on_pin =
+                    self.pin.zip(tap).is_some_and(|(p, t)| self.view.to_screen(resp.rect, p).distance(t) < 32.0);
+                match resp.hovered {
+                    // Toucher l'épingle l'annule.
+                    _ if on_pin => self.pin = None,
+                    // Toucher l'élément déjà choisi annule le choix.
+                    Some(item) if self.selected == Some(item) => self.selected = None,
+                    Some(item) => {
+                        self.selected = Some(item);
+                        self.pin = None;
+                    }
+                    // Dans le vide : l'épingle va là.
+                    None => {
+                        self.selected = None;
+                        self.pin = resp.pointer_plan;
+                    }
                 }
-            } else if resp.response.long_touched() {
-                // Appui long : une note à cet endroit.
-                new_note = resp.pointer_plan;
             }
 
             // Message : placement d'une note, message bref, ou conseil de calibration.
             let poor = heading.and_then(|h| h.accuracy_deg).is_some_and(|a| a > POOR_ACCURACY_DEG);
             let text = match &self.toast {
-                _ if self.placing_note => {
-                    Some(tr!("Tap the map where the note goes", "Touchez la carte à l'endroit de la note").to_owned())
-                }
                 Some((t, at)) if at.elapsed() < TOAST_FOR => Some(t.clone()),
                 _ if poor => Some(
                     tr!(
@@ -903,8 +937,8 @@ impl PhoneApp {
         if self.opened.is_none() {
             self.opened = Some(opened);
         }
-        if let Some(pos) = new_note {
-            self.add_note(pos);
+        if let Some((pos, node)) = new_note {
+            self.add_note(pos, node);
         }
         if let Some(id) = open_note {
             self.screen = Screen::Note(id);
