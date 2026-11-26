@@ -45,7 +45,7 @@ pub struct Candidate {
     /// Tous les nœuds traversés, du premier carrefour au dernier (coudes
     /// compris) : le chemin parcouru, à surligner.
     pub path: Vec<NodeId>,
-    /// Coût total (degrés d'écart cumulés et pénalités) : plus bas = mieux.
+    /// Coût total (degrés d'écart cumulés) : plus bas = mieux.
     pub cost: f32,
     /// Écart angulaire moyen entre angles observés et sorties du plan.
     pub mean_error_deg: f32,
@@ -67,8 +67,6 @@ impl Candidate {
 pub const MAX_ANGLE_ERROR_DEG: f32 = 30.0;
 /// ... et si l'écart moyen ne dépasse pas celui-ci.
 pub const MAX_MEAN_ERROR_DEG: f32 = 18.0;
-/// Coût d'une sortie du plan non signalée (couloir peu visible, oublié...).
-const MISSING_EXIT_COST: f32 = 10.0;
 /// Nombre de séquences gardées d'une observation à la suivante.
 const BEAM: usize = 400;
 /// Au-delà de ce nombre de sorties, l'affectation exacte coûte trop : on
@@ -152,7 +150,7 @@ fn assign(observed: &[f32], exits: &[f32], offset: f32) -> Option<(f32, Vec<usiz
 
 /// Résultat de la comparaison d'un nœud à une observation.
 struct Match {
-    /// Écarts et pénalités : plus bas = mieux.
+    /// Écarts cumulés : plus bas = mieux.
     cost: f32,
     /// Somme des écarts d'angle (angles relevés seulement).
     error_sum: f32,
@@ -162,11 +160,16 @@ struct Match {
     assignment: Vec<usize>,
 }
 
-/// Compare un nœud (caps de ses sorties) à une observation.
+/// Compare un nœud (caps de ses sorties) à une observation. Le nœud doit
+/// avoir exactement autant de sorties que de couloirs relevés (couloir
+/// d'arrivée compris) : un carrefour à trois couloirs n'est pas un coude.
 ///
 /// `arrival` : (angle observé, sortie) imposés — le couloir d'arrivée est
 /// forcément le passage emprunté ; il ne compte pas dans l'écart.
 fn match_node(observed: &[f32], exit_bearings: &[f32], mode: Mode, arrival: Option<(usize, usize)>) -> Option<Match> {
+    if observed.len() != exit_bearings.len() {
+        return None;
+    }
     let (offset, assignment) = match arrival {
         Some((ao, ae)) => {
             if ao >= observed.len() || ae >= exit_bearings.len() {
@@ -209,8 +212,7 @@ fn match_node(observed: &[f32], exit_bearings: &[f32], mode: Mode, arrival: Opti
         .collect();
     let error_sum: f32 = errors.iter().sum();
     let max_error = errors.iter().copied().fold(0.0, f32::max);
-    let missing = (exit_bearings.len() - observed.len()) as f32 * MISSING_EXIT_COST;
-    Some(Match { cost: error_sum + missing, error_sum, max_error, assignment })
+    Some(Match { cost: error_sum, error_sum, max_error, assignment })
 }
 
 /// Une séquence en cours d'évaluation.
@@ -534,10 +536,10 @@ mod tests {
     fn corridors_of_the_match_are_reported() {
         let plan = Plan::sample();
         let carrefour = node(&plan, "Carrefour");
-        let found = search(&plan, &[obs(&[72.0, 158.0], None)], Mode::Absolute, 1);
+        let found = search(&plan, &[obs(&[72.0, 158.0, 250.0], None)], Mode::Absolute, 1);
         assert_eq!(found[0].here(), carrefour);
-        // Deux couloirs relevés : les deux passages correspondants.
-        assert_eq!(found[0].corridors.len(), 2);
+        // Trois couloirs relevés : les trois passages correspondants.
+        assert_eq!(found[0].corridors.len(), 3);
         for (a, b) in &found[0].corridors {
             assert!(*a == carrefour || *b == carrefour);
         }
@@ -573,6 +575,20 @@ mod tests {
         // Le couloir de l'entrée et les trois du carrefour.
         assert!(found[0].corridors.iter().any(|(a, b)| *a == entree || *b == entree));
         assert_eq!(found[0].corridors.len(), 4);
+    }
+
+    #[test]
+    fn number_of_corridors_must_match() {
+        let plan = Plan::sample();
+        // Une seule direction : seuls les culs-de-sac (une sortie) comptent,
+        // pas le carrefour, même si l'un de ses couloirs a ce cap.
+        let found = search(&plan, &[obs(&[70.0], None)], Mode::Absolute, 5);
+        assert!(found.iter().all(|c| plan.exits(c.here()).len() == 1), "{found:?}");
+        assert!(found.iter().all(|c| c.here() != node(&plan, "Carrefour")));
+        // Deux directions qui collent à deux couloirs du carrefour : pas lui
+        // non plus (il en a trois).
+        let found = search(&plan, &[obs(&[70.0, 160.0], None)], Mode::Absolute, 5);
+        assert!(found.iter().all(|c| c.here() != node(&plan, "Carrefour")));
     }
 
     #[test]
