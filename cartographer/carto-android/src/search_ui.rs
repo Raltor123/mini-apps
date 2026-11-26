@@ -19,8 +19,6 @@ use crate::heading::Heading;
 const RESULTS: usize = 5;
 /// Un toucher à moins de cet angle d'un couloir le désigne.
 const RAY_PICK_DEG: f32 = 14.0;
-/// Les directions dessinées sont arrondies à ce pas.
-const RAY_STEP_DEG: f32 = 5.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -55,7 +53,8 @@ pub struct SearchState {
     /// Couloir désigné dans le schéma (indice dans le carrefour courant).
     selected_ray: Option<usize>,
     dirty: bool,
-    hint: Option<String>,
+    /// Angle à ajouter sans boîte de saisie Android (aperçu sur ordinateur).
+    manual_angle: f32,
 }
 
 impl Default for SearchState {
@@ -71,7 +70,7 @@ impl Default for SearchState {
             chosen: 0,
             selected_ray: None,
             dirty: false,
-            hint: None,
+            manual_angle: 0.0,
         }
     }
 }
@@ -99,7 +98,6 @@ impl SearchState {
         self.observations = vec![Observation::default()];
         self.results.clear();
         self.selected_ray = None;
-        self.hint = None;
         self.chosen = 0;
     }
 
@@ -107,7 +105,6 @@ impl SearchState {
         if let Some(last) = self.observations.last_mut() {
             last.bearings.push(geom::normalize_deg(deg));
             self.dirty = true;
-            self.hint = None;
         }
     }
 
@@ -238,27 +235,25 @@ impl SearchState {
             });
         });
 
-        // Schéma du carrefour courant, à gauche ; commandes à droite.
+        // Schéma à gauche ; commandes à droite.
         ui.horizontal(|ui| {
             let side = (ui.available_width() * 0.5).min(220.0);
             self.sketch(ui, side, heading);
             ui.vertical(|ui| {
                 let w = vec2(ui.available_width(), 36.0);
+                let arrival = self.observations.last().and_then(|o| o.arrival);
                 match self.selected_ray {
-                    Some(r) => {
-                        let taken = self.observations.last().is_some_and(|o| o.taken == Some(r));
-                        let label = if taken {
-                            tr!("Not taken", "Pas pris")
-                        } else {
-                            tr!("I take this one", "Je prends celui-ci")
-                        };
-                        if ui.add(egui::Button::new(label).min_size(w)).clicked() {
-                            if let Some(o) = self.observations.last_mut() {
-                                o.taken = if taken { None } else { Some(r) };
-                            }
-                            self.selected_ray = None;
+                    // Le couloir d'arrivée : on peut revenir en arrière.
+                    Some(r) if arrival == Some(r) => {
+                        if ui.add(egui::Button::new(tr!("Go back", "Revenir")).min_size(w)).clicked() {
+                            self.go_back();
                         }
-                        if ui.add(egui::Button::new(tr!("Remove", "Retirer")).min_size(w)).clicked() {
+                    }
+                    Some(r) => {
+                        if ui.add(egui::Button::new(tr!("Go there", "Y aller")).min_size(w)).clicked() {
+                            self.go_along(r);
+                        }
+                        if ui.add(egui::Button::new(tr!("Delete", "Supprimer")).min_size(w)).clicked() {
                             self.remove_ray(r);
                         }
                     }
@@ -270,38 +265,37 @@ impl SearchState {
                             }
                             ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
                         }
-                        if native && ui.add(egui::Button::new(tr!("Enter…", "Saisir…")).min_size(w)).clicked() {
-                            action = SearchAction::AskAngle;
+                        if native {
+                            if ui
+                                .add(egui::Button::new(tr!("Enter an angle…", "Saisir un angle…")).min_size(w))
+                                .clicked()
+                            {
+                                action = SearchAction::AskAngle;
+                            }
+                        } else {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::DragValue::new(&mut self.manual_angle).range(0.0..=359.0).suffix("°"));
+                                if ui.button(tr!("Add", "Ajouter")).clicked() {
+                                    self.add_bearing(self.manual_angle);
+                                }
+                            });
                         }
                     }
-                }
-                let has = self.observations.last().is_some_and(|o| !o.bearings.is_empty());
-                if has && ui.add(egui::Button::new(tr!("Next crossing", "Carrefour suivant")).min_size(w)).clicked() {
-                    self.next_crossing();
-                }
-                if self.observations.len() > 1
-                    && ui.add(egui::Button::new(tr!("Previous", "Précédent")).min_size(w)).clicked()
-                {
-                    self.observations.pop();
-                    self.selected_ray = None;
-                    self.dirty = true;
                 }
                 if self.is_active() && ui.add(egui::Button::new(tr!("Start over", "Effacer")).min_size(w)).clicked() {
                     self.clear_graph();
                 }
             });
         });
-        let hint = self.hint.clone().or_else(|| {
-            (!self.is_active()).then(|| {
+        if self.selected_ray.is_none() {
+            ui.weak(if self.is_active() {
+                tr!("Tap a corridor to go there or delete it.", "Touchez un couloir pour y aller ou le supprimer.")
+            } else {
                 tr!(
-                    "Tap the sketch in the direction of each corridor (north is up).",
-                    "Touchez le schéma dans la direction de chaque couloir (nord en haut)."
+                    "Add each corridor: aim with the phone (+ heading) or enter the angle read on a compass.",
+                    "Ajoutez chaque couloir : visez avec le téléphone (+ cap) ou saisissez l'angle lu sur une boussole."
                 )
-                .to_owned()
-            })
-        });
-        if let Some(h) = hint {
-            ui.weak(h);
+            });
         }
 
         // Résultats : on choisit celui dont le chemin est surligné.
@@ -333,131 +327,149 @@ impl SearchState {
     fn remove_ray(&mut self, r: usize) {
         if let Some(o) = self.observations.last_mut()
             && r < o.bearings.len()
+            && o.arrival != Some(r)
         {
             o.bearings.remove(r);
-            o.taken = match o.taken {
-                Some(t) if t == r => None,
+            let shift = |i: Option<usize>| match i {
                 Some(t) if t > r => Some(t - 1),
                 t => t,
             };
+            o.taken = shift(o.taken.filter(|t| *t != r));
+            o.arrival = shift(o.arrival);
         }
         self.selected_ray = None;
         self.dirty = true;
     }
 
-    fn next_crossing(&mut self) {
-        if self.observations.last().is_some_and(|o| o.taken.is_some()) {
-            self.observations.push(Observation::default());
-            self.selected_ray = None;
-            self.hint = Some(
-                tr!(
-                    "Now draw the corridors of the next crossing.",
-                    "Dessinez maintenant les couloirs du carrefour suivant."
-                )
-                .to_owned(),
-            );
-        } else {
-            self.hint = Some(
-                tr!(
-                    "First tap the corridor you take, then “I take this one”.",
-                    "Touchez d'abord le couloir que vous prenez, puis « Je prends celui-ci »."
-                )
-                .to_owned(),
-            );
-        }
+    /// Prendre le couloir `r` : on arrive au carrefour suivant, qui a déjà
+    /// un couloir, celui par lequel on arrive (dans l'autre sens).
+    pub fn go_along(&mut self, r: usize) {
+        let Some(o) = self.observations.last_mut() else { return };
+        let Some(&b) = o.bearings.get(r) else { return };
+        o.taken = Some(r);
+        self.observations.push(Observation {
+            bearings: vec![geom::normalize_deg(b + 180.0)],
+            taken: None,
+            arrival: Some(0),
+        });
+        self.selected_ray = None;
+        self.dirty = true;
     }
 
-    /// Le schéma : le carrefour au centre, un rayon par couloir (nord en
-    /// haut), le couloir d'arrivée en pointillés. Toucher une direction
-    /// ajoute un couloir ; toucher un couloir le désigne.
+    /// Retour au carrefour précédent.
+    fn go_back(&mut self) {
+        if self.observations.len() > 1 {
+            self.observations.pop();
+            if let Some(o) = self.observations.last_mut() {
+                o.taken = None;
+            }
+        }
+        self.selected_ray = None;
+        self.dirty = true;
+    }
+
+    /// Le schéma : tous les carrefours décrits, reliés par les couloirs
+    /// pris, le courant au centre (le centre glisse quand on avance). Nord en
+    /// haut. Toucher un couloir du carrefour courant le désigne.
     fn sketch(&mut self, ui: &mut egui::Ui, side: f32, heading: Option<Heading>) {
         let (rect, resp) = ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
         let painter = ui.painter_at(rect);
         let v = ui.visuals();
         painter.rect_filled(rect, 8.0, v.extreme_bg_color);
-        let c = rect.center();
-        let r = side * 0.40;
+        // Couloirs courts, liaison un peu plus longue : le carrefour
+        // précédent reste visible au bord du schéma.
+        let r = side * 0.30;
+        let link = r * 1.4;
         let dir = |deg: f32| {
             let a = deg.to_radians();
             vec2(a.sin(), -a.cos())
         };
+
+        // Position de chaque carrefour dans le schéma (le premier en 0).
+        let mut spots = vec![Pos2::ZERO];
+        for o in &self.observations[..self.observations.len() - 1] {
+            let last = *spots.last().unwrap();
+            let step = o.taken.and_then(|t| o.bearings.get(t)).map_or(egui::Vec2::ZERO, |b| dir(*b) * link);
+            spots.push(last + step);
+        }
+        // Le courant au centre, avec un glissement animé.
+        let here = *spots.last().unwrap();
+        let id = egui::Id::unique("sketch_center");
+        let ctx = ui.ctx().clone();
+        let cx = ctx.animate_value_with_time(id.with("x"), here.x, 0.3);
+        let cy = ctx.animate_value_with_time(id.with("y"), here.y, 0.3);
+        let to_screen = |p: Pos2| rect.center() + (p - Pos2::new(cx, cy));
+
         painter.text(
-            c + vec2(0.0, -side * 0.48),
+            rect.center_top() + vec2(0.0, 4.0),
             egui::Align2::CENTER_TOP,
             "N",
             egui::FontId::proportional(12.0),
             v.weak_text_color(),
         );
-
-        // Cap actuel du téléphone : trait fin rouge.
-        if let Some(h) = heading {
-            painter.line_segment([c, c + dir(h.deg) * r * 1.05], Stroke::new(1.0, Color32::from_rgb(220, 60, 50)));
-        }
-        // Couloir d'arrivée (celui pris au carrefour précédent, vu d'ici).
-        let n = self.observations.len();
-        if n > 1 {
-            let prev = &self.observations[n - 2];
-            if let Some(b) = prev.taken.and_then(|t| prev.bearings.get(t)) {
-                let back = dir(b + 180.0);
-                let pts: Vec<Pos2> = (0..8).map(|i| c + back * (r * i as f32 / 8.0)).collect();
-                for pair in pts.chunks(2) {
-                    if let [a, b] = pair {
-                        painter.line_segment([*a, *b], Stroke::new(3.0, v.weak_text_color()));
-                    }
+        let path_color = Color32::from_rgb(200, 40, 140);
+        let accent = v.selection.stroke.color;
+        let current = self.observations.len() - 1;
+        for (k, o) in self.observations.iter().enumerate() {
+            let c = to_screen(spots[k]);
+            let is_current = k == current;
+            for (i, b) in o.bearings.iter().enumerate() {
+                let walked = o.taken == Some(i) || o.arrival == Some(i);
+                let selected = is_current && self.selected_ray == Some(i);
+                let (color, width) = if selected {
+                    (accent, 5.0)
+                } else if walked {
+                    (path_color, 4.0)
+                } else if is_current {
+                    (v.strong_text_color(), 3.0)
+                } else {
+                    (v.weak_text_color(), 2.0)
+                };
+                // Le couloir pris rejoint le carrefour suivant.
+                let len = if o.taken == Some(i) { link } else { r };
+                painter.line_segment([c, c + dir(*b) * len], Stroke::new(width, color));
+                if is_current {
+                    painter.text(
+                        c + dir(*b) * (r + 10.0),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{b:.0}°"),
+                        egui::FontId::proportional(11.0),
+                        color,
+                    );
                 }
             }
+            let dot = if is_current { v.strong_text_color() } else { v.weak_text_color() };
+            painter.circle(c, if is_current { 6.0 } else { 4.0 }, dot, Stroke::NONE);
         }
-        let accent = v.selection.stroke.color;
-        let path_color = Color32::from_rgb(200, 40, 140);
-        if let Some(o) = self.observations.last() {
-            for (i, b) in o.bearings.iter().enumerate() {
-                let taken = o.taken == Some(i);
-                let selected = self.selected_ray == Some(i);
-                let color = if selected {
-                    accent
-                } else if taken {
-                    path_color
-                } else {
-                    v.strong_text_color()
-                };
-                let end = c + dir(*b) * r;
-                painter.line_segment([c, end], Stroke::new(if taken || selected { 5.0 } else { 3.0 }, color));
-                painter.text(
-                    c + dir(*b) * (r + 10.0),
-                    egui::Align2::CENTER_CENTER,
-                    format!("{b:.0}°"),
-                    egui::FontId::proportional(11.0),
-                    color,
-                );
-            }
+        // Cap actuel du téléphone : trait fin rouge depuis le carrefour courant.
+        if let Some(h) = heading {
+            let c = to_screen(here);
+            painter.line_segment([c, c + dir(h.deg) * r * 1.05], Stroke::new(1.0, Color32::from_rgb(220, 60, 50)));
         }
-        painter.circle(c, 6.0, v.strong_text_color(), Stroke::NONE);
+        if spots.len() > 1 || (cx, cy) != (here.x, here.y) {
+            ui.ctx().request_repaint();
+        }
 
+        // Toucher : le couloir le plus proche du carrefour courant (rien
+        // n'est ajouté en touchant le vide).
         if resp.clicked()
             && let Some(p) = resp.interact_pointer_pos()
         {
-            let d = p - c;
-            if d.length() > 12.0 {
-                let deg = geom::normalize_deg(d.x.atan2(-d.y).to_degrees());
-                let near = self.observations.last().and_then(|o| {
-                    o.bearings
-                        .iter()
-                        .enumerate()
-                        .map(|(i, b)| (i, geom::delta_deg(*b, deg).abs()))
-                        .filter(|(_, e)| *e <= RAY_PICK_DEG)
-                        .min_by(|a, b| a.1.total_cmp(&b.1))
-                        .map(|(i, _)| i)
-                });
-                match near {
-                    Some(i) => self.selected_ray = if self.selected_ray == Some(i) { None } else { Some(i) },
-                    None => {
-                        self.add_bearing((deg / RAY_STEP_DEG).round() * RAY_STEP_DEG);
-                        self.selected_ray = None;
-                    }
-                }
-            } else {
-                self.selected_ray = None;
-            }
+            let d = p - to_screen(here);
+            let deg = geom::normalize_deg(d.x.atan2(-d.y).to_degrees());
+            let near = self.observations.last().and_then(|o| {
+                o.bearings
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| (i, geom::delta_deg(*b, deg).abs()))
+                    .filter(|(_, e)| *e <= RAY_PICK_DEG)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(i, _)| i)
+            });
+            self.selected_ray = match near {
+                Some(i) if d.length() > 10.0 && self.selected_ray != Some(i) => Some(i),
+                _ => None,
+            };
         }
     }
 }

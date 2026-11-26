@@ -623,16 +623,16 @@ impl PhoneApp {
     }
 
     /// Aperçu : ouvre la recherche avec ces angles déjà relevés (un
-    /// carrefour par liste ; le couloir pris est le premier de chaque liste).
+    /// carrefour par liste, sans le couloir d'arrivée, ajouté tout seul ; on
+    /// prend le premier couloir relevé de chaque carrefour).
     #[doc(hidden)]
     pub fn demo_search(&mut self, crossings: &[Vec<f32>]) {
         self.scan();
         for (i, angles) in crossings.iter().enumerate() {
             if i > 0 {
-                if let Some(o) = self.search.observations.last_mut() {
-                    o.taken = Some(0);
-                }
-                self.search.observations.push(Default::default());
+                // On prend le premier couloir du carrefour précédent.
+                let first = if i == 1 { 0 } else { 1 };
+                self.search.go_along(first);
             }
             for a in angles {
                 self.search.add_bearing(*a);

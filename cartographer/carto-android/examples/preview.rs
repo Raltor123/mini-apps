@@ -7,7 +7,7 @@
 //! Boussole simulée : ← / → tournent le « téléphone » de 5° (Maj : 30°).
 //! Variables d'environnement : `PREVIEW_HEADING` (cap de départ, en degrés),
 //! `PREVIEW_FOLLOW=1` (démarrer avec la carte orientée selon la boussole),
-//! `PREVIEW_SEARCH="340/70,160,250"` (recherche : carrefours séparés par `/`).
+//! `PREVIEW_SEARCH="340/70,250"` (recherche : carrefours séparés par `/`).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -81,7 +81,7 @@ fn main() -> eframe::Result {
             if let Some(t) = env("PREVIEW_NOTE_MAP") {
                 app.demo_note(&t, false);
             }
-            // PREVIEW_SEARCH="340/70,160,250" : recherche, carrefours séparés par « / ».
+            // PREVIEW_SEARCH="340/70,250" : recherche, carrefours séparés par « / ».
             if let Some(v) = env("PREVIEW_SEARCH") {
                 let crossings: Vec<Vec<f32>> =
                     v.split('/').map(|c| c.split(',').filter_map(|a| a.trim().parse().ok()).collect()).collect();
