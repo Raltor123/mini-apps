@@ -5,6 +5,16 @@
 use carto_core::{Area, NodeId, NoteId, Plan};
 use egui::{Align2, Color32, FontId, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
 
+/// Passages à surligner (ex. un résultat de recherche) : un chemin de nœuds
+/// successifs et des passages isolés.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Highlight {
+    pub path: Vec<NodeId>,
+    pub corridors: Vec<(NodeId, NodeId)>,
+    /// Bien visible (sinon, pâle).
+    pub strong: bool,
+}
+
 /// Un élément du plan désignable à l'écran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -172,7 +182,7 @@ pub struct PlanView<'a> {
     device_heading: Option<f32>,
     compass_active: bool,
     marks: &'a [(NodeId, String)],
-    path: &'a [NodeId],
+    highlights: &'a [Highlight],
     badges: &'a [NodeId],
     pin: Option<[f32; 2]>,
     map: Option<&'a mut crate::MapLayer>,
@@ -203,7 +213,7 @@ impl<'a> PlanView<'a> {
             device_heading: None,
             compass_active: false,
             marks: &[],
-            path: &[],
+            highlights: &[],
             badges: &[],
             pin: None,
             map: None,
@@ -257,9 +267,9 @@ impl<'a> PlanView<'a> {
         self
     }
 
-    /// Chemin à surligner (nœuds successifs, ex. trajet d'une recherche).
-    pub fn path(mut self, nodes: &'a [NodeId]) -> Self {
-        self.path = nodes;
+    /// Passages à surligner (ex. résultats d'une recherche).
+    pub fn highlights(mut self, highlights: &'a [Highlight]) -> Self {
+        self.highlights = highlights;
         self
     }
 
@@ -363,15 +373,19 @@ impl<'a> PlanView<'a> {
             draw_area(&painter, area, n.pos, view.zoom, &screen, style.room_fill, stroke);
         }
 
-        // Chemin surligné, sous les passages.
-        let path_color = Color32::from_rgba_unmultiplied(200, 40, 140, 110);
-        for w in self.path.windows(2) {
-            let ends = match plan.edge(w[0], w[1]) {
-                Some(e) => plan.end_pos(e, w[0]).zip(plan.end_pos(e, w[1])),
-                None => plan.node(w[0]).map(|n| n.pos).zip(plan.node(w[1]).map(|n| n.pos)),
-            };
-            if let Some((a, b)) = ends {
-                painter.line_segment([screen(a), screen(b)], Stroke::new(style.edge_width * 4.0, path_color));
+        // Surlignages, sous les passages : les pâles d'abord.
+        let ends = |a: NodeId, b: NodeId| match plan.edge(a, b) {
+            Some(e) => plan.end_pos(e, a).zip(plan.end_pos(e, b)),
+            None => plan.node(a).map(|n| n.pos).zip(plan.node(b).map(|n| n.pos)),
+        };
+        for h in self.highlights.iter().filter(|h| !h.strong).chain(self.highlights.iter().filter(|h| h.strong)) {
+            let (alpha, width) = if h.strong { (130, 4.5) } else { (55, 3.0) };
+            let stroke = Stroke::new(style.edge_width * width, Color32::from_rgba_unmultiplied(200, 40, 140, alpha));
+            let segments = h.path.windows(2).map(|w| (w[0], w[1])).chain(h.corridors.iter().copied());
+            for (a, b) in segments {
+                if let Some((pa, pb)) = ends(a, b) {
+                    painter.line_segment([screen(pa), screen(pb)], stroke);
+                }
             }
         }
 

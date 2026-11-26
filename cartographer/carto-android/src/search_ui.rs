@@ -10,7 +10,7 @@
 use carto_core::search::{self, Candidate, Mode, Observation};
 use carto_core::text_search::{self, Hit, Target};
 use carto_core::{NodeId, Plan, geom};
-use carto_ui::{Item, tr, trf};
+use carto_ui::{Highlight, Item, tr, trf};
 use eframe::egui::{self, Color32, Pos2, Stroke, vec2};
 
 use crate::heading::Heading;
@@ -138,12 +138,17 @@ impl SearchState {
         self.results.iter().enumerate().map(|(i, c)| (c.here(), format!("{}", i + 1))).collect()
     }
 
-    /// Chemin du résultat choisi, à surligner.
-    pub fn path(&self) -> &[NodeId] {
-        match self.results.get(self.chosen) {
-            Some(c) if self.open && self.tab == Tab::Graph => &c.path,
-            _ => &[],
+    /// Surlignages : pour chaque résultat, le chemin parcouru et les
+    /// couloirs du carrefour qui correspondent ; le résultat choisi en fort.
+    pub fn highlights(&self) -> Vec<Highlight> {
+        if !self.open || self.tab != Tab::Graph {
+            return vec![];
         }
+        self.results
+            .iter()
+            .enumerate()
+            .map(|(i, c)| Highlight { path: c.path.clone(), corridors: c.corridors.clone(), strong: i == self.chosen })
+            .collect()
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, plan: &Plan, heading: Option<Heading>, native: bool) -> SearchAction {

@@ -854,7 +854,7 @@ impl PhoneApp {
         self.map.sync(ctx, image_path.as_deref());
         let has_map = !matches!(self.map.status(), LayerStatus::Empty | LayerStatus::NeedsTiles);
         let marks = self.search.marks();
-        let path = self.search.path().to_vec();
+        let highlights = self.search.highlights();
         let badges: Vec<NodeId> = opened.notes.notes.iter().filter_map(|n| n.node).collect();
         let mut new_note = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
@@ -864,7 +864,7 @@ impl PhoneApp {
                 .device_heading(heading.map(|h| h.deg))
                 .compass_active(self.follow_compass)
                 .marks(&marks)
-                .path(&path)
+                .highlights(&highlights)
                 .badges(&badges)
                 .pin(self.pin)
                 .map(self.show_background.then_some(&mut self.map))

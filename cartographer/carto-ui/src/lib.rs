@@ -7,4 +7,4 @@ pub mod passage;
 pub mod plan_view;
 
 pub use background::{LayerStatus, MapLayer};
-pub use plan_view::{Item, PlanView, PlanViewResponse, View};
+pub use plan_view::{Highlight, Item, PlanView, PlanViewResponse, View};
