@@ -161,8 +161,9 @@ make preview         # interface du téléphone dans une fenêtre de bureau
 Sur le téléphone :
 
 - la liste en haut choisit le plan, « Recadrer » montre tout le plan,
-  l'engrenage ouvre les réglages (langue, légende des passages, dossier des
-  plans, état de la boussole) ;
+  l'engrenage ouvre les réglages : langue, animations (déplacements et
+  rotations, ou immédiats), carte affichée ou non à l'ouverture d'un plan,
+  légende des passages, dossier des plans, état de la boussole ;
 - un doigt déplace la carte, deux doigts zooment et la **tournent** (avec
   des crans : le nord s'aimante sur les huit directions, tous les 45°) ;
 - toucher un nœud (ou l'intérieur d'une salle) affiche sa description et le
