@@ -176,20 +176,31 @@ Sur le téléphone :
   remet le plan dans son orientation ; la toucher encore **oriente la carte
   selon la boussole** (cercle bleu), en continu, jusqu'à ce qu'on la tourne à
   la main ou qu'on touche de nouveau la rose ;
-- **notes de terrain** : le bouton « + » puis un toucher sur la carte (ou un
-  appui long) pose une note ; on saisit son texte au clavier Android, et on
-  y joint des **photos** (appareil photo ou galerie). Les notes sont rangées
-  à part du plan (`<plan>.cartograph.notes`, photos dans `photos/`) : un
-  nouvel envoi du plan depuis l'ordinateur ne les efface pas ;
-- **« Où suis-je ? »** (loupe en haut) : relevez la direction de chaque
-  couloir autour de vous, en visant avec le téléphone (cap de la boussole)
-  ou en saisissant l'angle. Les endroits du plan qui correspondent sont
-  classés et repérés sur la carte (pastilles numérotées). Mode « angles
-  relatifs » si la boussole n'est pas fiable : seule compte la disposition
-  des couloirs entre eux. Pour lever une ambiguïté, touchez le couloir que
-  vous prenez, puis « Carrefour suivant » et décrivez le carrefour suivant :
-  seuls restent les endroits qui expliquent toute la séquence (les simples
-  coudes du couloir sont traversés) ;
+- **choisir un endroit** : toucher la carte dans le vide y pose une épingle
+  (toucher ailleurs la déplace, la toucher l'annule) ; toucher un nœud le
+  sélectionne (le retoucher annule) ;
+- **notes de terrain** : une fois un endroit ou un nœud choisi, le bouton
+  rond « + » crée une note à l'épingle, ou **rattachée au nœud** (pastille
+  sur le nœud, notes listées dans son détail). On saisit son texte au
+  clavier Android et on y joint des **photos** (appareil photo ou galerie).
+  Les notes sont rangées à part du plan (`<plan>.cartograph.notes`, photos
+  dans `photos/`) : un nouvel envoi du plan depuis l'ordinateur ne les
+  efface pas ;
+- **recherche** (loupe en haut), dans un panneau en bas, la carte restant
+  visible :
+  - **Mot** : cherche dans les noms, descriptions et notes, sans tenir
+    compte des majuscules, accents, ponctuation ni des fautes de frappe
+    (« apero » trouve « Salle de l'apéro ») ; la carte va au premier
+    résultat, les autres sont listés ;
+  - **Graphe** : dessinez le carrefour où vous êtes en touchant le schéma
+    dans la direction de chaque couloir (nord en haut ; ou « + cap » pour
+    le cap de la boussole). Les endroits du plan qui correspondent sont
+    numérotés en direct sur la carte. Pour lever une ambiguïté, touchez le
+    couloir que vous prenez (« Je prends celui-ci »), puis « Carrefour
+    suivant » et dessinez le suivant : le chemin parcouru par le résultat
+    choisi est surligné (les simples coudes sont traversés). Mode
+    « Relatif » si la boussole n'est pas fiable : seule compte la
+    disposition des couloirs entre eux ;
 - si la boussole est imprécise, l'appli propose de décrire un 8 avec le
   téléphone. En souterrain ou près de structures métalliques, le champ
   magnétique peut être faussé : à garder en tête avant de se fier au cap ;
