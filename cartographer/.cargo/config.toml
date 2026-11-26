@@ -1,0 +1,7 @@
+# Bibliothèques Android alignées sur des pages de 16 Ko : exigé par les
+# appareils récents à pages de 16 Ko, sans effet sur les autres (dont le S21).
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]
+
+[target.x86_64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

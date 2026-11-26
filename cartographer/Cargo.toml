@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["carto-core", "carto-tiles", "carto-ui", "carto-desktop", "carto-android"]
+default-members = ["carto-core", "carto-tiles", "carto-ui", "carto-desktop", "carto-android"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+carto-core = { path = "carto-core" }
+carto-tiles = { path = "carto-tiles" }
+carto-ui = { path = "carto-ui" }
+egui = "0.37.0"
+eframe = { version = "0.37.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+strip = true

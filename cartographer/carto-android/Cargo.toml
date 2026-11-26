@@ -1,0 +1,29 @@
+[package]
+name = "carto-android"
+version.workspace = true
+edition.workspace = true
+description = "Cartographer : application Android (consultation des plans sur le terrain)"
+
+[lib]
+name = "carto_android"
+# cdylib : la bibliothèque chargée par la NativeActivity ;
+# rlib : pour l'aperçu sur ordinateur (examples/preview.rs).
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+carto-core.workspace = true
+carto-ui.workspace = true
+eframe = { workspace = true, features = ["default_fonts", "glow"] }
+log = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+jni = "0.22"
+ndk-sys = "0.6"
+eframe = { workspace = true, features = ["android-native-activity"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[dev-dependencies]
+# Aperçu de l'interface du téléphone dans une fenêtre de bureau.
+eframe = { workspace = true, features = ["default"] }

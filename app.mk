@@ -3,6 +3,7 @@
 # Chaque app définit avant l'include :
 #   NAME := nom-du-binaire        (= nom du paquet cargo et des fichiers packaging/)
 #   DOCS := README.md ...         (fichiers installés dans DOCDIR)
+#   SRC_DIRS := ...               (facultatif : dossiers des sources, `src` par défaut)
 #
 # Suit les conventions GNU (PREFIX, DESTDIR, BINDIR, DATADIR...) pour que
 # les mêmes commandes servent à l'installation perso comme à l'empaquetage.
@@ -43,7 +44,8 @@ INSTALL_DATA    ?= $(INSTALL) -m644
 
 TARGET_DIR ?= target
 BIN        := $(TARGET_DIR)/release/$(NAME)
-SOURCES    := Cargo.toml $(wildcard Cargo.lock build.rs) $(shell find src $(wildcard examples) -type f)
+SRC_DIRS   ?= src $(wildcard examples)
+SOURCES    := Cargo.toml $(wildcard Cargo.lock build.rs) $(shell find $(SRC_DIRS) -type f)
 DESKTOP_IN := packaging/$(NAME).desktop.in
 ICON       := packaging/$(NAME).svg
 

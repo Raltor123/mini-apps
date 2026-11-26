@@ -1,0 +1,129 @@
+//! Cartographer (bureau) : préparer des plans hors ligne — graphe des
+//! passages, annotations, orientation — et les envoyer au téléphone.
+
+mod app;
+mod phone;
+
+use std::env;
+use std::path::PathBuf;
+
+use carto_ui::i18n::{self, Lang};
+use eframe::egui;
+
+/// `$XDG_CONFIG_HOME/cartographer/language`.
+fn lang_file() -> Option<PathBuf> {
+    let base = env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
+    Some(base.join("cartographer").join("language"))
+}
+
+/// Langue de la locale du système (`LANGUAGE`, puis `LC_ALL`,
+/// `LC_MESSAGES`, `LANG`) ; anglais si elle n'est ni anglaise ni française.
+fn system_lang() -> Lang {
+    let var = |k: &str| env::var(k).ok().filter(|v| !v.is_empty());
+    let locale = var("LC_ALL").or_else(|| var("LC_MESSAGES")).or_else(|| var("LANG")).unwrap_or_default();
+    let languages = var("LANGUAGE").unwrap_or_default();
+    languages.split(':').chain([locale.as_str()]).find_map(Lang::parse).unwrap_or(Lang::En)
+}
+
+/// `cartographer --tile carte.png` : découpe une image en tuiles
+/// (`carte.png.cartotiles`) sans ouvrir de fenêtre.
+fn tile_cli(image: Option<PathBuf>) -> i32 {
+    let Some(image) = image else {
+        eprintln!("usage: cartographer --tile <image>");
+        return 2;
+    };
+    let dst = carto_tiles::tiles_path_for(&image);
+    let start = std::time::Instant::now();
+    let last = std::cell::Cell::new(-1i32);
+    let progress = |p: f32| {
+        let pct = (p * 100.0) as i32;
+        if pct / 10 != last.get() / 10 {
+            eprintln!("{pct:>3} %");
+            last.set(pct);
+        }
+    };
+    match carto_tiles::writer::build(
+        &image,
+        &dst,
+        carto_tiles::writer::DEFAULT_TILE_SIZE,
+        &progress,
+        &std::sync::atomic::AtomicBool::new(false),
+    ) {
+        Ok(s) => {
+            println!(
+                "{} : {}×{} px, {} niveaux, {} tuiles, {:.0} Mo, {:.1} s",
+                dst.display(),
+                s.width,
+                s.height,
+                s.levels,
+                s.tiles,
+                s.bytes as f64 / 1e6,
+                start.elapsed().as_secs_f32()
+            );
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// `cartographer --send plan.cartograph [--no-image]` : envoie un plan (et
+/// son image de fond, sauf `--no-image`) au téléphone sans ouvrir de fenêtre.
+fn send_cli(path: Option<PathBuf>, with_image: bool) -> i32 {
+    let Some(path) = path else {
+        eprintln!("usage: cartographer --send <plan.cartograph> [--no-image]");
+        return 2;
+    };
+    let plan = match carto_core::Plan::load(&path) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{}: {e}", path.display());
+            return 1;
+        }
+    };
+    let name =
+        path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| phone::file_name_for(&plan.name));
+    let image = plan.background.as_ref().map(|bg| bg.resolve(Some(&path))).filter(|_| with_image);
+    let (json, image) = phone::prepare(&plan, image);
+    match phone::send(json, name, image) {
+        Ok(remote) => {
+            println!("{remote}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    let lang_file = lang_file();
+    i18n::set(lang_file.as_deref().and_then(i18n::load).unwrap_or_else(system_lang));
+    let mut args = env::args_os().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some("--tile".as_ref()) {
+        std::process::exit(tile_cli(args.next().map(PathBuf::from)));
+    }
+    if first.as_deref() == Some("--send".as_ref()) {
+        let rest: Vec<_> = args.collect();
+        let no_image = rest.iter().any(|a| a == "--no-image");
+        let file = rest.into_iter().find(|a| a != "--no-image").map(PathBuf::from);
+        std::process::exit(send_cli(file, !no_image));
+    }
+    let initial = first.map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Cartographer")
+            .with_app_id("cartographer")
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size([700.0, 450.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Cartographer", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial, lang_file)))))
+}

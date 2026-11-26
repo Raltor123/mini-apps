@@ -1,0 +1,15 @@
+[package]
+name = "cartographer"
+version.workspace = true
+edition.workspace = true
+description = "Cartographer : préparer des plans hors ligne (graphe, annotations) et les envoyer au téléphone"
+
+[dependencies]
+carto-core.workspace = true
+carto-tiles = { workspace = true, features = ["writer"] }
+carto-ui.workspace = true
+eframe = { workspace = true, features = ["default"] }
+rfd = "0.18.0"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

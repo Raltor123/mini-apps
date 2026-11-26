@@ -1,0 +1,19 @@
+[package]
+name = "carto-tiles"
+version.workspace = true
+edition.workspace = true
+description = "Cartographer : tuiles à plusieurs niveaux de détail pour les très grandes cartes"
+
+[features]
+default = []
+# Génération des tuiles (ordinateur) : lecture en flux, encodage en parallèle.
+writer = ["dep:rayon"]
+
+[dependencies]
+png = "0.18"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+rayon = { version = "1", optional = true }
+
+[[example]]
+name = "make_huge"
+required-features = ["writer"]

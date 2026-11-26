@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Cartographer
+GenericName=Offline Plan Editor
+GenericName[fr]=Éditeur de plans hors ligne
+Comment=Prepare offline plans (graph, notes, north) and send them to your phone
+Comment[fr]=Préparer des plans hors ligne (graphe, notes, nord) et les envoyer au téléphone
+Exec=@BINDIR@/cartographer %f
+Icon=cartographer
+Terminal=false
+Categories=Graphics;
+Keywords=map;plan;graph;offline;underground;building;
+Keywords[fr]=carte;plan;graphe;hors ligne;souterrain;bâtiment;
+StartupWMClass=cartographer

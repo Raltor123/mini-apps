@@ -1,0 +1,1090 @@
+//! Interface du téléphone : choisir un plan parmi ceux envoyés depuis
+//! l'ordinateur, le parcourir, consulter les nœuds et les caps des sorties,
+//! prendre des notes et des photos sur le terrain, chercher où l'on est.
+//!
+//! Indépendante d'Android : elle tourne aussi sur ordinateur (aperçu).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use carto_core::field::{FieldNotes, PHOTOS_SUBDIR, notes_path_for};
+use carto_core::{NodeId, Plan};
+use carto_ui::{Item, LayerStatus, MapLayer, PlanView, View, i18n, tr, trf};
+use eframe::egui;
+
+use crate::heading::{Heading, HeadingSource};
+use crate::native::{NativeResult, NativeUi, Outcome};
+use crate::photos::{FULL_SIDE, PhotoCache, THUMB_SIDE};
+use crate::search_ui::{SearchAction, SearchState};
+
+/// Fréquence à laquelle on regarde si de nouveaux plans sont arrivés.
+const SCAN_EVERY: Duration = Duration::from_secs(2);
+
+struct PlanFile {
+    path: PathBuf,
+    modified: SystemTime,
+}
+
+struct Opened {
+    path: PathBuf,
+    modified: SystemTime,
+    plan: Plan,
+    /// Notes de terrain du plan (fichier à part).
+    notes: FieldNotes,
+    /// Le plan tel qu'affiché : avec les notes de terrain.
+    display: Plan,
+}
+
+impl Opened {
+    fn new(path: PathBuf, modified: SystemTime, plan: Plan) -> Self {
+        let notes = match Self::notes_file(&path) {
+            Some(f) => FieldNotes::load(&f).unwrap_or_else(|e| {
+                log::warn!("{}: {e}", f.display());
+                FieldNotes::default()
+            }),
+            None => FieldNotes::default(),
+        };
+        let mut o = Opened { path, modified, display: plan.clone(), plan, notes };
+        o.refresh();
+        o
+    }
+
+    /// Fichier des notes de terrain (aucun pour le plan d'exemple).
+    fn notes_file(path: &Path) -> Option<PathBuf> {
+        (!path.as_os_str().is_empty()).then(|| notes_path_for(path))
+    }
+
+    fn refresh(&mut self) {
+        self.display = self.plan.clone();
+        self.display.notes.extend(self.notes.as_plan_notes());
+    }
+
+    /// Enregistre les notes de terrain et met l'affichage à jour.
+    fn save_notes(&mut self) -> Result<(), String> {
+        self.refresh();
+        match Self::notes_file(&self.path) {
+            Some(f) => self.notes.save(&f).map_err(|e| e.to_string()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Ce que la plateforme (Android) fournit à l'interface.
+#[derive(Default)]
+pub struct Platform {
+    /// Zone de la fenêtre non couverte par les barres système, en pixels
+    /// (gauche, haut, droite, bas).
+    pub content_rect: Option<Box<dyn Fn() -> [i32; 4]>>,
+    /// Quitter l'écran (bouton retour sur la carte). Par défaut, l'appli se ferme.
+    pub leave: Option<Box<dyn Fn()>>,
+    /// Boussole de l'appareil, s'il en a une.
+    pub compass: Option<Arc<dyn HeadingSource>>,
+    /// Boîtes de saisie et photos (Java).
+    pub native: Option<Arc<dyn NativeUi>>,
+}
+
+/// Fréquence de rafraîchissement de l'écran quand la boussole est active.
+const COMPASS_FRAME: Duration = Duration::from_millis(40);
+/// Au-delà de cette imprécision (degrés), on propose de calibrer la boussole.
+const POOR_ACCURACY_DEG: f32 = 30.0;
+/// Durée d'affichage des messages brefs.
+const TOAST_FOR: Duration = Duration::from_millis(2500);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Map,
+    Settings,
+    Search,
+    /// Une note de terrain.
+    Note(u32),
+    /// Une photo d'une note de terrain (note, rang de la photo).
+    Photo(u32, usize),
+}
+
+pub struct PhoneApp {
+    screen: Screen,
+    dir: PathBuf,
+    platform: Platform,
+    lang_file: Option<PathBuf>,
+    files: Vec<PlanFile>,
+    /// Date du plus récent fichier vu : un fichier plus récent vient d'être
+    /// envoyé, on l'ouvre directement.
+    newest_seen: Option<SystemTime>,
+    last_scan: Option<Instant>,
+    opened: Option<Opened>,
+    error: Option<String>,
+    view: View,
+    selected: Option<Item>,
+    /// Carte orientée en continu selon la boussole du téléphone.
+    follow_compass: bool,
+    map: MapLayer,
+    /// Afficher l'image de fond du plan (si elle est sur le téléphone).
+    show_background: bool,
+    /// Message bref affiché en bas de la carte.
+    toast: Option<(String, Instant)>,
+    /// Bouton « + » touché : le prochain toucher sur la carte place une note.
+    placing_note: bool,
+    /// Demande de suppression de la note en attente de confirmation.
+    confirm_delete: bool,
+    photos: PhotoCache,
+    search: SearchState,
+    /// Réponses attendues de Java (saisie, photo).
+    pending_native: usize,
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+fn display_name(path: &Path) -> String {
+    path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn node_name(plan: &Plan, id: NodeId) -> String {
+    plan.node(id).map(|n| n.name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| format!("#{}", id.0))
+}
+
+impl PhoneApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, dir: PathBuf, lang_file: Option<PathBuf>, platform: Platform) -> Self {
+        cc.egui_ctx.set_theme(egui::ThemePreference::System);
+        if let Err(e) = fs::create_dir_all(&dir) {
+            log::warn!("{}: {e}", dir.display());
+        }
+        log::info!("plans: {}", dir.display());
+        PhoneApp {
+            screen: Screen::Map,
+            photos: PhotoCache::new(dir.join(PHOTOS_SUBDIR)),
+            dir,
+            platform,
+            lang_file,
+            files: vec![],
+            newest_seen: None,
+            last_scan: None,
+            opened: None,
+            error: None,
+            view: View::default(),
+            selected: None,
+            follow_compass: false,
+            toast: None,
+            // 2 fils de décodage, 96 tuiles (~96 Mo) en mémoire graphique.
+            map: MapLayer::new(2, 96),
+            show_background: true,
+            placing_note: false,
+            confirm_delete: false,
+            search: SearchState::default(),
+            pending_native: 0,
+        }
+    }
+
+    fn scan(&mut self) {
+        self.last_scan = Some(Instant::now());
+        let entries = match fs::read_dir(&self.dir) {
+            Ok(e) => e,
+            Err(e) => {
+                self.error = Some(format!("{}: {e}", self.dir.display()));
+                return;
+            }
+        };
+        let mut files: Vec<PlanFile> = entries
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == carto_core::plan::EXTENSION))
+            .filter_map(|path| Some(PlanFile { modified: modified(&path)?, path }))
+            .collect();
+        files.sort_by_key(|f| display_name(&f.path).to_lowercase());
+
+        let newest = files.iter().max_by_key(|f| f.modified);
+        let arrived = newest.filter(|f| self.newest_seen.is_none_or(|seen| f.modified > seen));
+        let to_open = match (&self.opened, arrived) {
+            (_, Some(f)) => Some(f.path.clone()),
+            (Some(o), None) if o.path.as_os_str().is_empty() => None, // plan d'exemple
+            (Some(o), None) => {
+                // Le plan ouvert a été remplacé (même nom) ou supprimé.
+                match files.iter().find(|f| f.path == o.path) {
+                    Some(f) if f.modified != o.modified => Some(f.path.clone()),
+                    Some(_) => None,
+                    None => {
+                        self.opened = None;
+                        None
+                    }
+                }
+            }
+            (None, None) => None,
+        };
+        self.newest_seen = newest.map(|f| f.modified).max(self.newest_seen);
+        self.files = files;
+        if let Some(path) = to_open {
+            self.open(&path);
+        }
+    }
+
+    fn open(&mut self, path: &Path) {
+        let same = self.opened.as_ref().is_some_and(|o| o.path == path);
+        match Plan::load(path) {
+            Ok(plan) => {
+                let modified = modified(path).unwrap_or(SystemTime::UNIX_EPOCH);
+                self.opened = Some(Opened::new(path.to_owned(), modified, plan));
+                self.error = None;
+                // Le plan a pu être renvoyé avec une nouvelle image du même nom.
+                self.map.reload();
+                if !same {
+                    self.view = View::default();
+                    self.selected = None;
+                    self.search.clear();
+                    self.screen = Screen::Map;
+                }
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", display_name(path))),
+        }
+    }
+
+    /// Hauteurs (en points egui) des barres système en haut et en bas.
+    fn system_bars(&self, ctx: &egui::Context) -> (f32, f32) {
+        let Some(content_rect) = &self.platform.content_rect else { return (0.0, 0.0) };
+        let [_, top, _, bottom] = content_rect();
+        let ppp = ctx.pixels_per_point();
+        let height_px = ctx.viewport_rect().height() * ppp;
+        if bottom <= top {
+            return (0.0, 0.0); // pas encore connue
+        }
+        ((top as f32 / ppp).max(0.0), ((height_px - bottom as f32) / ppp).max(0.0))
+    }
+
+    // --- Java : saisie de texte, photos -------------------------------------
+
+    fn ask_text(&mut self, tag: &str, title: &str, initial: &str, numeric: bool, multiline: bool) {
+        if let Some(native) = &self.platform.native {
+            native.edit_text(tag, title, initial, numeric, multiline);
+            self.pending_native += 1;
+        }
+    }
+
+    fn ask_photo(&mut self, note: u32, camera: bool) {
+        if let Some(native) = &self.platform.native {
+            let tag = format!("photo:{note}");
+            if camera {
+                native.take_photo(&tag, self.photos.dir());
+            } else {
+                native.pick_photo(&tag, self.photos.dir());
+            }
+            self.pending_native += 1;
+        }
+    }
+
+    fn poll_native(&mut self, ctx: &egui::Context) {
+        if self.pending_native == 0 {
+            return;
+        }
+        // Une boîte de dialogue ou l'appareil photo est ouvert : on regarde
+        // régulièrement si la réponse est arrivée.
+        ctx.request_repaint_after(Duration::from_millis(150));
+        let Some(native) = self.platform.native.clone() else { return };
+        while let Some(result) = native.poll() {
+            self.pending_native = self.pending_native.saturating_sub(1);
+            self.handle_native(result);
+        }
+    }
+
+    fn handle_native(&mut self, r: NativeResult) {
+        let value = match r.outcome {
+            Outcome::Ok(v) => v,
+            Outcome::Cancel => return,
+            Outcome::Error(e) => {
+                log::error!("{}: {e}", r.tag);
+                self.toast(&trf!("Failed: {e}", "Échec : {e}"));
+                return;
+            }
+        };
+        let (kind, arg) = r.tag.split_once(':').unwrap_or((r.tag.as_str(), ""));
+        match kind {
+            "angle" => match value.trim().replace(',', ".").parse::<f32>() {
+                Ok(deg) => self.search.add_bearing(deg),
+                Err(_) => self.toast(tr!("Not a number.", "Ce n'est pas un nombre.")),
+            },
+            "note-text" | "photo" => {
+                let (Ok(id), Some(o)) = (arg.parse::<u32>(), self.opened.as_mut()) else { return };
+                let Some(note) = o.notes.get_mut(id) else { return };
+                if kind == "photo" {
+                    note.photos.push(value);
+                } else {
+                    note.text = value;
+                }
+                if let Err(e) = o.save_notes() {
+                    self.toast(&e);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // --- Notes de terrain ---------------------------------------------------
+
+    fn add_note(&mut self, pos: [f32; 2]) {
+        let Some(o) = self.opened.as_mut() else { return };
+        let id = o.notes.add(pos, None, now_secs());
+        if let Err(e) = o.save_notes() {
+            self.toast(&e);
+        }
+        self.screen = Screen::Note(id);
+        self.confirm_delete = false;
+        // Directement la saisie du texte.
+        self.ask_text(&format!("note-text:{id}"), tr!("Note", "Note"), "", false, true);
+    }
+
+    fn note_screen(&mut self, ui: &mut egui::Ui, id: u32) {
+        let native = self.platform.native.is_some();
+        let wide = egui::vec2(ui.available_width(), 44.0);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(tr!("Back", "Retour")).clicked() {
+                self.screen = Screen::Map;
+            }
+            ui.heading(tr!("Note", "Note"));
+        });
+        let Some(o) = self.opened.as_mut() else { return };
+        let Some(note) = o.notes.get_mut(id) else {
+            self.screen = Screen::Map;
+            return;
+        };
+        ui.add_space(8.0);
+
+        // Texte.
+        let mut changed = false;
+        let mut edit = false;
+        if native {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if note.text.is_empty() {
+                    ui.weak(tr!("No text.", "Pas de texte."));
+                } else {
+                    ui.label(&note.text);
+                }
+            });
+            edit = ui.add(egui::Button::new(tr!("Edit the text", "Modifier le texte")).min_size(wide)).clicked();
+        } else {
+            changed |= ui.add(egui::TextEdit::multiline(&mut note.text).desired_width(f32::INFINITY)).changed();
+        }
+
+        // Photos : vignettes, trois par ligne.
+        ui.add_space(10.0);
+        ui.label(egui::RichText::new(trf!("Photos ({})", "Photos ({})", note.photos.len())).strong());
+        let side = (ui.available_width() - 16.0) / 3.0;
+        let mut open_photo = None;
+        let ctx = ui.ctx().clone();
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in note.photos.iter().enumerate() {
+                let size = egui::vec2(side, side);
+                let resp = match self.photos.get(&ctx, name, THUMB_SIDE) {
+                    Some(t) => {
+                        let tsize = t.size_vec2();
+                        let scale = (side / tsize.x).min(side / tsize.y);
+                        ui.add(egui::Image::new((t.id(), tsize * scale)).sense(egui::Sense::click()))
+                    }
+                    None => {
+                        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                        ui.painter().rect_filled(rect, 4.0, ui.visuals().faint_bg_color);
+                        let msg = if self.photos.is_failed(name, THUMB_SIDE) { "?" } else { "…" };
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            msg,
+                            egui::FontId::proportional(20.0),
+                            ui.visuals().weak_text_color(),
+                        );
+                        resp
+                    }
+                };
+                if resp.clicked() {
+                    open_photo = Some(i);
+                }
+            }
+        });
+        let mut camera = None;
+        if native {
+            ui.horizontal(|ui| {
+                let half = egui::vec2((ui.available_width() - 8.0) / 2.0, 44.0);
+                if ui.add(egui::Button::new(tr!("Take a photo", "Prendre une photo")).min_size(half)).clicked() {
+                    camera = Some(true);
+                }
+                if ui.add(egui::Button::new(tr!("From the gallery", "Depuis la galerie")).min_size(half)).clicked() {
+                    camera = Some(false);
+                }
+            });
+        } else {
+            ui.weak(tr!("Photos: on the phone only.", "Photos : sur le téléphone seulement."));
+        }
+
+        // Suppression (en deux temps).
+        ui.add_space(16.0);
+        let label = if self.confirm_delete {
+            tr!("Tap again to delete the note", "Touchez encore pour supprimer la note")
+        } else {
+            tr!("Delete the note", "Supprimer la note")
+        };
+        let delete = ui
+            .add(egui::Button::new(egui::RichText::new(label).color(ui.visuals().error_fg_color)).min_size(wide))
+            .clicked();
+
+        let initial = note.text.clone();
+        let mut message = None;
+        if changed && let Err(e) = o.save_notes() {
+            message = Some(e);
+        }
+        if delete {
+            if self.confirm_delete {
+                o.notes.remove(id);
+                message = Some(match o.save_notes() {
+                    Err(e) => e,
+                    Ok(()) => tr!("Note deleted", "Note supprimée").to_owned(),
+                });
+                self.screen = Screen::Map;
+                self.selected = None;
+                self.confirm_delete = false;
+            } else {
+                self.confirm_delete = true;
+            }
+        }
+        if let Some(m) = message {
+            self.toast(&m);
+        }
+        if edit {
+            self.ask_text(&format!("note-text:{id}"), tr!("Note", "Note"), &initial, false, true);
+        }
+        if let Some(c) = camera {
+            self.ask_photo(id, c);
+        }
+        if let Some(i) = open_photo {
+            self.screen = Screen::Photo(id, i);
+        }
+    }
+
+    fn photo_screen(&mut self, ui: &mut egui::Ui, id: u32, index: usize) {
+        let Some(name) = self.opened.as_ref().and_then(|o| o.notes.get(id)).and_then(|n| n.photos.get(index)).cloned()
+        else {
+            self.screen = Screen::Note(id);
+            return;
+        };
+        let mut remove = false;
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(tr!("Back", "Retour")).clicked() {
+                self.screen = Screen::Note(id);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                remove = ui.button(tr!("Remove the photo", "Retirer la photo")).clicked();
+            });
+        });
+        let ctx = ui.ctx().clone();
+        let avail = ui.available_size();
+        match self.photos.get(&ctx, &name, FULL_SIDE) {
+            Some(t) => {
+                let size = t.size_vec2();
+                let scale = (avail.x / size.x).min(avail.y / size.y);
+                ui.centered_and_justified(|ui| ui.image((t.id(), size * scale)));
+            }
+            None => {
+                ui.centered_and_justified(|ui| ui.spinner());
+            }
+        }
+        if remove && let Some(o) = self.opened.as_mut() {
+            if let Some(n) = o.notes.get_mut(id) {
+                n.photos.retain(|p| p != &name);
+            }
+            let _ = fs::remove_file(self.photos.dir().join(&name));
+            self.photos.forget(&name);
+            if let Err(e) = o.save_notes() {
+                self.toast(&e);
+            }
+            self.screen = Screen::Note(id);
+        }
+    }
+
+    // --- Carte ---------------------------------------------------------------
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let current = self.opened.as_ref().map(|o| o.plan.name.clone());
+            let mut choice = None;
+            egui::ComboBox::from_id_salt("plan")
+                .selected_text(current.unwrap_or_else(|| tr!("No plan", "Aucun plan").to_owned()))
+                .width(ui.available_width() - 160.0)
+                .show_ui(ui, |ui| {
+                    for f in &self.files {
+                        let is_open = self.opened.as_ref().is_some_and(|o| o.path == f.path);
+                        if ui.selectable_label(is_open, display_name(&f.path)).clicked() {
+                            choice = Some(f.path.clone());
+                        }
+                    }
+                    if self.files.is_empty() {
+                        ui.weak(tr!("No plan received yet.", "Aucun plan reçu pour l'instant."));
+                    }
+                });
+            if let Some(path) = choice {
+                self.open(&path);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, Icon::Gear, false).clicked() {
+                    self.screen = Screen::Settings;
+                }
+                if self.opened.is_some() && icon_button(ui, Icon::Search, self.search.is_active()).clicked() {
+                    self.screen = Screen::Search;
+                }
+                if icon_button(ui, Icon::Fit, false).clicked() {
+                    self.view.needs_fit = true;
+                }
+            });
+        });
+    }
+
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button(tr!("Back", "Retour")).clicked() {
+                self.screen = Screen::Map;
+            }
+            ui.heading(tr!("Settings", "Réglages"));
+        });
+        ui.add_space(16.0);
+
+        ui.label(egui::RichText::new(tr!("Language", "Langue")).strong());
+        let current = i18n::current();
+        for lang in i18n::Lang::ALL {
+            let button = egui::Button::selectable(lang == current, lang.native_name())
+                .min_size(egui::vec2(ui.available_width(), 44.0));
+            if ui.add(button).clicked() {
+                i18n::choose(lang, self.lang_file.as_deref());
+            }
+        }
+        ui.add_space(16.0);
+
+        ui.label(egui::RichText::new(tr!("Plans folder", "Dossier des plans")).strong());
+        ui.label(match self.files.len() {
+            0 => tr!("No plan received", "Aucun plan reçu").to_owned(),
+            1 => tr!("1 plan received", "1 plan reçu").to_owned(),
+            n => trf!("{n} plans received", "{n} plans reçus"),
+        });
+        ui.weak(self.dir.display().to_string());
+        ui.add_space(16.0);
+
+        ui.label(egui::RichText::new(tr!("Passages", "Passages")).strong());
+        carto_ui::passage::legend(ui);
+        ui.add_space(16.0);
+
+        ui.label(egui::RichText::new(tr!("Compass", "Boussole")).strong());
+        let compass = self.platform.compass.as_ref();
+        match compass.and_then(|c| c.available()) {
+            None if compass.is_some() => {
+                ui.label(tr!("Starting…", "Démarrage…"));
+            }
+            Some(true) => match compass.and_then(|c| c.heading()) {
+                Some(h) => {
+                    ui.label(trf!("Heading: {:.0}°", "Cap : {:.0}°", h.deg));
+                    match h.accuracy_deg {
+                        Some(a) => ui.label(trf!("Accuracy: ±{:.0}°", "Précision : ±{:.0}°", a)),
+                        None => ui.label(tr!("Accuracy unknown", "Précision inconnue")),
+                    };
+                    ui.ctx().request_repaint_after(COMPASS_FRAME);
+                }
+                None => {
+                    ui.label(tr!("Waiting for the sensor…", "En attente du capteur…"));
+                    ui.ctx().request_repaint_after(COMPASS_FRAME);
+                }
+            },
+            _ => {
+                ui.label(tr!("No compass on this device.", "Pas de boussole sur cet appareil."));
+            }
+        }
+        ui.weak(tr!(
+            "Tap the compass rose on the map: plan orientation, then map turned to match the phone's compass. \
+             If it is imprecise, move the phone in a figure 8. Metal and cables nearby disturb it.",
+            "Touchez la rose des vents sur la carte : orientation du plan, puis carte tournée selon la \
+             boussole du téléphone. Si elle est imprécise, décrivez un 8 avec le téléphone. Le métal et \
+             les câbles proches la perturbent."
+        ));
+        ui.add_space(16.0);
+
+        ui.weak(concat!("Cartographer ", env!("CARGO_PKG_VERSION")));
+    }
+
+    /// Aperçu : ouvre la recherche avec ces angles déjà relevés (un
+    /// carrefour par liste ; le couloir pris est le premier de chaque liste).
+    #[doc(hidden)]
+    pub fn demo_search(&mut self, crossings: &[Vec<f32>]) {
+        self.scan();
+        for (i, angles) in crossings.iter().enumerate() {
+            if i > 0 {
+                if let Some(o) = self.search.observations.last_mut() {
+                    o.taken = Some(0);
+                }
+                self.search.observations.push(Default::default());
+            }
+            for a in angles {
+                self.search.add_bearing(*a);
+            }
+        }
+        self.screen = Screen::Search;
+    }
+
+    /// Aperçu : ajoute une note de terrain au centre du plan et l'ouvre
+    /// (`open`) ou reste sur la carte.
+    #[doc(hidden)]
+    pub fn demo_note(&mut self, text: &str, open: bool) {
+        self.scan();
+        let Some(o) = self.opened.as_mut() else { return };
+        let pos = o.plan.bounds().map_or([0.0, 0.0], |(lo, hi)| [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]);
+        let id = o.notes.add(pos, None, now_secs());
+        if let Some(n) = o.notes.get_mut(id) {
+            n.text = text.to_owned();
+        }
+        let _ = o.save_notes();
+        if open {
+            self.screen = Screen::Note(id);
+        }
+    }
+
+    /// Oriente (ou non) la carte en continu selon la boussole.
+    pub fn set_follow_compass(&mut self, on: bool) {
+        self.follow_compass = on;
+        if !on {
+            self.view.rotation_deg = 0.0;
+        }
+    }
+
+    fn toast(&mut self, text: &str) {
+        self.toast = Some((text.to_owned(), Instant::now()));
+    }
+
+    /// Touche de la rose des vents : remet le plan dans son orientation, ou,
+    /// s'il y est déjà, tourne la carte selon la boussole du téléphone.
+    fn compass_clicked(&mut self, heading: Option<Heading>) {
+        if self.follow_compass {
+            self.follow_compass = false;
+            self.view.rotation_deg = 0.0;
+            self.toast(tr!("Plan orientation", "Orientation du plan"));
+        } else if self.view.is_rotated() {
+            self.view.rotation_deg = 0.0;
+            self.toast(tr!("Plan orientation", "Orientation du plan"));
+        } else if heading.is_some() {
+            self.follow_compass = true;
+            self.toast(tr!("Map follows the compass", "Carte orientée selon la boussole"));
+        } else {
+            self.toast(tr!("Compass unavailable", "Boussole indisponible"));
+        }
+    }
+
+    /// Bouton « retour » d'Android : remonte d'un écran, sinon défait la
+    /// sélection ou le placement d'une note, sinon quitte l'écran.
+    fn back(&mut self, ctx: &egui::Context) {
+        match self.screen {
+            Screen::Photo(id, _) => self.screen = Screen::Note(id),
+            Screen::Note(_) | Screen::Settings | Screen::Search => self.screen = Screen::Map,
+            Screen::Map if self.placing_note => self.placing_note = false,
+            Screen::Map if self.selected.is_some() => self.selected = None,
+            Screen::Map => match &self.platform.leave {
+                Some(leave) => leave(),
+                None => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            },
+        }
+    }
+
+    /// Détails de l'élément sélectionné ; renvoie la note de terrain à ouvrir.
+    fn details(&mut self, ui: &mut egui::Ui, o: &Opened) -> Option<u32> {
+        let plan = &o.display;
+        let mut open_note = None;
+        match self.selected {
+            Some(Item::Node(id)) => {
+                let node = plan.node(id)?;
+                ui.heading(node_name(plan, id));
+                if node.area.is_some() {
+                    ui.weak(tr!("Room", "Salle"));
+                }
+                if !node.description.is_empty() {
+                    ui.label(&node.description);
+                }
+                let mut exits: Vec<_> =
+                    plan.edges.iter().filter_map(|e| Some((e.other(id)?, plan.edge_bearing(e, id)?, e.kind))).collect();
+                exits.sort_by(|x, y| x.1.total_cmp(&y.1));
+                ui.label(egui::RichText::new(trf!("{} exits", "{} sorties", exits.len())).strong());
+                for (other, bearing, kind) in exits {
+                    let to = node_name(plan, other);
+                    ui.horizontal(|ui| {
+                        carto_ui::passage::swatch(ui, kind);
+                        ui.label(format!("{bearing:>4.0}°   {to}"));
+                    });
+                }
+            }
+            Some(Item::Note(id)) => {
+                let field = FieldNotes::from_display_id(id);
+                if let Some(note) = plan.note(id) {
+                    if note.text.is_empty() {
+                        ui.weak(tr!("No text.", "Pas de texte."));
+                    } else {
+                        ui.label(&note.text);
+                    }
+                    // Vignettes des photos.
+                    if !note.photos.is_empty() {
+                        let ctx = ui.ctx().clone();
+                        ui.horizontal(|ui| {
+                            for name in note.photos.iter().take(4) {
+                                if let Some(t) = self.photos.get(&ctx, name, THUMB_SIDE) {
+                                    let s = t.size_vec2();
+                                    ui.image((t.id(), s * (72.0 / s.y)));
+                                }
+                            }
+                        });
+                    }
+                }
+                if let Some(fid) = field
+                    && ui
+                        .add(
+                            egui::Button::new(tr!("Open the note", "Ouvrir la note"))
+                                .min_size(egui::vec2(ui.available_width(), 40.0)),
+                        )
+                        .clicked()
+                {
+                    open_note = Some(fid);
+                }
+            }
+            Some(Item::Edge(a, b)) => {
+                if let Some(e) = plan.edge(a, b) {
+                    if !e.name.is_empty() {
+                        ui.heading(&e.name);
+                    }
+                    ui.horizontal(|ui| {
+                        carto_ui::passage::swatch(ui, e.kind);
+                        ui.label(carto_ui::passage::label(e.kind));
+                    });
+                }
+                if let (Some(ab), Some(ba)) = (plan.bearing(a, b), plan.bearing(b, a)) {
+                    ui.label(format!("{} > {} : {ab:.0}°", node_name(plan, a), node_name(plan, b)));
+                    ui.label(format!("{} > {} : {ba:.0}°", node_name(plan, b), node_name(plan, a)));
+                }
+            }
+            None => {}
+        }
+        open_note
+    }
+
+    fn empty_state(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() / 4.0);
+            ui.heading(tr!("No plan yet", "Pas encore de plan"));
+            ui.add_space(8.0);
+            ui.label(tr!(
+                "Prepare a plan in Cartographer on the computer, connect the phone (USB or wireless debugging) and click “Send to phone”.",
+                "Préparez un plan dans Cartographer sur l'ordinateur, connectez le téléphone (USB ou débogage sans fil) et cliquez sur « Envoyer au téléphone »."
+            ));
+            ui.add_space(8.0);
+            ui.weak(self.dir.display().to_string());
+            ui.add_space(16.0);
+            if ui.button(tr!("Show the sample plan", "Voir le plan d'exemple")).clicked() {
+                self.opened = Some(Opened::new(PathBuf::new(), SystemTime::UNIX_EPOCH, Plan::sample()));
+            }
+        });
+    }
+
+    fn map_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, heading: Option<Heading>) {
+        egui::Panel::top("top").show(ui, |ui| {
+            ui.add_space(4.0);
+            self.top_bar(ui);
+            if let Some(e) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            ui.add_space(4.0);
+        });
+
+        let Some(opened) = self.opened.take() else {
+            egui::CentralPanel::default().show(ui, |ui| self.empty_state(ui));
+            return;
+        };
+        let mut open_note = None;
+        if self.selected.is_some() {
+            egui::Panel::bottom("details").show(ui, |ui| {
+                ui.add_space(6.0);
+                open_note = self.details(ui, &opened);
+                ui.add_space(6.0);
+            });
+        }
+        if self.follow_compass {
+            match heading {
+                // Nord du plan à l'écran (north_deg + rotation) = nord réel (-cap).
+                Some(h) => self.view.rotation_deg = carto_core::geom::normalize_deg(-h.deg - opened.plan.north_deg),
+                None => self.follow_compass = false,
+            }
+        }
+        // Carte (tuiles ou image) : à côté du plan, si elle a été envoyée avec lui.
+        let image_path = opened.plan.background.as_ref().map(|bg| bg.resolve(Some(&opened.path)));
+        self.map.sync(ctx, image_path.as_deref());
+        let has_map = !matches!(self.map.status(), LayerStatus::Empty | LayerStatus::NeedsTiles);
+        let marks = if self.search.is_active() { self.search.marks() } else { vec![] };
+        let mut new_note = None;
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+            let resp = PlanView::new(&opened.display, &mut self.view)
+                .selected(self.selected.as_slice())
+                .touch(true)
+                .device_heading(heading.map(|h| h.deg))
+                .compass_active(self.follow_compass)
+                .marks(&marks)
+                .map(self.show_background.then_some(&mut self.map))
+                .show(ui);
+            // Boutons posés sur la carte : ils prennent le toucher avant elle.
+            if has_map {
+                let at = egui::Rect::from_min_size(resp.rect.min + egui::vec2(12.0, 12.0), egui::vec2(52.0, 44.0));
+                if image_button(ui, at, self.show_background, self.map.is_loading()).clicked() {
+                    self.show_background = !self.show_background;
+                    self.toast(if self.show_background {
+                        tr!("Map image shown", "Image de la carte affichée")
+                    } else {
+                        tr!("Map image hidden", "Image de la carte masquée")
+                    });
+                }
+            }
+            let plus =
+                egui::Rect::from_center_size(resp.rect.right_bottom() - egui::vec2(48.0, 48.0), egui::vec2(60.0, 60.0));
+            if round_plus_button(ui, plus, self.placing_note).clicked() {
+                self.placing_note = !self.placing_note;
+                if self.placing_note {
+                    self.selected = None;
+                }
+            }
+
+            if resp.user_rotated && self.follow_compass {
+                self.follow_compass = false;
+            }
+            if resp.compass_clicked {
+                self.compass_clicked(heading);
+            } else if resp.response.clicked() {
+                if self.placing_note {
+                    new_note = resp.pointer_plan;
+                    self.placing_note = false;
+                } else {
+                    self.selected = resp.hovered;
+                }
+            } else if resp.response.long_touched() {
+                // Appui long : une note à cet endroit.
+                new_note = resp.pointer_plan;
+            }
+
+            // Message : placement d'une note, message bref, ou conseil de calibration.
+            let poor = heading.and_then(|h| h.accuracy_deg).is_some_and(|a| a > POOR_ACCURACY_DEG);
+            let text = match &self.toast {
+                _ if self.placing_note => {
+                    Some(tr!("Tap the map where the note goes", "Touchez la carte à l'endroit de la note").to_owned())
+                }
+                Some((t, at)) if at.elapsed() < TOAST_FOR => Some(t.clone()),
+                _ if poor => Some(
+                    tr!(
+                        "Imprecise compass: move the phone in a figure 8",
+                        "Boussole imprécise : décrivez un 8 avec le téléphone"
+                    )
+                    .to_owned(),
+                ),
+                _ => None,
+            };
+            if let Some(text) = text {
+                let rect = resp.rect;
+                let painter = ui.painter_at(rect);
+                let font = egui::FontId::proportional(15.0);
+                let galley = painter.layout(text, font, ui.visuals().strong_text_color(), rect.width() - 140.0);
+                let at = egui::pos2(rect.center().x, rect.bottom() - 24.0);
+                let bg = egui::Align2::CENTER_BOTTOM.anchor_size(at, galley.size()).expand(10.0);
+                painter.rect_filled(bg, 8.0, ui.visuals().window_fill.gamma_multiply(0.95));
+                painter.galley(bg.min + egui::vec2(10.0, 10.0), galley, ui.visuals().strong_text_color());
+                ctx.request_repaint_after(Duration::from_millis(200));
+            }
+        });
+        // `scan`/`open` ont pu ouvrir un autre plan entre-temps : on ne
+        // remet l'ancien que si la place est libre.
+        if self.opened.is_none() {
+            self.opened = Some(opened);
+        }
+        if let Some(pos) = new_note {
+            self.add_note(pos);
+        }
+        if let Some(id) = open_note {
+            self.screen = Screen::Note(id);
+            self.confirm_delete = false;
+        }
+    }
+
+    fn search_screen(&mut self, ui: &mut egui::Ui, heading: Option<Heading>) {
+        let Some(o) = self.opened.take() else {
+            self.screen = Screen::Map;
+            return;
+        };
+        let native = self.platform.native.is_some();
+        let action = egui::ScrollArea::vertical().show(ui, |ui| self.search.ui(ui, &o.display, heading, native)).inner;
+        if self.opened.is_none() {
+            self.opened = Some(o);
+        }
+        match action {
+            SearchAction::None => {}
+            SearchAction::Back => self.screen = Screen::Map,
+            SearchAction::AskAngle => {
+                self.ask_text("angle", tr!("Corridor direction (°)", "Direction du couloir (°)"), "", true, false)
+            }
+            SearchAction::ShowOnMap(id) => {
+                if let Some(pos) = self.opened.as_ref().and_then(|o| o.display.node(id)).map(|n| n.pos) {
+                    let zoom = self.view.zoom;
+                    self.view.look_at(pos, zoom);
+                }
+                self.selected = Some(Item::Node(id));
+                self.screen = Screen::Map;
+            }
+        }
+    }
+}
+
+/// Bouton rond « + » (ajouter une note), accentué quand il est actif.
+fn round_plus_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool) -> egui::Response {
+    let resp = ui.interact(rect, egui::Id::unique("map_plus_button"), egui::Sense::click());
+    let painter = ui.painter_at(rect.expand(4.0));
+    let accent = ui.visuals().selection.bg_fill;
+    let fill = if on { accent } else { ui.visuals().window_fill };
+    painter.circle(
+        rect.center(),
+        rect.width() / 2.0,
+        fill,
+        egui::Stroke::new(1.5, ui.visuals().selection.stroke.color),
+    );
+    let c = rect.center();
+    let s = rect.width() * 0.22;
+    let stroke = egui::Stroke::new(3.0, if on { egui::Color32::WHITE } else { ui.visuals().strong_text_color() });
+    painter.line_segment([c - egui::vec2(s, 0.0), c + egui::vec2(s, 0.0)], stroke);
+    painter.line_segment([c - egui::vec2(0.0, s), c + egui::vec2(0.0, s)], stroke);
+    resp
+}
+
+/// Bouton « image de la carte » : un cadre avec une montagne et un soleil,
+/// sur fond accentué quand l'image est affichée.
+fn image_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool, loading: bool) -> egui::Response {
+    let resp = ui.put(rect, egui::Button::selectable(on, ""));
+    let painter = ui.painter_at(rect);
+    let color = if on { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() };
+    let color = if loading { color.gamma_multiply(0.4) } else { color };
+    let frame = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.height() * 0.75, rect.height() * 0.55));
+    let stroke = egui::Stroke::new(2.0, color);
+    painter.rect_stroke(frame, 2.0, stroke, egui::StrokeKind::Middle);
+    let (l, b, w, h) = (frame.left(), frame.bottom(), frame.width(), frame.height());
+    painter.add(egui::Shape::line(
+        vec![
+            egui::pos2(l + w * 0.08, b - h * 0.12),
+            egui::pos2(l + w * 0.38, b - h * 0.62),
+            egui::pos2(l + w * 0.6, b - h * 0.3),
+            egui::pos2(l + w * 0.75, b - h * 0.48),
+            egui::pos2(l + w * 0.92, b - h * 0.12),
+        ],
+        stroke,
+    ));
+    painter.circle_filled(egui::pos2(l + w * 0.75, frame.top() + h * 0.28), h * 0.11, color);
+    resp
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Gear,
+    Search,
+    Fit,
+}
+
+/// Bouton à icône dessinée (les polices embarquées d'egui n'ont pas les
+/// symboles voulus).
+fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool) -> egui::Response {
+    let h = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Button) + 8.0);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(h * 1.3, h), egui::Sense::click());
+    let visuals = ui.style().interact_selectable(&resp, active);
+    let painter = ui.painter();
+    painter.rect(rect, visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+    let c = rect.center();
+    let stroke = egui::Stroke::new(h * 0.07, visuals.fg_stroke.color);
+    match icon {
+        Icon::Gear => {
+            let (outer, inner) = (h * 0.32, h * 0.23);
+            let teeth = 8;
+            let mut points = Vec::with_capacity(teeth * 4);
+            for i in 0..teeth {
+                let base = i as f32 / teeth as f32 * std::f32::consts::TAU;
+                let step = std::f32::consts::TAU / teeth as f32;
+                for (frac, r) in [(0.0, inner), (0.18, outer), (0.5, outer), (0.68, inner)] {
+                    let a = base + frac * step;
+                    points.push(c + egui::vec2(a.cos(), a.sin()) * r);
+                }
+            }
+            painter.add(egui::Shape::closed_line(points, stroke));
+            painter.circle_stroke(c, h * 0.1, stroke);
+        }
+        Icon::Search => {
+            // Loupe.
+            let lens = c + egui::vec2(-h * 0.06, -h * 0.06);
+            painter.circle_stroke(lens, h * 0.2, stroke);
+            let d = egui::vec2(1.0, 1.0).normalized();
+            painter.line_segment([lens + d * h * 0.2, lens + d * h * 0.38], egui::Stroke::new(h * 0.1, stroke.color));
+        }
+        Icon::Fit => {
+            // Quatre coins de cadre.
+            let r = egui::Rect::from_center_size(c, egui::vec2(h * 0.6, h * 0.5));
+            let l = h * 0.16;
+            for (corner, dx, dy) in [
+                (r.left_top(), 1.0, 1.0),
+                (r.right_top(), -1.0, 1.0),
+                (r.right_bottom(), -1.0, -1.0),
+                (r.left_bottom(), 1.0, -1.0),
+            ] {
+                painter.line_segment([corner, corner + egui::vec2(dx * l, 0.0)], stroke);
+                painter.line_segment([corner, corner + egui::vec2(0.0, dy * l)], stroke);
+            }
+        }
+    }
+    resp
+}
+
+impl eframe::App for PhoneApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY) {
+            self.scan();
+        }
+        ctx.request_repaint_after(SCAN_EVERY);
+        self.poll_native(&ctx);
+
+        // L'appli dessine sur toute la fenêtre, barres système comprises :
+        // on réserve leur place en haut et en bas.
+        let (top, bottom) = self.system_bars(&ctx);
+        for (id, size, at_top) in [("status_bar", top, true), ("nav_bar", bottom, false)] {
+            if size > 0.0 {
+                let panel = if at_top { egui::Panel::top(id) } else { egui::Panel::bottom(id) };
+                panel.exact_size(size).frame(egui::Frame::NONE).show_separator_line(false).show(ui, |_| {});
+            }
+        }
+
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack)) {
+            self.back(&ctx);
+        }
+        let heading = self.platform.compass.as_ref().and_then(|c| c.heading());
+        if self.platform.compass.is_some() && matches!(self.screen, Screen::Map | Screen::Search) {
+            ctx.request_repaint_after(COMPASS_FRAME);
+        }
+        match self.screen {
+            Screen::Settings => {
+                egui::CentralPanel::default()
+                    .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui)));
+            }
+            Screen::Search => {
+                egui::CentralPanel::default().show(ui, |ui| self.search_screen(ui, heading));
+            }
+            Screen::Note(id) => {
+                egui::CentralPanel::default()
+                    .show(ui, |ui| egui::ScrollArea::vertical().show(ui, |ui| self.note_screen(ui, id)));
+            }
+            Screen::Photo(id, i) => {
+                egui::CentralPanel::default().show(ui, |ui| self.photo_screen(ui, id, i));
+            }
+            Screen::Map => self.map_screen(ui, &ctx, heading),
+        }
+    }
+}

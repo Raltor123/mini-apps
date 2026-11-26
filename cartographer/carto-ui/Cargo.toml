@@ -1,0 +1,12 @@
+[package]
+name = "carto-ui"
+version.workspace = true
+edition.workspace = true
+description = "Cartographer : vue du plan et langue de l'interface, communes au bureau et au téléphone"
+
+[dependencies]
+carto-core.workspace = true
+carto-tiles.workspace = true
+egui.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+log = "0.4"

@@ -1,0 +1,9 @@
+[package]
+name = "carto-core"
+version.workspace = true
+edition.workspace = true
+description = "Cartographer : modèle de données (plan, graphe, annotations) sans interface"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
