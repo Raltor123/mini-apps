@@ -174,9 +174,10 @@ Sur le téléphone :
   l'aiguille rouge montre le vrai nord magnétique, le repère bleu sur son
   bord le nord du plan, et le nombre dessous est le cap vers lequel pointe
   le haut du téléphone (ou l'appareil photo s'il est tenu droit). La toucher
-  remet le plan dans son orientation ; la toucher encore **oriente la carte
-  selon la boussole** (cercle bleu), en continu, jusqu'à ce qu'on la tourne à
-  la main ou qu'on touche de nouveau la rose ;
+  **oriente la carte selon la boussole** (cercle bleu), en continu ; la
+  toucher encore **lâche la boussole** (la carte garde son orientation) ; une
+  troisième fois **remet le plan dans son orientation**. Tourner la carte à la
+  main lâche aussi la boussole ;
 - **choisir un endroit** : toucher la carte dans le vide y pose une épingle
   (toucher ailleurs la déplace, la toucher l'annule) ; toucher un nœud le
   sélectionne (le retoucher annule) ;

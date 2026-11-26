@@ -681,11 +681,12 @@ impl PhoneApp {
             }
         }
         ui.weak(tr!(
-            "Tap the compass rose on the map: plan orientation, then map turned to match the phone's compass. \
-             If it is imprecise, move the phone in a figure 8. Metal and cables nearby disturb it.",
-            "Touchez la rose des vents sur la carte : orientation du plan, puis carte tournée selon la \
-             boussole du téléphone. Si elle est imprécise, décrivez un 8 avec le téléphone. Le métal et \
-             les câbles proches la perturbent."
+            "Tap the compass rose on the map: the map follows the phone's compass; tap again to release it \
+             (the map keeps its orientation); a third time puts north back up. If it is imprecise, move the \
+             phone in a figure 8. Metal and cables nearby disturb it.",
+            "Touchez la rose des vents sur la carte : la carte suit la boussole du téléphone ; touchez encore \
+             pour la lâcher (la carte garde son orientation) ; une troisième fois, le nord revient en haut. Si \
+             elle est imprécise, décrivez un 8 avec le téléphone. Le métal et les câbles proches la perturbent."
         ));
         ui.add_space(16.0);
 
@@ -741,13 +742,13 @@ impl PhoneApp {
         self.toast = Some((text.to_owned(), Instant::now()));
     }
 
-    /// Touche de la rose des vents : remet le plan dans son orientation, ou,
-    /// s'il y est déjà, tourne la carte selon la boussole du téléphone.
+    /// Touche de la rose des vents, trois étapes : suivre la boussole du
+    /// téléphone ; la lâcher (la carte garde son orientation) ; remettre le
+    /// plan dans son orientation (nord du plan en haut).
     fn compass_clicked(&mut self, heading: Option<Heading>) {
         if self.follow_compass {
             self.follow_compass = false;
-            self.view.rotate_to(0.0);
-            self.toast(tr!("Plan orientation", "Orientation du plan"));
+            self.toast(tr!("Compass released", "Boussole lâchée"));
         } else if self.view.is_rotated() {
             self.view.rotate_to(0.0);
             self.toast(tr!("Plan orientation", "Orientation du plan"));
