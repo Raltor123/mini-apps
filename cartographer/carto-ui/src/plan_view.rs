@@ -172,6 +172,9 @@ pub struct PlanView<'a> {
     device_heading: Option<f32>,
     compass_active: bool,
     marks: &'a [(NodeId, String)],
+    path: &'a [NodeId],
+    badges: &'a [NodeId],
+    pin: Option<[f32; 2]>,
     map: Option<&'a mut crate::MapLayer>,
 }
 
@@ -200,6 +203,9 @@ impl<'a> PlanView<'a> {
             device_heading: None,
             compass_active: false,
             marks: &[],
+            path: &[],
+            badges: &[],
+            pin: None,
             map: None,
         }
     }
@@ -248,6 +254,24 @@ impl<'a> PlanView<'a> {
     /// une pastille avec un court texte.
     pub fn marks(mut self, marks: &'a [(NodeId, String)]) -> Self {
         self.marks = marks;
+        self
+    }
+
+    /// Chemin à surligner (nœuds successifs, ex. trajet d'une recherche).
+    pub fn path(mut self, nodes: &'a [NodeId]) -> Self {
+        self.path = nodes;
+        self
+    }
+
+    /// Nœuds portant une pastille « note » (notes de terrain rattachées).
+    pub fn badges(mut self, nodes: &'a [NodeId]) -> Self {
+        self.badges = nodes;
+        self
+    }
+
+    /// Épingle posée à cet endroit du plan.
+    pub fn pin(mut self, pos: Option<[f32; 2]>) -> Self {
+        self.pin = pos;
         self
     }
 
@@ -337,6 +361,18 @@ impl<'a> PlanView<'a> {
             let sel = node_selected(n.id);
             let stroke = Stroke::new(if sel { 3.0 } else { 1.5 }, if sel { style.accent } else { style.room_stroke });
             draw_area(&painter, area, n.pos, view.zoom, &screen, style.room_fill, stroke);
+        }
+
+        // Chemin surligné, sous les passages.
+        let path_color = Color32::from_rgba_unmultiplied(200, 40, 140, 110);
+        for w in self.path.windows(2) {
+            let ends = match plan.edge(w[0], w[1]) {
+                Some(e) => plan.end_pos(e, w[0]).zip(plan.end_pos(e, w[1])),
+                None => plan.node(w[0]).map(|n| n.pos).zip(plan.node(w[1]).map(|n| n.pos)),
+            };
+            if let Some((a, b)) = ends {
+                painter.line_segment([screen(a), screen(b)], Stroke::new(style.edge_width * 4.0, path_color));
+            }
         }
 
         for e in &plan.edges {
@@ -446,6 +482,24 @@ impl<'a> PlanView<'a> {
                 painter.circle_filled(c, style.node_radius * 0.4, style.note_bg);
             }
             note_rects.push((n.id, r.union(Rect::from_center_size(p, Vec2::splat(2.0 * d)))));
+        }
+
+        // Pastille « note » : petit carré en bas à gauche du nœud.
+        for id in self.badges {
+            let Some(n) = plan.node(*id) else { continue };
+            let p = screen(n.pos) + vec2(-style.node_radius * 1.6, style.node_radius * 1.2);
+            let r = Rect::from_center_size(p, Vec2::splat(style.node_radius * 1.4));
+            painter.rect(r, 2.0, style.note_mark, Stroke::new(1.0, style.node_outline), egui::StrokeKind::Middle);
+        }
+
+        // Épingle : une tête ronde au-dessus de la pointe.
+        if let Some(pos) = self.pin {
+            let tip = screen(pos);
+            let r = style.node_radius * 1.3;
+            let head = tip - vec2(0.0, r * 2.6);
+            painter.line_segment([tip, head], Stroke::new(2.5, Color32::from_rgb(220, 60, 50)));
+            painter.circle(head, r, Color32::from_rgb(220, 60, 50), Stroke::new(1.5, Color32::WHITE));
+            painter.circle_filled(tip, 2.5, Color32::from_rgb(220, 60, 50));
         }
 
         // Repères (résultats de recherche) : pastille au-dessus à gauche du nœud.
