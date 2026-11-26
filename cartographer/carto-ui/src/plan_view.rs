@@ -47,13 +47,24 @@ pub struct View {
     gesture_rotating: bool,
     /// Déplacement animé en cours (voir [`View::fly_to`]).
     flight: Option<Flight>,
+    /// Animer les déplacements et rotations (sinon : immédiats).
+    pub animate: bool,
+    /// Taille de la zone d'affichage à la dernière image.
+    last_size: Vec2,
 }
 
-/// Déplacement animé du centre de la vue.
+/// Déplacement animé de la vue : centre, rotation et, pour les longs
+/// trajets, un léger dézoom à mi-parcours.
 #[derive(Clone, Debug)]
 struct Flight {
     from: [f32; 2],
     to: [f32; 2],
+    from_rotation: f32,
+    /// Rotation à ajouter (plus court chemin).
+    turn: f32,
+    zoom: f32,
+    /// Zoom à mi-parcours (égal à `zoom` pour un trajet court).
+    mid_zoom: f32,
     /// Début (temps d'egui, secondes), fixé à la première image.
     start: Option<f64>,
 }
@@ -73,6 +84,8 @@ impl Default for View {
             gesture_rotation: 0.0,
             gesture_rotating: false,
             flight: None,
+            animate: true,
+            last_size: Vec2::ZERO,
         }
     }
 }
@@ -143,6 +156,7 @@ impl View {
     /// Tourne la vue de `delta_deg` (sens horaire) en gardant fixe le point
     /// d'écran `anchor`.
     pub fn rotate_about(&mut self, rect: Rect, anchor: Pos2, delta_deg: f32) {
+        self.flight = None;
         let before = self.to_plan(rect, anchor);
         self.rotation_deg = carto_core::geom::normalize_deg(self.rotation_deg + delta_deg);
         let after = self.to_plan(rect, anchor);
@@ -162,9 +176,50 @@ impl View {
     /// Amène en douceur le centre de la vue sur `center` (coordonnées de
     /// plan), sans changer le zoom. Un déplacement à la main l'interrompt.
     pub fn fly_to(&mut self, center: [f32; 2]) {
-        self.flight = Some(Flight { from: self.center, to: center, start: None });
         self.needs_fit = false;
         self.auto_fit = false;
+        if !self.animate {
+            self.flight = None;
+            self.center = center;
+            return;
+        }
+        // Long trajet (plus que la diagonale de l'écran) : on dézoome un peu
+        // à mi-parcours pour voir où l'on va (au plus d'un facteur 4).
+        let distance = (center[0] - self.center[0]).hypot(center[1] - self.center[1]) * self.zoom;
+        let diagonal = self.last_size.length().max(1.0) * 0.8;
+        let mid_zoom = if distance > diagonal { self.zoom * (diagonal / distance).max(0.25) } else { self.zoom };
+        // Une rotation déjà en cours va jusqu'à son terme.
+        let target_rotation = self.flight.as_ref().map_or(self.rotation_deg, |f| f.from_rotation + f.turn);
+        self.flight = Some(Flight {
+            from: self.center,
+            to: center,
+            from_rotation: self.rotation_deg,
+            turn: carto_core::geom::delta_deg(self.rotation_deg, target_rotation),
+            zoom: self.zoom,
+            mid_zoom,
+            start: None,
+        });
+    }
+
+    /// Tourne en douceur la vue jusqu'à `rotation_deg` (plus court chemin).
+    pub fn rotate_to(&mut self, rotation_deg: f32) {
+        let turn = carto_core::geom::delta_deg(self.rotation_deg, rotation_deg);
+        if !self.animate || turn.abs() < 0.1 {
+            self.flight = None;
+            self.rotation_deg = carto_core::geom::normalize_deg(rotation_deg);
+            return;
+        }
+        // Un déplacement déjà en cours va jusqu'à son terme.
+        let to = self.flight.as_ref().map_or(self.center, |f| f.to);
+        self.flight = Some(Flight {
+            from: self.center,
+            to,
+            from_rotation: self.rotation_deg,
+            turn,
+            zoom: self.zoom,
+            mid_zoom: self.zoom,
+            start: None,
+        });
     }
 
     /// Fait avancer le déplacement animé ; vrai s'il continue.
@@ -174,7 +229,13 @@ impl View {
         let t = ((now - start) / FLIGHT_SECS).clamp(0.0, 1.0) as f32;
         let e = t * t * (3.0 - 2.0 * t); // départ et arrivée en douceur
         self.center = [f.from[0] + (f.to[0] - f.from[0]) * e, f.from[1] + (f.to[1] - f.from[1]) * e];
+        self.rotation_deg = carto_core::geom::normalize_deg(f.from_rotation + f.turn * e);
+        // Zoom : de `zoom` à `mid_zoom` à mi-parcours, puis retour (échelle
+        // logarithmique, pour un mouvement régulier).
+        let arc = (std::f32::consts::PI * t).sin();
+        self.zoom = f.zoom * (f.mid_zoom / f.zoom).powf(arc);
         if t >= 1.0 {
+            self.zoom = f.zoom;
             self.flight = None;
         }
         self.flight.is_some()
@@ -335,6 +396,7 @@ impl<'a> PlanView<'a> {
         if view.needs_fit || (view.auto_fit && view.fitted_size != rect.size()) {
             view.fit(self.plan, rect);
         }
+        view.last_size = rect.size();
         if view.advance_flight(ui.input(|i| i.time)) {
             ui.ctx().request_repaint();
         }
@@ -873,6 +935,37 @@ mod tests {
         view.fly_to([0.0, 0.0]);
         view.pan(vec2(1.0, 0.0));
         assert!(!view.advance_flight(20.0));
+    }
+
+    #[test]
+    fn long_flights_zoom_out_midway() {
+        let mut view = View { center: [0.0, 0.0], zoom: 1.0, ..Default::default() };
+        view.last_size = vec2(400.0, 300.0); // diagonale 500 → seuil 400
+        view.fly_to([4000.0, 0.0]);
+        view.advance_flight(0.0);
+        view.advance_flight(FLIGHT_SECS / 2.0);
+        assert!((view.zoom - 0.25).abs() < 1e-3, "{}", view.zoom); // dézoom à mi-parcours (plafonné à ×4)
+        view.advance_flight(FLIGHT_SECS);
+        assert_eq!(view.zoom, 1.0);
+        assert_eq!(view.center, [4000.0, 0.0]);
+    }
+
+    #[test]
+    fn rotation_back_to_north_is_smooth_unless_disabled() {
+        let mut view = View { rotation_deg: 350.0, ..Default::default() };
+        view.rotate_to(0.0);
+        view.advance_flight(0.0);
+        view.advance_flight(FLIGHT_SECS / 2.0);
+        assert!((view.rotation_deg - 355.0).abs() < 1e-3, "{}", view.rotation_deg); // plus court chemin
+        view.advance_flight(FLIGHT_SECS);
+        assert!(view.rotation_deg.abs() < 1e-3 || (view.rotation_deg - 360.0).abs() < 1e-3);
+        // Animations coupées : tout est immédiat.
+        view.animate = false;
+        view.rotate_to(90.0);
+        assert_eq!(view.rotation_deg, 90.0);
+        view.fly_to([5.0, 5.0]);
+        assert_eq!(view.center, [5.0, 5.0]);
+        assert!(!view.advance_flight(1.0));
     }
 
     #[test]
