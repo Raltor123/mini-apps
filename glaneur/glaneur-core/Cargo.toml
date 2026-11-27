@@ -1,0 +1,12 @@
+[package]
+name = "glaneur-core"
+version.workspace = true
+edition.workspace = true
+description = "Glaneur : recherche, téléchargement (yt-dlp), métadonnées Deezer et étiquettes MP3, sans interface"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq = "3"
+id3 = "1"
+unicode-normalization = "0.1"
