@@ -1,0 +1,28 @@
+[package]
+name = "glaneur-android"
+version.workspace = true
+edition.workspace = true
+description = "Glaneur : application Android (NativeActivity + egui), avec Python, yt-dlp et ffmpeg embarqués"
+
+[lib]
+name = "glaneur_android"
+# cdylib : la bibliothèque chargée par la NativeActivity ; rlib : pour les tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glaneur-core.workspace = true
+glaneur-ui.workspace = true
+eframe = { workspace = true, features = ["default_fonts", "glow"] }
+log = "0.4"
+# Décompression de Python et de ffmpeg au premier lancement.
+zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+jni = "0.22"
+eframe = { workspace = true, features = ["android-native-activity"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[dev-dependencies]
+# Pour compiler les tests sur l'ordinateur (winit y veut X11 / Wayland).
+eframe = { workspace = true, features = ["default"] }

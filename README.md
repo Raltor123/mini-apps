@@ -8,7 +8,7 @@ un environnement Wayland (sway en particulier) mais utilisables ailleurs.
 | [cartoctet](cartoctet/)         | Analyseur d'espace disque : arborescence triable et carte (treemap)        | egui (Wayland/X11) |
 | [cartographer](cartographer/)   | Plans hors ligne (graphe, notes, nord) préparés sur PC, consultés sur Android | egui (bureau + Android) |
 | [distantlens](distantlens/)     | La caméra du téléphone comme webcam de l'ordinateur, par le Wi-Fi ou adb    | egui (bureau + Android) |
-| [glaneur](glaneur/)             | Chercher sur YouTube, télécharger vidéos ou MP3 (coupés, avec métadonnées Deezer), playlists | egui (bureau, Android à venir) |
+| [glaneur](glaneur/)             | Chercher sur YouTube, télécharger vidéos ou MP3 (coupés, avec métadonnées Deezer), playlists | egui (bureau + Android) |
 | [grain](grain/)                 | Retouche d'image légère et débruitage des photos sombres (classique ou réseau de neurones) | egui (Wayland/X11) |
 | [pinmenu](pinmenu/)             | Lanceur d'applications façon dmenu/wmenu, avec applications épinglées      | layer-shell Wayland |
 | [task_manager](task_manager/)   | Gestionnaire des tâches : processus, performances, volume audio / PipeWire | egui (Wayland/X11) |

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["glaneur-core", "glaneur-ui", "glaneur-desktop"]
+members = ["glaneur-core", "glaneur-ui", "glaneur-desktop", "glaneur-android"]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L'interface est native (libglaneur_android.so, chargée par la
+     NativeActivity) ; MainActivity, en Java, ajoute ce qui demande l'API
+     Java : boîtes de saisie, lecture du son, ouverture des fichiers, liens
+     partagés depuis d'autres applis. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.miniapps.glaneur"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+
+    <!-- targetSdk 34 : Android 15 impose l'affichage « bord à bord » aux
+         applis qui ciblent 35, ce que egui ne gère pas encore sur Android
+         (comme cartographer). -->
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 9 et 10 : écrire dans Musique / Films. Depuis Android 11,
+         une appli range ses fichiers de son et de vidéo dans ces dossiers
+         sans permission. -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <!-- extractNativeLibs="true" : Python, ffmpeg et QuickJS sont des
+         programmes, lancés depuis le dossier des bibliothèques ; il faut
+         qu'ils y soient des fichiers. -->
+    <application
+        android:label="Glaneur"
+        android:icon="@mipmap/ic_launcher"
+        android:hasCode="true"
+        android:extractNativeLibs="true"
+        android:requestLegacyExternalStorage="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|locale|layoutDirection">
+            <meta-data android:name="android.app.lib_name" android:value="glaneur_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- « Partager » depuis YouTube (ou ailleurs) : le lien arrive ici. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

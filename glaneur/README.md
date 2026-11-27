@@ -6,8 +6,8 @@ gardant au besoin un seul passage. Pour une musique, les métadonnées (titre,
 artiste, album, date, piste, genre, pochette) sont cherchées sur Deezer et
 proposées de la plus probable à la moins probable, le choix restant libre.
 
-> État : appli de bureau (Linux). L'appli Android viendra ensuite, avec la
-> même interface (`glaneur-ui` s'adapte déjà aux écrans étroits).
+Sur ordinateur (Linux) et sur téléphone Android, avec la même interface :
+en deux colonnes sur un grand écran, en onglets sur un petit.
 
 ## Dépendances
 
@@ -167,13 +167,55 @@ FR en haut à droite. Ils sont dans
 Sur un écran étroit (fenêtre réduite, puis téléphone), l'interface passe en
 onglets : Liste, Vidéo, Téléchargements.
 
+## Téléphone Android
+
+L'appli embarque tout ce qu'il faut : Python, yt-dlp, QuickJS (pour les
+défis de YouTube) et ffmpeg, précompilés pour Android par
+[youtubedl-android](https://github.com/yausername/youtubedl-android) (le
+projet derrière l'appli Seal) et récupérés sur Maven Central. L'APK pèse
+environ 55 Mo (arm64).
+
+Pour la construire, il faut le SDK et le NDK Android (comme pour
+cartographer : `sdkmanager "platforms;android-35" "build-tools;37.0.0"
+"ndk;<version>"`), Java 17 et `cargo install cargo-ndk`, plus `rustup
+target add aarch64-linux-android`.
+
+```sh
+make vendor          # Python, yt-dlp, QuickJS et ffmpeg (Maven Central, SHA-1 vérifiés)
+make apk             # → target/apk/glaneur.apk
+make phone           # installe par adb sur le téléphone branché, et lance
+make serve-apk       # ou : à installer depuis le navigateur du téléphone (Wi-Fi)
+make logcat          # journal de l'appli
+```
+
+Les binaires récupérés vont dans `glaneur-android/vendor/`, jamais dans le
+dépôt.
+
+Sur le téléphone :
+
+- **Partager** un lien depuis l'appli YouTube (ou ailleurs) vers Glaneur
+  l'ouvre directement ; on peut aussi le coller dans la barre (un toucher
+  sur un champ ouvre la saisie d'Android : clavier, accents, dictée,
+  coller).
+- Les MP3 vont dans `Musique/Glaneur`, les vidéos dans `Films/Glaneur`,
+  visibles des applis de musique et de vidéo.
+- Au premier lancement, Python et ffmpeg sont décompressés (moins d'une
+  seconde). yt-dlp **se met à jour depuis l'appli** (« Mettre à jour
+  yt-dlp », dans un bandeau quand il a plus de 60 jours, et dans les
+  réglages) : YouTube refuse vite les versions anciennes (erreur 403).
+- L'écoute passe par le lecteur d'Android (le son seul, même pour une
+  vidéo) ; les fondus s'y entendent aussi.
+- L'écran reste allumé pendant les téléchargements : Android peut
+  suspendre une appli en arrière-plan.
+
 ## Organisation
 
 | Dossier           | Rôle                                                                   |
 |-------------------|------------------------------------------------------------------------|
 | `glaneur-core`    | Sans interface : liens, yt-dlp, Deezer et classement, étiquettes ID3   |
-| `glaneur-ui`      | L'interface egui, commune au bureau et au futur téléphone              |
+| `glaneur-ui`      | L'interface egui, commune au bureau et au téléphone                    |
 | `glaneur-desktop` | Le programme `glaneur` : chemins, dossiers, `ffplay`, `xdg-open`        |
+| `glaneur-android` | L'appli Android : moteur embarqué, Java (saisie, lecture, partage), APK |
 
 ```sh
 make test            # tests unitaires
@@ -182,6 +224,6 @@ cargo run -p glaneur-core --example probe -- meta 'https://youtu.be/VHoT4N43jK8'
 ```
 
 `examples/probe.rs` essaie le cœur en ligne de commande (`search`,
-`resolve`, `meta`, `mp3`). `GLANEUR_SCREENSHOT=capture.png glaneur …`
+`resolve`, `meta`, `mp3`, `deezer`). `GLANEUR_SCREENSHOT=capture.png glaneur …`
 enregistre une capture de la fenêtre au bout de quelques secondes
 (`GLANEUR_SCREENSHOT_AFTER`), puis quitte.
