@@ -144,6 +144,26 @@ public class MainActivity extends NativeActivity {
         });
     }
 
+    /**
+     * Nom de l'appareil : celui choisi dans les paramètres d'Android
+     * (« À propos du téléphone »), sinon le modèle.
+     */
+    public String deviceName() {
+        String name = null;
+        try {
+            name = android.provider.Settings.Global.getString(getContentResolver(), "device_name");
+        } catch (Exception ignored) {
+        }
+        if (name == null || name.trim().isEmpty()) {
+            try {
+                name = android.provider.Settings.Secure.getString(getContentResolver(), "bluetooth_name");
+            } catch (Exception ignored) {
+            }
+        }
+        if (name == null || name.trim().isEmpty()) name = Build.MODEL;
+        return name;
+    }
+
     /** Garder l'écran allumé (long travail en cours) ou non. */
     public void keepScreenOn(final boolean on) {
         runOnUiThread(() -> {

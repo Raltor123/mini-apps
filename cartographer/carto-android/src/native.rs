@@ -46,6 +46,9 @@ pub trait NativeUi: Send + Sync {
     fn open_map(&self, tag: &str);
     /// Garder l'écran allumé (long travail en cours) ou non.
     fn keep_screen_on(&self, on: bool);
+    /// Nom de l'appareil (celui choisi dans les paramètres d'Android, sinon
+    /// le modèle).
+    fn device_name(&self) -> Option<String>;
     /// Prochaine réponse arrivée, s'il y en a une.
     fn poll(&self) -> Option<NativeResult>;
 }
@@ -156,6 +159,20 @@ mod android {
                 env.call_method(activity, jni_str!("keepScreenOn"), jni_sig!("(Z)V"), &[JValue::Bool(on)])?;
                 Ok(())
             });
+        }
+
+        fn device_name(&self) -> Option<String> {
+            self.with_activity(|env, activity| {
+                let obj =
+                    env.call_method(activity, jni_str!("deviceName"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+                if obj.is_null() {
+                    return Ok(None);
+                }
+                let s: JString = env.cast_local::<JString>(obj)?;
+                Ok(Some(s.try_to_string(env)?))
+            })
+            .flatten()
+            .filter(|n| !n.trim().is_empty())
         }
 
         fn poll(&self) -> Option<NativeResult> {

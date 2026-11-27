@@ -77,11 +77,12 @@ fn tile_cli(image: Option<PathBuf>) -> i32 {
     }
 }
 
-/// `cartographer --send plan.cartograph [--no-image]` : envoie un plan (et
-/// son image de fond, sauf `--no-image`) au téléphone sans ouvrir de fenêtre.
-fn send_cli(path: Option<PathBuf>, with_image: bool) -> i32 {
+/// `cartographer --send plan.cartograph [--no-image] [--to <téléphone>]` :
+/// envoie un plan (et sa carte, sauf `--no-image`) à un téléphone sans
+/// ouvrir de fenêtre. Sans `--to`, s'il n'y a qu'un seul téléphone.
+fn send_cli(path: Option<PathBuf>, with_image: bool, to: Option<String>) -> i32 {
     let Some(path) = path else {
-        eprintln!("usage: cartographer --send <plan.cartograph> [--no-image]");
+        eprintln!("usage: cartographer --send <plan.cartograph> [--no-image] [--to <téléphone>]");
         return 2;
     };
     let plan = match carto_core::Plan::load(&path) {
@@ -95,15 +96,45 @@ fn send_cli(path: Option<PathBuf>, with_image: bool) -> i32 {
         path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| phone::file_name_for(&plan.name));
     let image = plan.background.as_ref().map(|bg| bg.resolve(Some(&path))).filter(|_| with_image);
     let (json, image) = phone::prepare(&plan, image);
+    let phones = phone::find_phones();
+    let list = || phones.iter().map(|p| format!("  {} ({})", p.name(), p.via())).collect::<Vec<_>>().join("\n");
+    let target = match (&to, phones.as_slice()) {
+        (_, []) => {
+            eprintln!(
+                "{}",
+                carto_ui::tr!(
+                    "No phone found: on the phone, open Cartographer and turn on “Visible on the network”.",
+                    "Aucun téléphone trouvé : sur le téléphone, ouvrez Cartographer et activez « Visible sur le réseau »."
+                )
+            );
+            return 1;
+        }
+        (None, [one]) => one,
+        (None, _) => {
+            eprintln!("Plusieurs téléphones, choisir avec --to <nom> :\n{}", list());
+            return 2;
+        }
+        (Some(q), _) => match phones.iter().find(|p| p.matches(q)) {
+            Some(p) => p,
+            None => {
+                eprintln!("« {q} » introuvable parmi :\n{}", list());
+                return 1;
+            }
+        },
+    };
+    eprintln!("→ {} ({})", target.name(), target.via());
     let last = std::cell::Cell::new(-1i32);
-    let progress = |p: f32| {
-        let pct = (p * 100.0) as i32;
-        if pct / 10 != last.get() / 10 {
-            eprintln!("{pct:>3} %");
-            last.set(pct);
+    let progress = |p: phone::Progress| match p {
+        phone::Progress::Waiting => eprintln!("en attente de l'accord du téléphone…"),
+        phone::Progress::Sent(p) => {
+            let pct = (p * 100.0) as i32;
+            if pct / 10 != last.get() / 10 {
+                eprintln!("{pct:>3} %");
+                last.set(pct);
+            }
         }
     };
-    match phone::send(json, name, image, &progress) {
+    match phone::send(target, json, name, image, &progress) {
         Ok(remote) => {
             println!("{remote}");
             0
@@ -124,10 +155,17 @@ fn main() -> eframe::Result {
         std::process::exit(tile_cli(args.next().map(PathBuf::from)));
     }
     if first.as_deref() == Some("--send".as_ref()) {
-        let rest: Vec<_> = args.collect();
-        let no_image = rest.iter().any(|a| a == "--no-image");
-        let file = rest.into_iter().find(|a| a != "--no-image").map(PathBuf::from);
-        std::process::exit(send_cli(file, !no_image));
+        let (mut file, mut to, mut no_image) = (None, None, false);
+        while let Some(arg) = args.next() {
+            if arg == "--no-image" {
+                no_image = true;
+            } else if arg == "--to" {
+                to = args.next().map(|a| a.to_string_lossy().into_owned());
+            } else {
+                file = Some(PathBuf::from(arg));
+            }
+        }
+        std::process::exit(send_cli(file, !no_image, to));
     }
     let initial = first.map(PathBuf::from);
     let options = eframe::NativeOptions {

@@ -97,24 +97,30 @@ pris en charge pour le découpage (les ré-enregistrer sans entrelacement).
 | Origine                    | Recadrer sur tout le plan               |
 | Molette, clic milieu/droit | Zoomer, déplacer la vue                 |
 
-**Envoyer au téléphone** copie le plan sur le téléphone, qui l'ouvre
-aussitôt :
+**Envoyer au téléphone** (Ctrl+E) cherche les téléphones joignables et
+les liste par leur nom ; on choisit celui qui reçoit le plan :
 
-- **par le Wi-Fi**, sans adb ni mode développeur : il suffit que l'appli
-  soit ouverte sur un téléphone du même réseau. L'ordinateur la cherche
-  parmi ses voisins (même /24, port TCP 38741 : une connexion sortante,
-  rien à ouvrir dans son pare-feu) et retient son adresse dans
-  `~/.config/cartographer/phone` pour la fois suivante. Si elle n'est pas
-  trouvée (réseau plus large, ou isolation des clients Wi-Fi), y écrire
-  l'adresse affichée dans les réglages de l'appli. L'avancement s'affiche
-  dans la barre d'état. Attention : tout appareil du réseau local peut
-  ainsi déposer des plans sur le téléphone tant que l'appli est ouverte (pas
-  sur un Wi-Fi public, donc) ;
-- sinon **par `adb`**, si un téléphone est connecté (USB ou débogage sans
-  fil).
- La case **« avec la carte »** envoie aussi la carte :
-ses tuiles (ou l'image elle-même si elle est petite et pas encore découpée) ;
-décochée, seul le graphe (quelques Ko) part, sans référence à la carte. Sans interface : `cartographer --send plan.cartograph [--no-image]`.
+- **par le Wi-Fi**, sans adb ni mode développeur, les téléphones dont
+  l'appli est ouverte et **« Visible sur le réseau »** (dans ses réglages,
+  qui donnent aussi leur nom). L'ordinateur les cherche parmi ses voisins
+  (même /24, port TCP 38741 : une connexion sortante, rien à ouvrir dans
+  son pare-feu), ainsi qu'aux adresses de `~/.config/cartographer/phone`
+  (une par ligne : celles des téléphones déjà servis, ou à écrire à la main
+  si le téléphone n'est pas trouvé, réseau plus large par exemple). Le
+  téléphone **demande d'accepter** le plan ; s'il en a déjà un du même nom,
+  on choisit de le **remplacer** (ses notes de terrain sont gardées) ou de
+  **garder les deux** (la copie est numérotée : « Plan 2 », avec sa carte
+  si une carte du même nom est déjà là). L'avancement s'affiche dans la
+  barre d'état des deux côtés ;
+- **par `adb`**, les téléphones connectés (USB ou débogage sans fil) : copie
+  directe, sans demande.
+
+La case **« avec la carte »** envoie aussi la carte : ses tuiles (ou
+l'image elle-même si elle est petite et pas encore découpée) ; décochée,
+seul le graphe (quelques Ko) part, sans référence à la carte. Sans
+interface : `cartographer --send plan.cartograph [--no-image] [--to <téléphone>]`
+(`--to` : nom, adresse ou numéro de série adb ; facultatif s'il n'y a
+qu'un téléphone).
 
 La langue (français / anglais) se choisit en haut à droite ; le choix est
 retenu dans `~/.config/cartographer/language`.
@@ -142,7 +148,8 @@ les décompresser dans `~/Android/Sdk/cmdline-tools/latest`, puis :
 ### Téléphone
 
 Le mode développeur ne sert qu'à `make phone` et `make logcat` : sans lui,
-l'appli s'installe avec `make serve-apk` et reçoit les plans par le Wi-Fi.
+l'appli s'installe avec `make serve-apk` et reçoit les plans par le Wi-Fi
+(réglage « Visible sur le réseau »).
 
 Pour adb : activer les options développeur (Paramètres → À propos du téléphone →
 Informations sur le logiciel → toucher 7 fois « Numéro de version »).
@@ -194,8 +201,13 @@ Sur le téléphone :
 - la liste en haut choisit le plan, « Recadrer » montre tout le plan,
   l'engrenage ouvre les réglages : langue, animations (déplacements et
   rotations, ou immédiats), rotation aimantée ou libre, carte affichée ou
-  non à l'ouverture d'un plan, dossier des plans, adresse Wi-Fi du
-  téléphone (réception des envois), légende des passages, état de la boussole ;
+  non à l'ouverture d'un plan, réception par Wi-Fi (« Visible sur le
+  réseau », désactivé par défaut ; nom du téléphone vu par l'ordinateur,
+  par défaut celui donné dans les paramètres d'Android), liste des plans,
+  légende des passages, état de la boussole ;
+- **supprimer un plan** : la corbeille à côté de son nom, dans les
+  réglages, après confirmation. Ses notes de terrain et leurs photos
+  partent avec lui, ainsi que sa carte si aucun autre plan ne s'en sert ;
 - **ouvrir une carte sans l'ordinateur** : « Ouvrir une image de carte… »
   (en bas de la liste des plans) choisit une image rangée sur le téléphone
   (stockage, carte SD, clé USB). Un PNG est lu en flux, même immense
@@ -269,6 +281,8 @@ L'appli reste en portrait : le cap est celui du haut de l'écran.
 `make preview` ouvre l'interface du téléphone sur l'ordinateur, avec une
 boussole simulée (← / →, Maj pour aller plus vite). Sans Java, le texte des
 notes se saisit directement et les photos ne sont pas disponibles.
+`PREVIEW_VISIBLE="Nom" make preview` le rend visible sur le réseau sous ce
+nom, pour essayer l'envoi depuis l'appli de bureau.
 
 L'APK contient un peu de Java (`carto-android/android/java`, compilé par
 `javac` et `d8`) : `MainActivity` étend la `NativeActivity` pour les boîtes

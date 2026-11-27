@@ -4,12 +4,15 @@
 //!
 //! Indépendante d'Android : elle tourne aussi sur ordinateur (aperçu).
 
+use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use carto_core::field::{FieldNotes, PHOTOS_SUBDIR, notes_path_for};
+use carto_core::transfer::{Decision, Offer};
 use carto_core::{NodeId, Plan};
 use carto_ui::{Item, LayerStatus, MapLayer, PlanView, View, i18n, tr, trf};
 use eframe::egui;
@@ -18,7 +21,7 @@ use crate::heading::{Heading, HeadingSource};
 use crate::import::{self, Import};
 use crate::native::{NativeResult, NativeUi, Outcome, opened_file};
 use crate::photos::{FULL_SIDE, PhotoCache, THUMB_SIDE};
-use crate::receive::Reception;
+use crate::receive::{Event, Reception};
 use crate::search_ui::{SearchAction, SearchState};
 
 /// Fréquence à laquelle on regarde si de nouveaux plans sont arrivés.
@@ -96,11 +99,13 @@ struct Settings {
     map_on_open: bool,
     /// Rotation à deux doigts aimantée tous les 45°.
     snap_rotation: bool,
+    /// Visible sur le réseau : l'ordinateur peut proposer des plans.
+    visible: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { animations: true, map_on_open: true, snap_rotation: true }
+        Settings { animations: true, map_on_open: true, snap_rotation: true, visible: false }
     }
 }
 
@@ -115,6 +120,7 @@ impl Settings {
                 "animations" => s.animations = on,
                 "map_on_open" => s.map_on_open = on,
                 "snap_rotation" => s.snap_rotation = on,
+                "visible" => s.visible = on,
                 _ => {}
             }
         }
@@ -123,10 +129,11 @@ impl Settings {
 
     fn save(&self, path: &Path) {
         let text = format!(
-            "animations={}\nmap_on_open={}\nsnap_rotation={}\n",
+            "animations={}\nmap_on_open={}\nsnap_rotation={}\nvisible={}\n",
             u8::from(self.animations),
             u8::from(self.map_on_open),
-            u8::from(self.snap_rotation)
+            u8::from(self.snap_rotation),
+            u8::from(self.visible)
         );
         if let Err(e) = fs::write(path, text) {
             log::warn!("{}: {e}", path.display());
@@ -192,9 +199,27 @@ pub struct PhoneApp {
     pending_native: usize,
     /// Carte ouverte sur le téléphone, en cours de découpage.
     import: Option<Import>,
-    /// Réception des plans envoyés par l'ordinateur sur le Wi-Fi.
-    reception: Reception,
+    /// Réception des plans envoyés par l'ordinateur sur le Wi-Fi (quand le
+    /// téléphone est visible sur le réseau).
+    reception: Option<Reception>,
+    /// Nom du téléphone, tel que l'ordinateur le voit.
+    device_name: Arc<Mutex<String>>,
+    /// Fichier où il est enregistré (absent : le nom de l'appareil).
+    name_file: Option<PathBuf>,
+    /// Envois proposés, en attente de réponse.
+    offers: VecDeque<PendingOffer>,
+    /// Plan en cours de réception : nom, part reçue.
+    receiving: Option<(String, f32)>,
+    /// Plan dont la suppression attend confirmation.
+    confirm_remove: Option<PathBuf>,
     ctx: egui::Context,
+}
+
+/// Envoi proposé par l'ordinateur, affiché jusqu'à la réponse.
+struct PendingOffer {
+    offer: Offer,
+    reply: SyncSender<Decision>,
+    since: Instant,
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -203,6 +228,21 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 fn display_name(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// Taille lisible : « 5,5 Mo », « 1,2 Go »...
+fn size_text(bytes: u64) -> String {
+    let (value, en, fr) = if bytes >= 1 << 30 {
+        (bytes as f64 / (1u64 << 30) as f64, "GB", "Go")
+    } else if bytes >= 1 << 20 {
+        (bytes as f64 / (1u64 << 20) as f64, "MB", "Mo")
+    } else {
+        return trf!("{} KB", "{} Ko", bytes.div_ceil(1024));
+    };
+    match i18n::current() {
+        i18n::Lang::Fr => format!("{} {fr}", format!("{value:.1}").replace('.', ",")),
+        i18n::Lang::En => format!("{value:.1} {en}"),
+    }
 }
 
 fn now_secs() -> u64 {
@@ -221,11 +261,17 @@ impl PhoneApp {
         }
         log::info!("plans: {}", dir.display());
         import::remove_leftovers(&dir);
-        let ctx = cc.egui_ctx.clone();
-        let reception = Reception::start(dir.clone(), move || ctx.request_repaint());
+        carto_core::transfer::remove_leftovers(&dir);
         let settings_file = lang_file.as_deref().and_then(Path::parent).map(|d| d.join("settings"));
         let settings = settings_file.as_deref().map(Settings::load).unwrap_or_default();
-        PhoneApp {
+        let name_file = lang_file.as_deref().and_then(Path::parent).map(|d| d.join("name"));
+        let saved_name = name_file.as_deref().and_then(|f| fs::read_to_string(f).ok());
+        let device_name = saved_name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty())
+            .or_else(|| platform.native.as_ref().and_then(|n| n.device_name()))
+            .unwrap_or_else(|| "Cartographer".to_owned());
+        let mut app = PhoneApp {
             screen: Screen::Map,
             photos: PhotoCache::new(dir.join(PHOTOS_SUBDIR)),
             dir,
@@ -253,8 +299,28 @@ impl PhoneApp {
             search: SearchState::default(),
             pending_native: 0,
             import: None,
-            reception,
+            reception: None,
+            device_name: Arc::new(Mutex::new(device_name)),
+            name_file,
+            offers: VecDeque::new(),
+            receiving: None,
+            confirm_remove: None,
             ctx: cc.egui_ctx.clone(),
+        };
+        app.set_visible(app.settings.visible);
+        app
+    }
+
+    /// Visible sur le réseau ou non : ouvre ou ferme l'écoute.
+    fn set_visible(&mut self, on: bool) {
+        if !on {
+            self.reception = None;
+            return;
+        }
+        if self.reception.is_none() {
+            let ctx = self.ctx.clone();
+            self.reception =
+                Some(Reception::start(self.dir.clone(), self.device_name.clone(), move || ctx.request_repaint()));
         }
     }
 
@@ -389,6 +455,18 @@ impl PhoneApp {
                 Ok(deg) => self.search.add_bearing(deg),
                 Err(_) => self.toast(tr!("Not a number.", "Ce n'est pas un nombre.")),
             },
+            "device-name" => {
+                let name = carto_core::transfer::field(&value);
+                if name.is_empty() {
+                    return;
+                }
+                if let Some(f) = &self.name_file
+                    && let Err(e) = fs::write(f, &name)
+                {
+                    log::warn!("{}: {e}", f.display());
+                }
+                *self.device_name.lock().unwrap() = name;
+            }
             "map" => match opened_file(&value) {
                 Ok((file, bytes, name)) => self.start_import(file, &name, bytes),
                 Err(e) => self.toast(&trf!("Failed: {e}", "Échec : {e}")),
@@ -793,32 +871,71 @@ impl PhoneApp {
         }
         ui.add_space(16.0);
 
-        ui.label(egui::RichText::new(tr!("Plans folder", "Dossier des plans")).strong());
-        ui.label(match self.files.len() {
-            0 => tr!("No plan received", "Aucun plan reçu").to_owned(),
-            1 => tr!("1 plan received", "1 plan reçu").to_owned(),
-            n => trf!("{n} plans received", "{n} plans reçus"),
-        });
-        ui.weak(self.dir.display().to_string());
-        ui.add_space(16.0);
-
         ui.label(egui::RichText::new(tr!("Receiving over Wi-Fi", "Réception par Wi-Fi")).strong());
-        match (&self.reception.error, carto_core::transfer::local_ipv4()) {
-            (Some(e), _) => {
+        let visible = egui::Button::selectable(
+            self.settings.visible,
+            tr!("Visible on the network (to receive plans)", "Visible sur le réseau (pour recevoir des plans)"),
+        )
+        .min_size(egui::vec2(ui.available_width(), 44.0));
+        if ui.add(visible).clicked() {
+            self.settings.visible = !self.settings.visible;
+            self.set_visible(self.settings.visible);
+            if let Some(f) = &self.settings_file {
+                self.settings.save(f);
+            }
+        }
+        let name = self.device_name.lock().unwrap().clone();
+        let mut rename = false;
+        ui.horizontal(|ui| {
+            ui.label(trf!("Name: {name}", "Nom : {name}"));
+            if self.platform.native.is_some() {
+                rename = ui.button(tr!("Change", "Modifier")).clicked();
+            }
+        });
+        if rename {
+            self.ask_text("device-name", tr!("Phone name", "Nom du téléphone"), &name, false, false);
+        }
+        match (&self.reception, carto_core::transfer::local_ipv4()) {
+            (None, _) => {}
+            (Some(Reception { error: Some(e), .. }), _) => {
                 ui.label(trf!("Unavailable: {e}", "Indisponible : {e}"));
             }
-            (None, Some(ip)) => {
+            (Some(_), Some(ip)) => {
                 ui.label(trf!("Address: {ip}", "Adresse : {ip}"));
             }
-            (None, None) => {
+            (Some(_), None) => {
                 ui.label(tr!("No network", "Pas de réseau"));
             }
         }
         ui.weak(tr!(
-            "On the computer, “Send to phone” finds this phone on the same Wi-Fi while the app is open.",
-            "Sur l'ordinateur, « Envoyer au téléphone » trouve ce téléphone sur le même Wi-Fi, l'appli \
-             étant ouverte."
+            "When visible, “Send to phone” on the computer lists this phone under this name (same Wi-Fi, app \
+             open). Each plan sent must be accepted here.",
+            "Visible, ce téléphone apparaît sous ce nom dans « Envoyer au téléphone » sur l'ordinateur (même \
+             Wi-Fi, appli ouverte). Chaque plan envoyé doit être accepté ici."
         ));
+        ui.add_space(16.0);
+
+        ui.label(egui::RichText::new(tr!("Plans", "Plans")).strong());
+        if self.files.is_empty() {
+            ui.label(tr!("No plan received", "Aucun plan reçu"));
+        }
+        let mut remove = None;
+        for f in &self.files {
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new("🗑").min_size(egui::vec2(44.0, 36.0))).clicked() {
+                        remove = Some(f.path.clone());
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(display_name(&f.path)).truncate());
+                    });
+                });
+            });
+        }
+        if remove.is_some() {
+            self.confirm_remove = remove;
+        }
+        ui.weak(self.dir.display().to_string());
         ui.add_space(16.0);
 
         ui.label(egui::RichText::new(tr!("Passages", "Passages")).strong());
@@ -862,19 +979,178 @@ impl PhoneApp {
         ui.weak(concat!("Cartographer ", env!("CARGO_PKG_VERSION")));
     }
 
-    /// Un plan arrivé par le Wi-Fi s'ouvre aussitôt (la carte, envoyée
-    /// avant lui, est déjà là).
-    fn poll_reception(&mut self) {
-        let plans: Vec<String> = self
-            .reception
-            .poll()
-            .into_iter()
-            .filter(|n| Path::new(n).extension().is_some_and(|x| x == carto_core::plan::EXTENSION))
-            .collect();
-        if let Some(name) = plans.last() {
-            self.scan();
-            self.toast(&trf!("Received: {}", "Reçu : {}", display_name(Path::new(name))));
+    /// Supprime un plan, ses notes de terrain et leurs photos, et sa carte si
+    /// aucun autre plan ne s'en sert.
+    fn remove_plan(&mut self, path: &Path) {
+        let plan = Plan::load(path).ok();
+        let notes = notes_path_for(path);
+        if let Ok(n) = FieldNotes::load(&notes) {
+            for photo in n.notes.iter().flat_map(|n| &n.photos) {
+                let _ = fs::remove_file(self.photos.dir().join(photo));
+            }
         }
+        let _ = fs::remove_file(&notes);
+        if let Err(e) = fs::remove_file(path) {
+            self.toast(&e.to_string());
+            return;
+        }
+        if let Some(image) = plan.and_then(|p| p.background).map(|bg| bg.file).filter(|f| !f.is_empty()) {
+            let used_elsewhere = self
+                .files
+                .iter()
+                .filter(|f| f.path != path)
+                .any(|f| Plan::load(&f.path).ok().and_then(|p| p.background).is_some_and(|bg| bg.file == image));
+            if !used_elsewhere {
+                let image = self.dir.join(&image);
+                let _ = fs::remove_file(carto_tiles::tiles_path_for(&image));
+                let _ = fs::remove_file(&image);
+            }
+        }
+        if self.opened.as_ref().is_some_and(|o| o.path == path) {
+            self.opened = None;
+            self.selected = None;
+            self.pin = None;
+        }
+        self.toast(&trf!("Deleted: {}", "Supprimé : {}", display_name(path)));
+        self.scan();
+    }
+
+    /// Confirmation de la suppression d'un plan.
+    fn remove_dialog(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.confirm_remove.clone() else { return };
+        let mut answer = None;
+        egui::Modal::new(egui::Id::unique("remove-plan")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 60.0).min(420.0));
+            ui.heading(trf!("Delete “{}”?", "Supprimer « {} » ?", display_name(&path)));
+            ui.add_space(8.0);
+            ui.label(tr!(
+                "Its field notes and photos are deleted too, and its map if no other plan uses it.",
+                "Ses notes de terrain et leurs photos sont supprimées aussi, et sa carte si aucun autre plan ne \
+                 s'en sert."
+            ));
+            ui.add_space(12.0);
+            let wide = egui::vec2(ui.available_width(), 44.0);
+            if ui.add(egui::Button::new(tr!("Delete", "Supprimer")).min_size(wide)).clicked() {
+                answer = Some(true);
+            }
+            if ui.add(egui::Button::new(tr!("Cancel", "Annuler")).min_size(wide)).clicked() {
+                answer = Some(false);
+            }
+        });
+        if let Some(yes) = answer {
+            self.confirm_remove = None;
+            if yes {
+                self.remove_plan(&path);
+            }
+        }
+    }
+
+    /// Événements de la réception Wi-Fi. Un plan arrivé s'ouvre aussitôt
+    /// (sa carte, envoyée avant lui, est déjà là).
+    fn poll_reception(&mut self) {
+        let events = self.reception.as_ref().map(Reception::poll).unwrap_or_default();
+        for event in events {
+            match event {
+                Event::Offer { offer, reply } => {
+                    self.offers.push_back(PendingOffer { offer, reply, since: Instant::now() })
+                }
+                Event::Progress(done, total) => {
+                    let name = self.receiving.take().map(|r| r.0).unwrap_or_default();
+                    self.receiving = Some((name, done as f32 / total.max(1) as f32));
+                }
+                Event::Received(file) => {
+                    self.receiving = None;
+                    // Sa carte a pu remplacer celle affichée (même nom).
+                    self.map.reload();
+                    self.scan();
+                    let path = self.dir.join(&file);
+                    if self.opened.as_ref().is_none_or(|o| o.path != path) {
+                        self.open(&path);
+                    }
+                    self.toast(&trf!("Received: {}", "Reçu : {}", display_name(&path)));
+                }
+                Event::Failed(e) => {
+                    self.receiving = None;
+                    self.toast(&trf!("Receiving failed: {e}", "Échec de la réception : {e}"));
+                }
+            }
+        }
+        // Sans réponse à temps, l'ordinateur a abandonné.
+        self.offers.retain(|o| o.since.elapsed() < carto_core::transfer::DECIDE_TIMEOUT);
+        if !self.offers.is_empty() {
+            self.ctx.request_repaint_after(Duration::from_secs(1));
+        }
+    }
+
+    /// Répond à l'envoi proposé le plus ancien.
+    fn answer_offer(&mut self, decision: Decision) {
+        let Some(p) = self.offers.pop_front() else { return };
+        if decision != Decision::Refuse {
+            self.receiving = Some((display_name(Path::new(&p.offer.plan_file)), 0.0));
+        }
+        let _ = p.reply.send(decision);
+    }
+
+    /// Fenêtre de l'envoi proposé (par-dessus tout l'écran).
+    fn offer_dialog(&mut self, ctx: &egui::Context) {
+        let Some(p) = self.offers.front() else { return };
+        let o = p.offer.clone();
+        let mut decision = None;
+        egui::Modal::new(egui::Id::unique("offer")).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 60.0).min(420.0));
+            let plan = display_name(Path::new(&o.plan_file));
+            ui.heading(tr!("Plan received", "Plan reçu"));
+            ui.add_space(8.0);
+            ui.label(trf!(
+                "“{}” sends the plan “{plan}” ({}).",
+                "« {} » envoie le plan « {plan} » ({}).",
+                o.computer,
+                size_text(o.bytes)
+            ));
+            if o.exists {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(trf!(
+                        "A plan “{plan}” is already on this phone.",
+                        "Un plan « {plan} » est déjà sur ce téléphone."
+                    ))
+                    .strong(),
+                );
+            }
+            ui.add_space(12.0);
+            let wide = egui::vec2(ui.available_width(), 44.0);
+            if o.exists {
+                if ui
+                    .add(egui::Button::new(tr!("Replace it", "Le remplacer")).min_size(wide))
+                    .on_hover_text(tr!("Its field notes are kept.", "Ses notes de terrain sont gardées."))
+                    .clicked()
+                {
+                    decision = Some(Decision::Replace);
+                }
+                if ui.add(egui::Button::new(tr!("Keep both", "Garder les deux")).min_size(wide)).clicked() {
+                    decision = Some(Decision::Copy);
+                }
+            } else if ui.add(egui::Button::new(tr!("Accept", "Accepter")).min_size(wide)).clicked() {
+                decision = Some(Decision::Replace);
+            }
+            if ui.add(egui::Button::new(tr!("Refuse", "Refuser")).min_size(wide)).clicked() {
+                decision = Some(Decision::Refuse);
+            }
+            if self.offers.len() > 1 {
+                ui.weak(trf!("{} more waiting", "{} autre(s) en attente", self.offers.len() - 1));
+            }
+        });
+        if let Some(d) = decision {
+            self.answer_offer(d);
+        }
+    }
+
+    /// Bandeau de la réception en cours.
+    fn receive_panel(&mut self, ui: &mut egui::Ui) {
+        let Some((name, part)) = &self.receiving else { return };
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(trf!("Receiving “{name}”", "Réception de « {name} »")).strong());
+        ui.add(egui::ProgressBar::new(*part).show_percentage());
     }
 
     /// Aperçu : ouvre la recherche avec ces angles déjà relevés (un
@@ -912,6 +1188,14 @@ impl PhoneApp {
         if open {
             self.screen = Screen::Note(id);
         }
+    }
+
+    /// Aperçu : visible sur le réseau, sous ce nom.
+    #[doc(hidden)]
+    pub fn demo_visible(&mut self, name: &str) {
+        *self.device_name.lock().unwrap() = name.to_owned();
+        self.settings.visible = true;
+        self.set_visible(true);
     }
 
     /// Oriente (ou non) la carte en continu selon la boussole.
@@ -1091,6 +1375,7 @@ impl PhoneApp {
             ui.add_space(4.0);
             self.top_bar(ui);
             self.import_panel(ui);
+            self.receive_panel(ui);
             if let Some(e) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
@@ -1505,5 +1790,7 @@ impl eframe::App for PhoneApp {
             }
             Screen::Map => self.map_screen(ui, &ctx, heading),
         }
+        self.remove_dialog(&ctx);
+        self.offer_dialog(&ctx);
     }
 }

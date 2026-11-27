@@ -1,6 +1,6 @@
-//! Envoi d'un plan au téléphone : par le Wi-Fi si l'appli est ouverte sur un
-//! téléphone du même réseau ([`carto_core::transfer`]), sinon par `adb`
-//! (USB ou débogage sans fil).
+//! Envoi d'un plan au téléphone choisi : par le Wi-Fi à un téléphone
+//! « visible sur le réseau » ([`carto_core::transfer`] ; il doit accepter
+//! l'envoi), ou par `adb` à un téléphone connecté (USB ou débogage sans fil).
 //!
 //! Le plan arrive dans le dossier des plans de l'appli
 //! ([`carto_core::phone_plans_dir`]), qui l'ouvre aussitôt.
@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use carto_core::Plan;
-use carto_core::transfer::{self, Phone};
+use carto_core::transfer::{self, Found, Phone};
 use carto_ui::{tr, trf};
 
 /// Délai de réponse du téléphone (Wi-Fi en veille compris).
@@ -49,28 +49,26 @@ fn run(cmd: &mut Command) -> Result<Output, String> {
     }
 }
 
-/// Numéro de série du téléphone à utiliser, ou un message expliquant
-/// pourquoi aucun n'est disponible.
-fn pick_device(adb: &Path) -> Result<String, String> {
-    let out = run(Command::new(adb).arg("devices"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let devices: Vec<(&str, &str)> =
-        text.lines().skip(1).filter_map(|l| l.split_once('\t')).map(|(s, st)| (s.trim(), st.trim())).collect();
-    if let Some((serial, _)) = devices.iter().find(|(_, st)| *st == "device") {
-        return Ok((*serial).to_owned());
-    }
-    if devices.iter().any(|(_, st)| *st == "unauthorized") {
-        return Err(tr!(
-            "Phone not authorized: unlock it and accept the “Allow USB debugging” prompt.",
-            "Téléphone non autorisé : déverrouillez-le et acceptez « Autoriser le débogage USB »."
-        )
-        .to_owned());
-    }
-    Err(tr!(
-        "No phone found. Plug it in over USB with USB debugging enabled.",
-        "Aucun téléphone détecté. Branchez-le en USB avec le débogage USB activé."
-    )
-    .to_owned())
+/// Téléphones connectés à adb (aucun si adb n'est pas installé).
+fn adb_devices() -> Vec<Target> {
+    let Ok(out) = run(Command::new(adb()).args(["devices", "-l"])) else { return vec![] };
+    parse_adb_devices(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Lit la sortie de `adb devices -l` : les appareils prêts (`device`).
+fn parse_adb_devices(text: &str) -> Vec<Target> {
+    text.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let serial = words.next()?;
+            let rest: Vec<&str> = words.collect();
+            (rest.first() == Some(&"device")).then(|| {
+                let model = rest.iter().find_map(|w| w.strip_prefix("model:")).unwrap_or("").replace('_', " ");
+                Target::Adb { serial: serial.to_owned(), model }
+            })
+        })
+        .collect()
 }
 
 /// Ce qu'il faut copier sur le téléphone pour l'image de fond `image` :
@@ -103,36 +101,125 @@ pub fn prepare(plan: &Plan, image: Option<PathBuf>) -> (String, Option<(PathBuf,
     (plan.to_json(), map)
 }
 
-/// Copie le plan (`contents`) sur le téléphone sous le nom `file_name`, et
-/// l'image de fond avant lui si elle est donnée (le téléphone ouvre le plan
-/// dès qu'il arrive : l'image doit déjà être là). `progress` reçoit la part
-/// envoyée, de 0 à 1 (Wi-Fi seulement). Bloquant : à appeler hors du fil de
-/// l'interface. Renvoie où le plan est arrivé.
+/// Téléphone auquel envoyer un plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// Visible sur le réseau local.
+    Wifi(Found),
+    /// Connecté à adb : numéro de série, modèle.
+    Adb { serial: String, model: String },
+}
+
+impl Target {
+    pub fn name(&self) -> &str {
+        match self {
+            Target::Wifi(f) => &f.name,
+            Target::Adb { model, serial } if model.is_empty() => serial,
+            Target::Adb { model, .. } => model,
+        }
+    }
+
+    /// Par où passe l'envoi.
+    pub fn via(&self) -> String {
+        match self {
+            Target::Wifi(f) => trf!("Wi-Fi, {}", "Wi-Fi, {}", f.addr.ip()),
+            Target::Adb { serial, .. } => format!("adb, {serial}"),
+        }
+    }
+
+    /// Désigné par `query` (`--to`) : son nom (sans tenir compte de la
+    /// casse), son adresse ou son numéro de série.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim();
+        self.name().eq_ignore_ascii_case(query)
+            || match self {
+                Target::Wifi(f) => f.addr.ip().to_string() == query || f.addr.to_string() == query,
+                Target::Adb { serial, .. } => serial == query,
+            }
+    }
+}
+
+/// Où en est un envoi.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    /// Le téléphone demande à la personne si elle accepte.
+    Waiting,
+    /// Part envoyée, de 0 à 1.
+    Sent(f32),
+}
+
+/// Les téléphones joignables : visibles sur le Wi-Fi, ou connectés à adb.
+/// Bloquant (une ou deux secondes).
+pub fn find_phones() -> Vec<Target> {
+    let file = remembered_file();
+    let extra: Vec<SocketAddr> = file
+        .as_deref()
+        .and_then(|f| fs::read_to_string(f).ok())
+        .map(|t| t.lines().filter_map(parse_addr).collect())
+        .unwrap_or_default();
+    let adb = std::thread::spawn(adb_devices);
+    let mut found: Vec<Target> =
+        transfer::scan(transfer::local_ipv4(), &extra, WIFI_TIMEOUT).into_iter().map(Target::Wifi).collect();
+    found.extend(adb.join().unwrap_or_default());
+    found
+}
+
+/// Nom de cet ordinateur, montré sur le téléphone.
+fn computer_name() -> String {
+    let host = fs::read_to_string("/proc/sys/kernel/hostname").or_else(|_| fs::read_to_string("/etc/hostname"));
+    host.ok()
+        .map(|h| h.trim().to_owned())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| tr!("Computer", "Ordinateur").to_owned())
+}
+
+/// Copie le plan (`contents`) sur le téléphone `target` sous le nom
+/// `file_name`, et la carte avant lui si elle est donnée (le téléphone ouvre
+/// le plan dès qu'il arrive : la carte doit déjà être là). Bloquant : à
+/// appeler hors du fil de l'interface. Renvoie où le plan est arrivé.
 pub fn send(
+    target: &Target,
     contents: String,
     file_name: String,
     map: Option<(PathBuf, String)>,
-    progress: &dyn Fn(f32),
+    progress: &dyn Fn(Progress),
 ) -> Result<String, String> {
-    if let Some(phone) = find_wifi_phone() {
-        return send_wifi(phone, contents, &file_name, map, progress);
+    match target {
+        Target::Wifi(found) => {
+            let phone = Phone::connect(found.addr, WIFI_TIMEOUT).map_err(|e| {
+                trf!(
+                    "{} no longer answers ({e}): is the app still open and visible?",
+                    "{} ne répond plus ({e}) : l'appli est-elle toujours ouverte et visible ?",
+                    found.name
+                )
+            })?;
+            let result = send_wifi(phone, contents, &file_name, map, progress)?;
+            remember(found.addr);
+            Ok(result)
+        }
+        Target::Adb { serial, .. } => send_adb(&adb(), serial, contents, &file_name, map),
     }
-    let adb = adb();
-    let Ok(serial) = pick_device(&adb) else {
-        return Err(tr!(
-            "No phone found: open Cartographer on the phone, on the same Wi-Fi as this computer.",
-            "Aucun téléphone trouvé : ouvrez Cartographer sur le téléphone, sur le même Wi-Fi que \
-             l'ordinateur."
-        )
-        .to_owned());
-    };
-    send_adb(&adb, &serial, contents, &file_name, map)
 }
 
-/// `$XDG_CONFIG_HOME/cartographer/phone` : adresse du dernier téléphone
-/// atteint par le Wi-Fi, essayée en premier (`192.168.1.42`, port facultatif).
+/// `$XDG_CONFIG_HOME/cartographer/phone` : adresses des téléphones déjà
+/// atteints par le Wi-Fi (une par ligne, port facultatif), essayées en plus
+/// des voisins de l'ordinateur.
 fn remembered_file() -> Option<PathBuf> {
     Some(crate::config_dir()?.join("phone"))
+}
+
+fn remember(addr: SocketAddr) {
+    let Some(file) = remembered_file() else { return };
+    let text = fs::read_to_string(&file).unwrap_or_default();
+    if text.lines().filter_map(parse_addr).any(|a| a == addr) {
+        return;
+    }
+    let mut lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let ip = addr.ip().to_string();
+    lines.push(&ip);
+    let keep = lines.len().saturating_sub(8);
+    let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+    let _ = fs::write(&file, lines[keep..].join("\n") + "\n");
 }
 
 fn parse_addr(text: &str) -> Option<SocketAddr> {
@@ -140,30 +227,12 @@ fn parse_addr(text: &str) -> Option<SocketAddr> {
     text.parse().ok().or_else(|| text.parse::<IpAddr>().ok().map(|ip| SocketAddr::new(ip, transfer::PORT)))
 }
 
-/// L'appli ouverte sur un téléphone du réseau local : d'abord à l'adresse
-/// retenue, sinon en cherchant parmi les voisins de l'ordinateur.
-fn find_wifi_phone() -> Option<Phone> {
-    let file = remembered_file();
-    let remembered = file.as_deref().and_then(|f| fs::read_to_string(f).ok()).and_then(|t| parse_addr(&t));
-    if let Some(phone) = remembered.and_then(|a| Phone::connect(a, WIFI_TIMEOUT).ok()) {
-        return Some(phone);
-    }
-    let phone = Phone::scan(transfer::local_ipv4()?, WIFI_TIMEOUT)?;
-    if let Some(f) = &file
-        && Some(phone.addr) != remembered
-    {
-        let _ = fs::create_dir_all(f.parent().unwrap_or(Path::new(".")));
-        let _ = fs::write(f, format!("{}\n", phone.addr.ip()));
-    }
-    Some(phone)
-}
-
 fn send_wifi(
     mut phone: Phone,
     contents: String,
     file_name: &str,
     map: Option<(PathBuf, String)>,
-    progress: &dyn Fn(f32),
+    progress: &dyn Fn(Progress),
 ) -> Result<String, String> {
     let map = match map {
         Some((local, name)) => {
@@ -173,16 +242,21 @@ fn send_wifi(
         }
         None => None,
     };
-    let total = (contents.len() as u64 + map.as_ref().map_or(0, |m| m.1)).max(1);
+    let total = contents.len() as u64 + map.as_ref().map_or(0, |m| m.1);
+    progress(Progress::Waiting);
+    if !phone.offer(file_name, total, &computer_name())? {
+        return Err(trf!("Refused on “{}”.", "Refusé sur « {} ».", phone.name));
+    }
+    let total = total.max(1);
     let mut done = 0;
-    let mut report = |sent: u64| progress((done + sent) as f32 / total as f32);
+    let mut report = |sent: u64| progress(Progress::Sent((done + sent) as f32 / total as f32));
     if let Some((mut file, size, name)) = map {
         phone.send(&name, size, &mut file, &mut report)?;
         done = size;
     }
-    let mut report = |sent: u64| progress((done + sent) as f32 / total as f32);
+    let mut report = |sent: u64| progress(Progress::Sent((done + sent) as f32 / total as f32));
     phone.send(file_name, contents.len() as u64, &mut contents.as_bytes(), &mut report)?;
-    Ok(format!("{} ({})", file_name, phone.addr.ip()))
+    Ok(format!("{file_name} → {}", phone.name))
 }
 
 fn send_adb(
@@ -220,6 +294,16 @@ pub fn file_name_for(plan_name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adb_list() {
+        let text = "List of devices attached\n\
+                    R5CT123 device usb:1-2 product:dm3q model:SM_S918B device:dm3q transport_id:3\n\
+                    192.168.0.42:40123 unauthorized transport_id:4\n\n";
+        assert_eq!(parse_adb_devices(text), [Target::Adb { serial: "R5CT123".into(), model: "SM S918B".into() }]);
+        let t = &parse_adb_devices(text)[0];
+        assert!(t.matches("sm s918b") && t.matches("R5CT123") && !t.matches("Pixel"));
+    }
 
     #[test]
     fn addresses() {

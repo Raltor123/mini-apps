@@ -89,6 +89,10 @@ fn main() -> eframe::Result {
                     v.split('/').map(|c| c.split(',').filter_map(|a| a.trim().parse().ok()).collect()).collect();
                 app.demo_search(&crossings);
             }
+            // PREVIEW_VISIBLE="Nom" : visible sur le réseau sous ce nom (réception Wi-Fi).
+            if let Some(name) = env("PREVIEW_VISIBLE") {
+                app.demo_visible(&name);
+            }
             // PREVIEW_IMPORT=carte.png : ouvre cette image comme une carte choisie sur le téléphone.
             if let Some(v) = env("PREVIEW_IMPORT") {
                 app.demo_import(std::path::Path::new(&v));

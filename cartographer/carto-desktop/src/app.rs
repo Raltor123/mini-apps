@@ -12,7 +12,14 @@ use carto_ui::plan_view::hit_test;
 use carto_ui::{Item, LayerStatus, MapLayer, PlanView, View, i18n, tr, trf};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, PointerButton};
 
-use crate::phone;
+use crate::phone::{self, Target};
+
+/// Fenêtre « Envoyer au téléphone » : les téléphones trouvés.
+struct Picker {
+    phones: Vec<Target>,
+    /// Recherche en cours.
+    searching: Option<Receiver<Vec<Target>>>,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
@@ -141,8 +148,11 @@ pub struct App {
     redo: Vec<Plan>,
     status: String,
     sending: Option<Receiver<Result<String, String>>>,
-    /// Part envoyée au téléphone (bits d'un `f32`, de 0 à 1).
+    /// Part envoyée au téléphone (bits d'un `f32`, de 0 à 1 ; négatif : en
+    /// attente de l'accord du téléphone).
     send_progress: Arc<AtomicU32>,
+    /// Choix du téléphone auquel envoyer le plan.
+    picker: Option<Picker>,
     lang_file: Option<PathBuf>,
 }
 
@@ -178,6 +188,7 @@ impl App {
             status: String::new(),
             sending: None,
             send_progress: Arc::new(AtomicU32::new(0)),
+            picker: None,
             lang_file,
         };
         if let Some(path) = initial {
@@ -417,6 +428,7 @@ impl App {
         self.map.reload();
     }
 
+    /// Ouvre le choix du téléphone et lance la recherche.
     fn send_to_phone(&mut self, ctx: &egui::Context) {
         if self.sending.is_some() {
             return;
@@ -429,6 +441,90 @@ impl App {
             .to_owned();
             return;
         }
+        let phones = self.picker.take().map(|p| p.phones).unwrap_or_default();
+        self.picker = Some(Picker { phones, searching: Some(Self::search_phones(ctx)) });
+    }
+
+    fn search_phones(ctx: &egui::Context) -> Receiver<Vec<Target>> {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(phone::find_phones());
+            ctx.request_repaint();
+        });
+        rx
+    }
+
+    /// Fenêtre du choix du téléphone.
+    fn picker_window(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.picker else { return };
+        if let Some(rx) = &picker.searching
+            && let Ok(phones) = rx.try_recv()
+        {
+            picker.phones = phones;
+            picker.searching = None;
+        }
+        let mut open = true;
+        let mut chosen = None;
+        let mut search_again = false;
+        egui::Window::new(tr!("Send to phone", "Envoyer au téléphone"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(340.0);
+                for target in &picker.phones {
+                    let text = egui::RichText::new(format!("📱 {}", target.name())).size(16.0);
+                    let button = egui::Button::new(text).min_size(egui::vec2(ui.available_width(), 36.0));
+                    if ui.add(button).on_hover_text(target.via()).clicked() {
+                        chosen = Some(target.clone());
+                    }
+                }
+                if picker.searching.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(tr!("Looking for phones…", "Recherche des téléphones…"));
+                    });
+                } else if picker.phones.is_empty() {
+                    ui.label(tr!("No phone found.", "Aucun téléphone trouvé."));
+                }
+                ui.add_space(4.0);
+                ui.weak(tr!(
+                    "On the phone, open Cartographer and turn on Settings → “Visible on the network”, on the same \
+                     Wi-Fi as this computer. The phone asks to accept the plan.",
+                    "Sur le téléphone, ouvrez Cartographer et activez Réglages → « Visible sur le réseau », sur le \
+                     même Wi-Fi que cet ordinateur. Le téléphone demande d'accepter le plan."
+                ));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            picker.searching.is_none(),
+                            egui::Button::new(tr!("Search again", "Rechercher à nouveau")),
+                        )
+                        .clicked()
+                    {
+                        search_again = true;
+                    }
+                });
+            });
+        if search_again {
+            picker.searching = Some(Self::search_phones(ctx));
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            open = false;
+        }
+        if !open {
+            self.picker = None;
+        }
+        if let Some(target) = chosen {
+            self.picker = None;
+            self.start_sending(ctx, target);
+        }
+    }
+
+    fn start_sending(&mut self, ctx: &egui::Context, target: Target) {
         let file_name = match self.path.as_deref().and_then(Path::file_name) {
             Some(n) => n.to_string_lossy().into_owned(),
             None => phone::file_name_for(&self.plan.name),
@@ -439,30 +535,36 @@ impl App {
         let ctx = ctx.clone();
         let progress = self.send_progress.clone();
         progress.store(0f32.to_bits(), Ordering::Relaxed);
+        self.status = trf!("Connecting to “{}”…", "Connexion à « {} »…", target.name());
         std::thread::spawn(move || {
-            let report = |p: f32| {
+            let report = |p: phone::Progress| {
+                let p = match p {
+                    phone::Progress::Waiting => -1.0,
+                    phone::Progress::Sent(p) => p,
+                };
                 let before = f32::from_bits(progress.swap(p.to_bits(), Ordering::Relaxed));
                 if (before * 100.0) as i32 != (p * 100.0) as i32 {
                     ctx.request_repaint();
                 }
             };
-            let _ = tx.send(phone::send(json, file_name, image, &report));
+            let _ = tx.send(phone::send(&target, json, file_name, image, &report));
             ctx.request_repaint();
         });
         self.sending = Some(rx);
-        self.status = tr!("Looking for the phone…", "Recherche du téléphone…").to_owned();
     }
 
     fn poll_sending(&mut self) {
         let Some(rx) = &self.sending else { return };
         let part = f32::from_bits(self.send_progress.load(Ordering::Relaxed));
-        if part > 0.0 {
+        if part < 0.0 {
+            self.status = tr!("Waiting for the phone to accept…", "En attente de l'accord du téléphone…").to_owned();
+        } else if part > 0.0 {
             self.status = trf!("Sending to the phone… {:.0} %", "Envoi au téléphone… {:.0} %", part * 100.0);
         }
         if let Ok(result) = rx.try_recv() {
             self.sending = None;
             self.status = match result {
-                Ok(remote) => trf!("Sent to the phone: {remote}", "Envoyé au téléphone : {remote}"),
+                Ok(remote) => trf!("Sent: {remote}", "Envoyé : {remote}"),
                 Err(e) => trf!("Sending failed: {e}", "Échec de l'envoi : {e}"),
             };
         }
@@ -1562,6 +1664,8 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // La fenêtre du choix du téléphone prend Échap pour elle.
+        self.picker_window(&ctx);
         self.poll_sending();
         self.poll_tiling();
         self.ensure_tiles(&ctx);
