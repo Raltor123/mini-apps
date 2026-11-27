@@ -145,6 +145,12 @@ impl App {
         app
     }
 
+    /// À la fermeture de l'application.
+    pub fn shutdown(&mut self) {
+        self.stop_playback();
+        self.jobs.shutdown();
+    }
+
     fn apply_engine_settings(&mut self) {
         if let Ok(engine) = &mut self.engine {
             engine.remote_components = self.settings.remote_components;
@@ -379,7 +385,7 @@ impl App {
         if narrow {
             egui::CentralPanel::default().show(ui, |ui| match self.tab {
                 Tab::List => self.list_ui(ui),
-                Tab::Side => egui::ScrollArea::vertical().show(ui, |ui| self.side_ui(ui)).inner,
+                Tab::Side => self.side_panel(ui),
                 Tab::Downloads => self.downloads_ui(ui),
             });
             return;
@@ -391,12 +397,11 @@ impl App {
             });
         }
         if !matches!(self.side, Side::None) {
-            egui::Panel::right("side").resizable(true).default_size(460.0).min_size(340.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    ui.add_space(6.0);
-                    self.side_ui(ui);
-                });
-            });
+            egui::Panel::right("side")
+                .resizable(true)
+                .default_size(460.0)
+                .min_size(340.0)
+                .show(ui, |ui| self.side_panel(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| self.list_ui(ui));
     }
@@ -409,7 +414,7 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
         ui.horizontal(|ui| {
-            let right = if narrow { 84.0 } else { 260.0 };
+            let right = if narrow { 190.0 } else { 260.0 };
             let edit = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .hint_text(tr!(
@@ -714,15 +719,25 @@ impl App {
             ui.add_space(8.0);
         }
 
+        if let Some(a) = action {
+            self.job_action(a);
+        }
+    }
+
+    /// Le bouton qui enregistre coupe et métadonnées, en bas du panneau
+    /// (toujours visible).
+    fn save_bar(&mut self, ui: &mut egui::Ui) {
+        let Side::Job(editor) = &mut self.side else { return };
+        let Some(job) = self.jobs.get(editor.job) else { return };
         let edit = editor.edit(job);
         let ready = job.state == State::Done && !job.editing;
+        let mut save = false;
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
             let button =
                 egui::Button::new(RichText::new(tr!("Save changes", "Enregistrer les modifications")).strong())
                     .min_size(vec2(ui.available_width().min(280.0), 34.0));
-            if ui.add_enabled(ready && edit.is_some(), button).clicked() {
-                action = Some(JobAction::Apply);
-            }
+            save = ui.add_enabled(ready && edit.is_some(), button).clicked();
             if job.editing {
                 ui.spinner();
             }
@@ -733,19 +748,26 @@ impl App {
         if let Some(e) = &job.edit_error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
-        let id = job.id;
-        match action {
-            Some(JobAction::Apply) => {
-                if let Some(edit) = edit {
-                    editor.player.stop();
-                    let cache = self.platform.cache_dir();
-                    let exact = self.settings.precise_cut;
-                    self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact, &self.ctx);
-                }
-            }
-            Some(a) => self.job_action(a),
-            None => {}
+        ui.add_space(4.0);
+        if save && let Some(edit) = edit {
+            let id = job.id;
+            editor.player.stop();
+            let cache = self.platform.cache_dir();
+            let exact = self.settings.precise_cut;
+            self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact, &self.ctx);
         }
+    }
+
+    /// Le panneau de côté : son contenu défile, le bouton d'enregistrement
+    /// reste en bas.
+    fn side_panel(&mut self, ui: &mut egui::Ui) {
+        if matches!(self.side, Side::Job(_)) {
+            egui::Panel::bottom("save").show(ui, |ui| self.save_bar(ui));
+        }
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add_space(6.0);
+            self.side_ui(ui);
+        });
     }
 
     fn job_action(&mut self, action: JobAction) {
@@ -760,7 +782,6 @@ impl App {
             JobAction::Retry(id) => self.jobs.retry(id),
             JobAction::Open(target) => self.platform.open(&target),
             JobAction::Show(id) => self.open_job(id),
-            JobAction::Apply => {}
         }
     }
 
@@ -927,7 +948,6 @@ enum JobAction {
     Retry(u64),
     Open(String),
     Show(u64),
-    Apply,
 }
 
 /// Annuler, réessayer, ouvrir le fichier ou son dossier.
