@@ -106,7 +106,9 @@ ligne des téléchargements le rouvre) :
 - **Passage à garder** : une barre avec la forme d'onde du son (calculée
   par ffmpeg une fois le fichier là), la tête de lecture et deux poignées
   (début et fin), plus, quand YouTube les connaît, les « moments les plus
-  revus » en fond et les chapitres. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
+  revus » en fond et les chapitres. Le bouton **Plus revus** (en bas à
+  droite de la barre, seulement s'ils existent) les passe devant, le son
+  restant en fond ; un second clic revient au son. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
   jusqu'à la fin du passage gardé (`ffplay` : sans fenêtre pour un MP3,
   dans une fenêtre pour une vidéo) ; ⏮ (ou Origine) ramène la tête de
   lecture au début du passage gardé. Un clic sur la barre (ou la glisser hors

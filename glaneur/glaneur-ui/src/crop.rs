@@ -70,6 +70,20 @@ impl Crop {
                 action = Some(CropAction::TogglePlay);
             }
             ui.monospace(format!("{} / {}", time::format(playhead), time::format(self.duration)));
+            // Bascule son / moments les plus revus, si YouTube les donne.
+            if !heatmap.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let heat = heat_first(ui.ctx());
+                    let label = tr!("Most replayed", "Plus revus");
+                    let hint = tr!(
+                        "Show YouTube's most replayed moments in front (the sound stays behind)",
+                        "Montrer devant les moments les plus revus sur YouTube (le son reste en fond)"
+                    );
+                    if ui.add(egui::Button::new(label).small().selected(heat)).on_hover_text(hint).clicked() {
+                        ui.ctx().data_mut(|d| d.insert_temp(heat_id(), !heat));
+                    }
+                });
+            }
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(tr!("Start", "Début"));
@@ -175,25 +189,33 @@ impl Crop {
         let (x0, x1) = (to_x(self.start), to_x(self.end));
         let kept = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
         painter.rect_filled(kept, 2.0, accent.gamma_multiply(0.3));
-        // Moments les plus revus, par-dessus.
+        // Devant : le son, ou les moments les plus revus ; l'autre en fond.
+        let heat = !heatmap.is_empty() && heat_first(ui.ctx());
+        let (front_kept, front_cut, back) = (0.75, 0.25, 0.12);
         if !heatmap.is_empty() {
             let mut points = vec![pos2(inner.left(), inner.bottom())];
             for (a, b, v) in heatmap {
                 points.push(pos2(to_x((a + b) / 2.0), inner.bottom() - v * (inner.height() - 8.0)));
             }
             points.push(pos2(inner.right(), inner.bottom()));
-            let fill = visuals.text_color().gamma_multiply(0.08);
             // Polygone non convexe : en bandes verticales.
             for w in points.windows(2) {
+                let inside = (w[0].x + w[1].x) / 2.0 >= x0 && (w[0].x + w[1].x) / 2.0 <= x1;
+                let alpha = match (heat, inside) {
+                    (false, _) => back * 0.7,
+                    (true, true) => front_kept * 0.6,
+                    (true, false) => front_cut * 0.6,
+                };
                 let quad = vec![w[0], w[1], pos2(w[1].x, inner.bottom()), pos2(w[0].x, inner.bottom())];
-                painter.add(Shape::convex_polygon(quad, fill, Stroke::NONE));
+                painter.add(Shape::convex_polygon(quad, visuals.text_color().gamma_multiply(alpha), Stroke::NONE));
             }
         }
         // Forme d'onde, plus marquée dans le passage gardé.
         if !waveform.is_empty() {
             let (mid, half) = (inner.center().y, inner.height() / 2.0 - 3.0);
+            let (kept, cut) = if heat { (back, back) } else { (front_kept, front_cut) };
             let (kept_color, cut_color) =
-                (visuals.text_color().gamma_multiply(0.75), visuals.text_color().gamma_multiply(0.25));
+                (visuals.text_color().gamma_multiply(kept), visuals.text_color().gamma_multiply(cut));
             let columns = inner.width().max(1.0) as usize;
             for col in 0..columns {
                 // La plus forte crête des points couverts par cette colonne.
@@ -228,6 +250,15 @@ impl Crop {
         }
         action
     }
+}
+
+/// Mémoire (de la session) du choix « plus revus » devant.
+fn heat_id() -> egui::Id {
+    egui::Id::unique("glaneur-heatmap-first")
+}
+
+fn heat_first(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(heat_id())).unwrap_or(false)
 }
 
 /// Un temps que l'on règle en glissant à gauche ou à droite (Maj : plus
