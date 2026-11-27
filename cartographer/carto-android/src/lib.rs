@@ -6,6 +6,7 @@ mod import;
 pub mod native;
 pub mod phone_app;
 mod photos;
+mod receive;
 mod search_ui;
 #[cfg(target_os = "android")]
 mod sensor;

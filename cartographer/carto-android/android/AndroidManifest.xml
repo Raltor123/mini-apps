@@ -13,6 +13,9 @@
          ce choix est donc sans conséquence. -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
+    <!-- Réception des plans envoyés par l'ordinateur sur le Wi-Fi. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- Portrait uniquement : le cap de la boussole est celui du haut de
          l'écran ; en paysage il faudrait tenir compte de la rotation. -->
     <application

@@ -18,6 +18,7 @@ use crate::heading::{Heading, HeadingSource};
 use crate::import::{self, Import};
 use crate::native::{NativeResult, NativeUi, Outcome, opened_file};
 use crate::photos::{FULL_SIDE, PhotoCache, THUMB_SIDE};
+use crate::receive::Reception;
 use crate::search_ui::{SearchAction, SearchState};
 
 /// Fréquence à laquelle on regarde si de nouveaux plans sont arrivés.
@@ -191,6 +192,8 @@ pub struct PhoneApp {
     pending_native: usize,
     /// Carte ouverte sur le téléphone, en cours de découpage.
     import: Option<Import>,
+    /// Réception des plans envoyés par l'ordinateur sur le Wi-Fi.
+    reception: Reception,
     ctx: egui::Context,
 }
 
@@ -218,6 +221,8 @@ impl PhoneApp {
         }
         log::info!("plans: {}", dir.display());
         import::remove_leftovers(&dir);
+        let ctx = cc.egui_ctx.clone();
+        let reception = Reception::start(dir.clone(), move || ctx.request_repaint());
         let settings_file = lang_file.as_deref().and_then(Path::parent).map(|d| d.join("settings"));
         let settings = settings_file.as_deref().map(Settings::load).unwrap_or_default();
         PhoneApp {
@@ -248,6 +253,7 @@ impl PhoneApp {
             search: SearchState::default(),
             pending_native: 0,
             import: None,
+            reception,
             ctx: cc.egui_ctx.clone(),
         }
     }
@@ -796,6 +802,25 @@ impl PhoneApp {
         ui.weak(self.dir.display().to_string());
         ui.add_space(16.0);
 
+        ui.label(egui::RichText::new(tr!("Receiving over Wi-Fi", "Réception par Wi-Fi")).strong());
+        match (&self.reception.error, carto_core::transfer::local_ipv4()) {
+            (Some(e), _) => {
+                ui.label(trf!("Unavailable: {e}", "Indisponible : {e}"));
+            }
+            (None, Some(ip)) => {
+                ui.label(trf!("Address: {ip}", "Adresse : {ip}"));
+            }
+            (None, None) => {
+                ui.label(tr!("No network", "Pas de réseau"));
+            }
+        }
+        ui.weak(tr!(
+            "On the computer, “Send to phone” finds this phone on the same Wi-Fi while the app is open.",
+            "Sur l'ordinateur, « Envoyer au téléphone » trouve ce téléphone sur le même Wi-Fi, l'appli \
+             étant ouverte."
+        ));
+        ui.add_space(16.0);
+
         ui.label(egui::RichText::new(tr!("Passages", "Passages")).strong());
         carto_ui::passage::legend(ui);
         ui.add_space(16.0);
@@ -835,6 +860,21 @@ impl PhoneApp {
         ui.add_space(16.0);
 
         ui.weak(concat!("Cartographer ", env!("CARGO_PKG_VERSION")));
+    }
+
+    /// Un plan arrivé par le Wi-Fi s'ouvre aussitôt (la carte, envoyée
+    /// avant lui, est déjà là).
+    fn poll_reception(&mut self) {
+        let plans: Vec<String> = self
+            .reception
+            .poll()
+            .into_iter()
+            .filter(|n| Path::new(n).extension().is_some_and(|x| x == carto_core::plan::EXTENSION))
+            .collect();
+        if let Some(name) = plans.last() {
+            self.scan();
+            self.toast(&trf!("Received: {}", "Reçu : {}", display_name(Path::new(name))));
+        }
     }
 
     /// Aperçu : ouvre la recherche avec ces angles déjà relevés (un
@@ -1432,6 +1472,7 @@ impl eframe::App for PhoneApp {
         ctx.request_repaint_after(SCAN_EVERY);
         self.poll_native(&ctx);
         self.poll_import();
+        self.poll_reception();
 
         // L'appli dessine sur toute la fenêtre, barres système comprises :
         // on réserve leur place en haut et en bas.
