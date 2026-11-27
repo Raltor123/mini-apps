@@ -99,9 +99,11 @@ le panneau de la vidéo, où l'on choisit la qualité avant de télécharger.
 « ⬇ N vidéos » (avec la qualité choisie à côté) les met toutes dans la
 file. Les cases servent aussi pour une recherche.
 
-On télécharge d'abord le **fichier entier** ; la coupe et les métadonnées
-se règlent ensuite, dans le panneau du téléchargement (un clic sur une
-ligne des téléchargements le rouvre) :
+On télécharge d'abord le **fichier entier**, dans un dossier de travail
+(`~/.local/share/glaneur/staging`, privé sur le téléphone) ; la coupe et
+les métadonnées se règlent ensuite, dans le panneau du téléchargement (un
+clic sur une ligne des téléchargements le rouvre), puis **Valider** range
+le fichier dans son dossier (Musique…) :
 
 - **Passage à garder** : une barre avec la forme d'onde du son (calculée
   par ffmpeg une fois le fichier là), la tête de lecture et deux poignées
@@ -132,8 +134,11 @@ ligne des téléchargements le rouvre) :
   le passage gardé, même modifiés en pleine lecture. Un fondu
   réencode le son (MP3 en VBR ~190 kb/s, AAC pour une vidéo, l'image
   restant copiée).
-- **Enregistrer** coupe le fichier, applique les fondus, réécrit ses
-  étiquettes et le renomme.
+- **Valider** (ou **Valider et suivant**, Ctrl+Entrée) coupe le fichier,
+  applique les fondus, réécrit ses étiquettes, le renomme et le range ;
+  **Tout valider** range tels quels tous ceux qui attendent. Un fichier
+  rangé se modifie encore (**Enregistrer**), sur place. Le réglage
+  « Ranger les téléchargements tout de suite » saute la validation.
   Un MP3 se coupe sans être réencodé (aucune perte, à 26 ms près) ; une vidéo est réencodée en H.264
   pour une coupe exacte (plus lent ; un réglage permet de couper sans
   réencoder, sur l'image clé précédente). Le fichier entier est gardé de
@@ -149,7 +154,11 @@ et étiqueté en ID3v2.3 avec la pochette (1000 × 1000 de Deezer, sinon la
 miniature YouTube) et le lien de la vidéo.
 
 **Téléchargements** (en bas) : avancement, débit et temps restant ; annuler,
-réessayer, ouvrir le fichier ou son dossier.
+réessayer, ouvrir le fichier ou son dossier ; « à valider » marque ceux qui
+ne sont pas encore rangés (✕ les supprime). La liste est gardée
+(`~/.local/share/glaneur/downloads.json`) : après une fermeture, on
+retrouve ses téléchargements, pour changer leurs métadonnées ou leur
+coupe ; ceux qui n'étaient pas finis reprennent.
 
 **Toute une série** (une playlist…) se règle un morceau après l'autre :
 ◀ / ▶ en haut du panneau (ou Page préc. / Page suiv.) passent au
@@ -209,8 +218,10 @@ Sur le téléphone :
   réglages) : YouTube refuse vite les versions anciennes (erreur 403).
 - L'écoute passe par le lecteur d'Android (le son seul, même pour une
   vidéo) ; les fondus s'y entendent aussi.
-- L'écran reste allumé pendant les téléchargements : Android peut
-  suspendre une appli en arrière-plan.
+- Les téléchargements continuent l'appli en arrière-plan (écran éteint,
+  autre appli) : un service Android, avec sa notification « Glaneur : N
+  téléchargements », l'empêche d'être suspendue. Fermer l'appli depuis
+  les applis récentes les arrête : ils reprennent au lancement suivant.
 
 ## Organisation
 
