@@ -1,0 +1,171 @@
+//! Ce que l'on règle sur un téléchargement : le passage à garder (avec un
+//! lecteur) et, pour un MP3, les métadonnées.
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use glaneur_core::cut::{Ffmpeg, is_audio};
+use glaneur_core::ytdlp::Kind;
+
+use crate::crop::{Crop, CropAction};
+use crate::jobs::{Edit, Job, State};
+use crate::meta::MetaEditor;
+use crate::platform::{Platform, Playback};
+
+/// Lecture d'un fichier ; la position avance avec l'horloge.
+#[derive(Default)]
+pub struct Player {
+    playback: Option<Box<dyn Playback>>,
+    /// Lecture lancée à cette position…
+    from: f64,
+    /// … à cet instant…
+    started: Option<Instant>,
+    /// … et arrêtée là.
+    until: f64,
+    /// Position à l'arrêt.
+    pos: f64,
+}
+
+impl Player {
+    pub fn is_playing(&self) -> bool {
+        self.playback.is_some()
+    }
+
+    pub fn position(&self) -> f64 {
+        match (self.playback.is_some(), self.started) {
+            (true, Some(t)) => (self.from + t.elapsed().as_secs_f64()).min(self.until),
+            _ => self.pos,
+        }
+    }
+
+    /// Joue `file` de `from` à `until`.
+    pub fn play(&mut self, platform: &dyn Platform, file: &Path, from: f64, until: f64) {
+        self.stop();
+        self.pos = from;
+        if until - from < 0.2 {
+            return;
+        }
+        self.playback = platform.play(file, from, until - from, !is_audio(file));
+        self.from = from;
+        self.until = until;
+        self.started = Some(Instant::now());
+    }
+
+    pub fn stop(&mut self) {
+        self.pos = self.position();
+        if let Some(mut p) = self.playback.take() {
+            p.stop();
+        }
+    }
+
+    /// Lecture finie toute seule ?
+    pub fn poll(&mut self) {
+        if let Some(p) = &mut self.playback
+            && !p.is_playing()
+        {
+            self.pos = self.position();
+            self.playback = None;
+        }
+    }
+}
+
+pub struct Editor {
+    pub job: u64,
+    pub meta: Option<MetaEditor>,
+    /// Une fois le fichier téléchargé (il faut sa durée).
+    pub crop: Option<Crop>,
+    pub player: Player,
+    /// Les étiquettes du téléchargement ont été reprises.
+    adopted: bool,
+}
+
+impl Editor {
+    pub fn new(ctx: &egui::Context, job: &Job) -> Editor {
+        let meta = (job.kind == Kind::Mp3)
+            .then(|| MetaEditor::new(ctx, &job.video, None, job.candidates.clone(), job.tags.clone()));
+        Editor { job: job.id, meta, crop: None, player: Player::default(), adopted: job.tags.is_some() }
+    }
+
+    /// Le fichier entier (celui que l'on écoute et que l'on coupe).
+    fn source(job: &Job) -> Option<PathBuf> {
+        job.original.clone().or_else(|| job.file.clone())
+    }
+
+    /// Suit le téléchargement : étiquettes trouvées, fichier arrivé.
+    pub fn sync(&mut self, job: &Job, ffmpeg: &Ffmpeg) {
+        self.player.poll();
+        if !self.adopted
+            && let (Some(meta), Some(tags)) = (&mut self.meta, &job.tags)
+        {
+            meta.adopt(tags);
+            self.adopted = true;
+        }
+        if self.crop.is_none()
+            && job.state == State::Done
+            && let Some(file) = Self::source(job)
+        {
+            let duration = ffmpeg.duration(&file).or(job.video.duration).unwrap_or(0.0);
+            self.crop = Some(Crop::new(duration, job.cut));
+        }
+    }
+
+    /// Ce qui a changé par rapport au fichier.
+    pub fn edit(&self, job: &Job) -> Option<Edit> {
+        let cut = self.crop.as_ref().map_or(job.cut, Crop::range);
+        let tags = self.meta.as_ref().map(|m| m.tags.clone()).filter(|t| Some(t) != job.tags.as_ref());
+        (cut != job.cut || tags.is_some()).then_some(Edit { tags, cut })
+    }
+
+    /// Lecture / pause (bouton ou barre d'espace).
+    pub fn toggle(&mut self, job: &Job, platform: &dyn Platform) {
+        self.player_action(job, platform, CropAction::TogglePlay);
+    }
+
+    fn player_action(&mut self, job: &Job, platform: &dyn Platform, action: CropAction) {
+        let (Some(crop), Some(file)) = (&self.crop, Self::source(job)) else { return };
+        let playing = self.player.is_playing();
+        // On écoute jusqu'à la fin du passage gardé, si l'on part d'avant.
+        let until = |from: f64| if from < crop.end - 0.2 { crop.end } else { crop.duration };
+        match action {
+            CropAction::TogglePlay if playing => self.player.stop(),
+            CropAction::TogglePlay => {
+                let mut from = self.player.position();
+                if from >= until(from) - 0.2 {
+                    from = crop.start;
+                }
+                self.player.play(platform, &file, from, until(from));
+            }
+            CropAction::Seek(t) if playing => self.player.play(platform, &file, t, until(t)),
+            CropAction::Seek(t) => {
+                self.player.stop();
+                self.player.pos = t;
+            }
+        }
+    }
+
+    /// Dessine la coupe et son lecteur.
+    pub fn crop_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        job: &Job,
+        platform: &dyn Platform,
+        heatmap: &[(f64, f64, f32)],
+        chapters: &[glaneur_core::Chapter],
+    ) {
+        let Some(crop) = &mut self.crop else { return };
+        let playing = self.player.is_playing();
+        let action = crop.ui(ui, heatmap, chapters, self.player.position(), playing);
+        if playing {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(action) = action {
+            self.player_action(job, platform, action);
+        }
+    }
+}
+
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.player.stop();
+    }
+}

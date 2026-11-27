@@ -1,20 +1,24 @@
 //! L'écran : barre de recherche, liste des vidéos (recherche ou playlist),
-//! fiche de la vidéo choisie (format, coupe, métadonnées), téléchargements.
+//! panneau de la vidéo choisie, téléchargements.
+//!
+//! Un MP3 se télécharge dès le clic ; une vidéo après le choix de sa
+//! qualité. Ensuite seulement on coupe (avec un lecteur) et, pour un MP3,
+//! on choisit les métadonnées : le panneau montre alors le téléchargement.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{Receiver, channel};
 
 use egui::{Align, Color32, Key, Layout, RichText, vec2};
+use glaneur_core::cut::Ffmpeg;
 use glaneur_core::input::{self, Input};
 use glaneur_core::video::Resolved;
 use glaneur_core::ytdlp::{Engine, Kind};
 use glaneur_core::{Details, Playlist, Video, time};
 
-use crate::crop::{Crop, LISTEN_SECS, Listen};
+use crate::editor::Editor;
 use crate::i18n::{self, Lang};
-use crate::jobs::{Jobs, MetaPlan, State, speed_text};
-use crate::meta::MetaEditor;
-use crate::platform::{Platform, Playback};
+use crate::jobs::{Job, Jobs, MetaPlan, State, speed_text};
+use crate::platform::Platform;
 use crate::settings::{self, Settings};
 use crate::{tr, trf};
 
@@ -23,6 +27,9 @@ const PAGE: usize = 20;
 /// En dessous, une colonne et des onglets (téléphone).
 const NARROW: f32 = 760.0;
 const THUMB: egui::Vec2 = egui::vec2(160.0, 90.0);
+/// Les fichiers entiers mis de côté plus vieux que ça sont d'une session
+/// passée : effacés au démarrage.
+const ORIGINALS_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
 
 /// Ce que montre la liste.
 enum List {
@@ -48,27 +55,22 @@ enum Loaded {
     Playlist(Playlist),
 }
 
-/// La vidéo ouverte dans la fiche.
-struct Selected {
-    video: Video,
-    details: Option<Details>,
-    details_error: Option<String>,
-    mp3: bool,
-    height: Option<u32>,
-    crop: Crop,
-    meta: MetaEditor,
-}
-
-/// Modifier les étiquettes d'un MP3 déjà téléchargé.
-struct Retag {
-    job: u64,
-    meta: MetaEditor,
+/// Le panneau de côté.
+enum Side {
+    None,
+    /// Une vidéo pas encore téléchargée : MP3, ou vidéo de telle qualité.
+    Video {
+        video: Video,
+        height: Option<u32>,
+    },
+    /// Un téléchargement : coupe et métadonnées.
+    Job(Box<Editor>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     List,
-    Details,
+    Side,
     Downloads,
 }
 
@@ -76,6 +78,7 @@ pub struct App {
     platform: Box<dyn Platform>,
     settings: Settings,
     engine: Result<Engine, String>,
+    ffmpeg: Ffmpeg,
     yt_dlp_version: Option<Receiver<String>>,
     version: String,
     query: String,
@@ -85,14 +88,14 @@ pub struct App {
     /// Playlist du lien collé (`watch?v=…&list=…`).
     playlist_hint: Option<String>,
     checked: HashSet<String>,
-    selected: Option<Selected>,
+    side: Side,
     details_cache: HashMap<String, Details>,
-    details_rx: Option<(String, Receiver<Result<Details, String>>)>,
+    details_rx: HashMap<String, Receiver<Result<Details, String>>>,
     jobs: Jobs,
-    retag: Option<Retag>,
     tab: Tab,
     show_settings: bool,
-    playback: Option<Box<dyn Playback>>,
+    /// Télécharger le MP3 du lien dès qu'il est lu (`glaneur --mp3 <lien>`).
+    mp3_when_loaded: bool,
     ctx: egui::Context,
 }
 
@@ -105,8 +108,12 @@ impl App {
             ..Default::default()
         };
         let settings = Settings::load(platform.settings_file().as_deref(), defaults);
+        clean_originals(&platform.cache_dir());
+        let engine = platform.engine();
+        let ffmpeg = Ffmpeg::at(engine.as_ref().ok().and_then(|e| e.ffmpeg.as_deref()));
         let mut app = App {
-            engine: platform.engine(),
+            engine,
+            ffmpeg,
             platform,
             settings,
             yt_dlp_version: None,
@@ -117,14 +124,13 @@ impl App {
             list: List::Empty,
             playlist_hint: None,
             checked: HashSet::new(),
-            selected: None,
+            side: Side::None,
             details_cache: HashMap::new(),
-            details_rx: None,
+            details_rx: HashMap::new(),
             jobs: Jobs::default(),
-            retag: None,
             tab: Tab::List,
             show_settings: false,
-            playback: None,
+            mp3_when_loaded: false,
             ctx: ctx.clone(),
         };
         app.apply_engine_settings();
@@ -162,6 +168,12 @@ impl App {
         self.submit();
     }
 
+    /// Télécharge tout de suite le MP3 d'un lien de vidéo.
+    pub fn download_mp3_of(&mut self, link: &str) {
+        self.mp3_when_loaded = true;
+        self.open_text(link);
+    }
+
     /// Lance ce que la barre demande : recherche ou lien.
     fn submit(&mut self) {
         let Some(input) = Input::parse(&self.query) else { return };
@@ -173,28 +185,44 @@ impl App {
         let (tx, rx) = channel();
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
+            let resolved = |r: Resolved, playlist: Option<String>| match r {
+                Resolved::Video(details) => Loaded::Video { details, playlist },
+                Resolved::Playlist(p) => Loaded::Playlist(p),
+            };
             let result = match input {
                 Input::Search(query) => {
                     engine.search(&query, count).map(|videos| Loaded::Search { query, videos, asked: count })
                 }
-                Input::Video { id, playlist } => engine.resolve(&input::video_url(&id)).map(|r| match r {
-                    Resolved::Video(details) => Loaded::Video { details, playlist },
-                    Resolved::Playlist(p) => Loaded::Playlist(p),
-                }),
-                Input::Playlist(id) => engine.resolve(&input::playlist_url(&id)).map(|r| match r {
-                    Resolved::Video(details) => Loaded::Video { details, playlist: None },
-                    Resolved::Playlist(p) => Loaded::Playlist(p),
-                }),
-                Input::Url(url) => engine.resolve(&url).map(|r| match r {
-                    Resolved::Video(details) => Loaded::Video { details, playlist: None },
-                    Resolved::Playlist(p) => Loaded::Playlist(p),
-                }),
+                Input::Video { id, playlist } => engine.resolve(&input::video_url(&id)).map(|r| resolved(r, playlist)),
+                Input::Playlist(id) => engine.resolve(&input::playlist_url(&id)).map(|r| resolved(r, None)),
+                Input::Url(url) => engine.resolve(&url).map(|r| resolved(r, None)),
             };
             let _ = tx.send(result);
             ctx.request_repaint();
         });
         self.loading = Some(rx);
         self.error = None;
+    }
+
+    /// Les chapitres et « moments les plus revus » d'une vidéo, demandés une
+    /// fois.
+    fn want_details(&mut self, video: &Video) {
+        if self.details_cache.contains_key(&video.id) || self.details_rx.contains_key(&video.id) {
+            return;
+        }
+        let Some(engine) = self.engine().cloned() else { return };
+        let (tx, rx) = channel();
+        let url = video.url.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let result = engine.resolve(&url).and_then(|r| match r {
+                Resolved::Video(d) => Ok(*d),
+                Resolved::Playlist(_) => Err("playlist".to_string()),
+            });
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+        self.details_rx.insert(video.id.clone(), rx);
     }
 
     fn poll(&mut self) {
@@ -231,95 +259,96 @@ impl App {
                     self.details_cache.insert(video.id.clone(), *details);
                     self.list = List::Search { query: String::new(), videos: vec![video.clone()], asked: 1 };
                     self.playlist_hint = playlist;
-                    self.select(video);
-                }
-            }
-        }
-        if let Some((id, rx)) = &self.details_rx
-            && let Ok(result) = rx.try_recv()
-        {
-            let id = id.clone();
-            self.details_rx = None;
-            match result {
-                Ok(d) => {
-                    self.details_cache.insert(id.clone(), d.clone());
-                    if let Some(sel) = self.selected.as_mut().filter(|s| s.video.id == id) {
-                        sel.set_details(d);
-                    }
-                }
-                Err(e) => {
-                    if let Some(sel) = self.selected.as_mut().filter(|s| s.video.id == id) {
-                        sel.details_error = Some(e);
+                    if std::mem::take(&mut self.mp3_when_loaded) {
+                        self.download_mp3(video, true);
+                    } else {
+                        self.open_video(video);
                     }
                 }
             }
         }
-        if let Some(p) = &mut self.playback
-            && !p.is_playing()
-        {
-            self.playback = None;
+        let mut arrived = vec![];
+        self.details_rx.retain(|id, rx| match rx.try_recv() {
+            Ok(result) => {
+                arrived.push((id.clone(), result));
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(_) => false,
+        });
+        for (id, result) in arrived {
+            if let Ok(d) = result {
+                self.details_cache.insert(id, d);
+            }
         }
         let engine = self.engine.as_ref().ok();
         self.jobs.poll(engine, &self.settings, &self.ctx);
-        if self.jobs.active() > 0 {
+        if self.jobs.busy() > 0 {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
+        if let Side::Job(editor) = &mut self.side {
+            match self.jobs.get(editor.job) {
+                Some(job) => {
+                    editor.sync(job, &self.ffmpeg);
+                    if let (Some(meta), Some(d)) = (&mut editor.meta, self.details_cache.get(&job.video.id)) {
+                        meta.set_details(d);
+                    }
+                }
+                None => self.side = Side::None,
+            }
         }
     }
 
-    /// Ouvre la fiche d'une vidéo (et cherche ses détails et ses métadonnées).
-    fn select(&mut self, video: Video) {
-        if self.selected.as_ref().is_some_and(|s| s.video.id == video.id) {
-            self.tab = Tab::Details;
-            return;
-        }
-        self.stop_playback();
-        let mut sel = Selected {
-            crop: Crop::new(video.duration.unwrap_or(0.0)),
-            meta: MetaEditor::new(&self.ctx, &video, None, None, None),
-            mp3: self.settings.prefer_mp3,
-            height: self.settings.video_height,
-            details: None,
-            details_error: None,
-            video,
-        };
-        match self.details_cache.get(&sel.video.id) {
-            Some(d) => sel.set_details(d.clone()),
+    /// Ouvre le panneau d'une vidéo : son téléchargement s'il y en a un,
+    /// sinon le choix du format.
+    fn open_video(&mut self, video: Video) {
+        let existing = self.jobs.list.iter().rev().find(|j| j.video.id == video.id).map(|j| j.id);
+        match existing {
+            Some(id) => self.open_job(id),
             None => {
-                if let Some(engine) = self.engine().cloned() {
-                    let (tx, rx) = channel();
-                    let url = sel.video.url.clone();
-                    let ctx = self.ctx.clone();
-                    std::thread::spawn(move || {
-                        let result = engine.resolve(&url).and_then(|r| match r {
-                            Resolved::Video(d) => Ok(*d),
-                            Resolved::Playlist(_) => Err("playlist".to_string()),
-                        });
-                        let _ = tx.send(result);
-                        ctx.request_repaint();
-                    });
-                    self.details_rx = Some((sel.video.id.clone(), rx));
-                }
+                self.want_details(&video);
+                self.side = Side::Video { video, height: self.settings.video_height };
+                self.tab = Tab::Side;
             }
         }
-        self.selected = Some(sel);
-        self.tab = Tab::Details;
+    }
+
+    fn open_job(&mut self, id: u64) {
+        if matches!(&self.side, Side::Job(e) if e.job == id) {
+            self.tab = Tab::Side;
+            return;
+        }
+        let Some(job) = self.jobs.get(id) else { return };
+        let video = job.video.clone();
+        let mut editor = Editor::new(&self.ctx, job);
+        editor.sync(job, &self.ffmpeg);
+        self.side = Side::Job(Box::new(editor));
+        self.want_details(&video);
+        self.tab = Tab::Side;
+    }
+
+    fn meta_plan(&self) -> MetaPlan {
+        if self.settings.auto_metadata { MetaPlan::Auto } else { MetaPlan::FromVideo }
+    }
+
+    /// Télécharge le son d'une vidéo, tout de suite.
+    fn download_mp3(&mut self, video: Video, open: bool) {
+        let id = self.jobs.add(video, Kind::Mp3, self.meta_plan());
+        if open {
+            self.open_job(id);
+        }
+    }
+
+    fn download_video(&mut self, video: Video, height: Option<u32>, open: bool) {
+        let id = self.jobs.add(video, Kind::Video { max_height: height }, MetaPlan::FromVideo);
+        if open {
+            self.open_job(id);
+        }
     }
 
     fn stop_playback(&mut self) {
-        if let Some(mut p) = self.playback.take() {
-            p.stop();
-        }
-    }
-
-    /// Ajoute des vidéos à la file, métadonnées automatiques pour les MP3.
-    fn enqueue_quick(&mut self, videos: Vec<Video>, mp3: bool) {
-        for video in videos {
-            let (kind, meta) = if mp3 {
-                (Kind::Mp3, if self.settings.auto_metadata { MetaPlan::Auto } else { MetaPlan::FromVideo })
-            } else {
-                (Kind::Video { max_height: self.settings.video_height }, MetaPlan::FromVideo)
-            };
-            self.jobs.add(video, kind, None, meta);
+        if let Side::Job(editor) = &mut self.side {
+            editor.player.stop();
         }
     }
 
@@ -328,11 +357,15 @@ impl App {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.poll();
         let narrow = ui.available_width() < NARROW;
-        if ui.input(|i| i.key_pressed(Key::Escape)) && self.retag.is_none() && !self.show_settings {
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        if ui.input(|i| i.key_pressed(Key::Escape)) && !self.show_settings {
             self.stop_playback();
         }
+        // Espace : lecture / pause, hors saisie.
+        if !typing && ui.input(|i| i.key_pressed(Key::Space)) {
+            self.toggle_playback();
+        }
         self.settings_window(ui.ctx());
-        self.retag_window(ui.ctx());
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
@@ -346,7 +379,7 @@ impl App {
         if narrow {
             egui::CentralPanel::default().show(ui, |ui| match self.tab {
                 Tab::List => self.list_ui(ui),
-                Tab::Details => egui::ScrollArea::vertical().show(ui, |ui| self.details_ui(ui)).inner,
+                Tab::Side => egui::ScrollArea::vertical().show(ui, |ui| self.side_ui(ui)).inner,
                 Tab::Downloads => self.downloads_ui(ui),
             });
             return;
@@ -357,15 +390,21 @@ impl App {
                 self.downloads_ui(ui);
             });
         }
-        if self.selected.is_some() {
-            egui::Panel::right("details").resizable(true).default_size(460.0).min_size(340.0).show(ui, |ui| {
+        if !matches!(self.side, Side::None) {
+            egui::Panel::right("side").resizable(true).default_size(460.0).min_size(340.0).show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.add_space(6.0);
-                    self.details_ui(ui);
+                    self.side_ui(ui);
                 });
             });
         }
         egui::CentralPanel::default().show(ui, |ui| self.list_ui(ui));
+    }
+
+    fn toggle_playback(&mut self) {
+        let Side::Job(editor) = &mut self.side else { return };
+        let Some(job) = self.jobs.get(editor.job) else { return };
+        editor.toggle(job, self.platform.as_ref());
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
@@ -389,12 +428,9 @@ impl App {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let current = i18n::current();
-                if ui
-                    .small_button(current.other().code().to_uppercase())
-                    .on_hover_text(current.other().native_name())
-                    .clicked()
-                {
-                    i18n::choose(current.other(), self.platform.lang_file().as_deref());
+                let other = current.other();
+                if ui.small_button(other.code().to_uppercase()).on_hover_text(other.native_name()).clicked() {
+                    i18n::choose(other, self.platform.lang_file().as_deref());
                 }
                 if ui.button("⚙").on_hover_text(tr!("Settings", "Réglages")).clicked() {
                     self.show_settings = !self.show_settings;
@@ -419,11 +455,11 @@ impl App {
             };
             let tabs = [
                 (Tab::List, tr!("List", "Liste").to_string()),
-                (Tab::Details, tr!("Video", "Vidéo").to_string()),
+                (Tab::Side, tr!("Video", "Vidéo").to_string()),
                 (Tab::Downloads, downloads),
             ];
             for (tab, label) in tabs {
-                if tab == Tab::Details && self.selected.is_none() {
+                if tab == Tab::Side && matches!(self.side, Side::None) {
                     continue;
                 }
                 if ui.add(egui::Button::selectable(self.tab == tab, label).min_size(vec2(0.0, 32.0))).clicked() {
@@ -476,18 +512,20 @@ impl App {
         self.batch_bar(ui, &videos);
         ui.separator();
 
-        let mut open = None;
-        let mut quick = None;
+        let shown = match &self.side {
+            Side::Video { video, .. } => Some(video.id.clone()),
+            Side::Job(e) => self.jobs.get(e.job).map(|j| j.video.id.clone()),
+            Side::None => None,
+        };
+        let mut action = None;
         let mut load_more = false;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             for video in &videos {
-                let selected = self.selected.as_ref().is_some_and(|s| s.video.id == video.id);
+                let selected = shown.as_ref() == Some(&video.id);
                 let mut checked = self.checked.contains(&video.id);
                 match video_row(ui, video, selected, &mut checked) {
-                    RowAction::Open => open = Some(video.clone()),
-                    RowAction::Mp3 => quick = Some((video.clone(), true)),
-                    RowAction::Video => quick = Some((video.clone(), false)),
                     RowAction::None => {}
+                    a => action = Some((a, video.clone())),
                 }
                 if checked {
                     self.checked.insert(video.id.clone());
@@ -508,11 +546,16 @@ impl App {
                 });
             }
         });
-        if let Some(v) = open {
-            self.select(v);
-        }
-        if let Some((v, mp3)) = quick {
-            self.enqueue_quick(vec![v], mp3);
+        match action {
+            Some((RowAction::Mp3, v)) => self.download_mp3(v, true),
+            // La vidéo : d'abord le choix de la qualité.
+            Some((RowAction::Video, v)) => {
+                self.want_details(&v);
+                self.side = Side::Video { video: v, height: self.settings.video_height };
+                self.tab = Tab::Side;
+            }
+            Some((_, v)) => self.open_video(v),
+            None => {}
         }
         if load_more && let List::Search { query, asked, .. } = &self.list {
             let (query, count) = (query.clone(), asked + PAGE);
@@ -541,145 +584,183 @@ impl App {
             }
             ui.weak(trf!("{} checked:", "{} cochée(s) :", n));
             let chosen: Vec<Video> = videos.iter().filter(|v| self.checked.contains(&v.id)).cloned().collect();
-            if ui
-                .button(trf!("⬇ {} MP3", "⬇ {} MP3", n))
-                .on_hover_text(tr!(
-                    "Sound only, with the metadata of the most likely song",
-                    "Son seul, avec les métadonnées du morceau le plus probable"
-                ))
-                .clicked()
-            {
-                self.enqueue_quick(chosen.clone(), true);
+            let mp3 = ui.button(trf!("⬇ {} MP3", "⬇ {} MP3", n)).on_hover_text(tr!(
+                "Sound only, with the metadata of the most likely song",
+                "Son seul, avec les métadonnées du morceau le plus probable"
+            ));
+            if mp3.clicked() {
+                for v in chosen.clone() {
+                    self.download_mp3(v, false);
+                }
             }
+            ui.separator();
+            height_combo(ui, "batch-height", &mut self.settings.video_height);
             if ui.button(trf!("⬇ {} videos", "⬇ {} vidéos", n)).clicked() {
-                self.enqueue_quick(chosen, false);
+                for v in chosen {
+                    self.download_video(v, self.settings.video_height, false);
+                }
+                self.save_settings();
             }
         });
     }
 
-    fn details_ui(&mut self, ui: &mut egui::Ui) {
-        let can_play = self.platform.can_play();
-        let playing = self.playback.is_some();
-        let Some(sel) = &mut self.selected else {
-            ui.weak(tr!("Choose a video in the list.", "Choisissez une vidéo dans la liste."));
-            return;
-        };
+    fn side_ui(&mut self, ui: &mut egui::Ui) {
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.heading(tr!("Download", "Télécharger"));
+            ui.heading(match &self.side {
+                Side::Job(_) => tr!("Download", "Téléchargement"),
+                _ => tr!("Download", "Télécharger"),
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("✕").on_hover_text(tr!("Close", "Fermer")).clicked() {
                     close = true;
                 }
             });
         });
-        let width = ui.available_width();
-        if let Some(url) = &sel.video.thumbnail {
-            let w = width.min(360.0);
-            ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(w, w * 9.0 / 16.0)).corner_radius(6.0));
+        match &self.side {
+            Side::None => {
+                ui.weak(tr!("Choose a video in the list.", "Choisissez une vidéo dans la liste."));
+            }
+            Side::Video { .. } => self.video_side(ui),
+            Side::Job(_) => self.job_side(ui),
         }
-        ui.add(egui::Label::new(RichText::new(&sel.video.title).strong().size(16.0)).wrap());
-        ui.horizontal_wrapped(|ui| {
-            if let Some(c) = &sel.video.channel {
-                ui.label(c);
-            }
-            if let Some(d) = sel.video.duration {
-                ui.weak(time::format(d));
-            }
-            if ui.small_button("↗").on_hover_text(tr!("Open on YouTube", "Ouvrir sur YouTube")).clicked() {
-                self.platform.open(&sel.video.url);
-            }
+        if close {
+            self.side = Side::None;
+            self.tab = Tab::List;
+        }
+    }
+
+    /// Vidéo pas encore téléchargée : MP3 tout de suite, ou vidéo d'une
+    /// qualité choisie.
+    fn video_side(&mut self, ui: &mut egui::Ui) {
+        let Side::Video { video, height } = &mut self.side else { return };
+        video_header(ui, video, 360.0, self.platform.as_ref());
+        ui.add_space(10.0);
+        let mut mp3 = false;
+        let mut download = false;
+        let wide = vec2(ui.available_width().min(320.0), 34.0);
+        if ui
+            .add(
+                egui::Button::new(RichText::new(tr!("⬇ MP3 (sound only)", "⬇ MP3 (son seul)")).strong()).min_size(wide),
+            )
+            .clicked()
+        {
+            mp3 = true;
+        }
+        ui.weak(tr!(
+            "Only the audio stream is downloaded: much less data.",
+            "Seul le flux audio est téléchargé : bien moins de données."
+        ));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(tr!("Video quality", "Qualité de la vidéo"));
+            height_combo(ui, "height", height);
         });
-        if sel.details.is_none() && sel.details_error.is_none() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.weak(tr!("Chapters and streams…", "Chapitres et flux…"));
-            });
+        if ui.add(egui::Button::new(RichText::new(tr!("⬇ Video", "⬇ Vidéo")).strong()).min_size(wide)).clicked() {
+            download = true;
         }
-        if let Some(c) = sel.meta.recognized() {
+        ui.add_space(6.0);
+        ui.weak(tr!(
+            "Cutting and metadata come once it is downloaded.",
+            "La coupe et les métadonnées se règlent une fois le fichier téléchargé."
+        ));
+        let (video, height) = (video.clone(), *height);
+        if mp3 {
+            self.download_mp3(video, true);
+        } else if download {
+            self.download_video(video, height, true);
+        }
+    }
+
+    /// Un téléchargement : avancement, coupe avec lecteur, métadonnées.
+    fn job_side(&mut self, ui: &mut egui::Ui) {
+        let Side::Job(editor) = &mut self.side else { return };
+        let Some(job) = self.jobs.get(editor.job) else { return };
+        let platform = self.platform.as_ref();
+        video_header(ui, &job.video, 240.0, platform);
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(kind_label(job.kind));
+            job_status(ui, job);
+            action = job_buttons(ui, job);
+        });
+        if let Some(file) = &job.file {
+            ui.weak(file.display().to_string());
+        }
+        if let Some(c) = editor.meta.as_ref().and_then(|m| m.recognized()) {
             ui.colored_label(
                 Color32::from_rgb(60, 170, 90),
                 trf!("♫ Recognized: {} — {}", "♫ Reconnue : {} — {}", c.track.artist.name, c.track.title),
             );
         }
-        ui.add_space(6.0);
-
-        // Format.
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut sel.mp3, true, tr!("♫ MP3 (sound only)", "♫ MP3 (son seul)"));
-            ui.selectable_value(&mut sel.mp3, false, tr!("🎞 Video", "🎞 Vidéo"));
-            if !sel.mp3 {
-                egui::ComboBox::from_id_salt("height").selected_text(settings::height_label(sel.height)).show_ui(
-                    ui,
-                    |ui| {
-                        for h in settings::HEIGHTS {
-                            ui.selectable_value(&mut sel.height, h, settings::height_label(h));
-                        }
-                    },
-                );
-            }
-        });
-        if sel.mp3 {
-            ui.weak(tr!(
-                "Only the audio stream is downloaded: much less data.",
-                "Seul le flux audio est téléchargé : bien moins de données."
-            ));
-        }
-        ui.add_space(6.0);
-
-        // Coupe.
-        let (heatmap, chapters, audio) = match &sel.details {
-            Some(d) => (d.heatmap.as_slice(), d.chapters.as_slice(), d.audio_url.clone()),
-            None => (&[][..], &[][..], None),
-        };
-        let listen = sel.crop.ui(ui, heatmap, chapters, can_play && audio.is_some(), playing);
-        let range = sel.crop.range();
         ui.add_space(8.0);
 
-        // Métadonnées (MP3).
-        if sel.mp3 {
+        ui.strong(tr!("Part to keep", "Passage à garder"));
+        if editor.crop.is_some() {
+            let (heatmap, chapters) = match self.details_cache.get(&job.video.id) {
+                Some(d) => (d.heatmap.as_slice(), d.chapters.as_slice()),
+                None => (&[][..], &[][..]),
+            };
+            editor.crop_ui(ui, job, platform, heatmap, chapters);
+        } else {
+            ui.weak(tr!("Available once downloaded.", "Disponible une fois le fichier téléchargé."));
+        }
+        ui.add_space(8.0);
+
+        if let Some(meta) = &mut editor.meta {
             egui::CollapsingHeader::new(RichText::new(tr!("Metadata", "Métadonnées")).strong())
                 .default_open(true)
-                .show(ui, |ui| sel.meta.ui(ui));
+                .show(ui, |ui| meta.ui(ui));
+            ui.add_space(8.0);
         }
-        ui.add_space(8.0);
 
-        let label = if sel.mp3 {
-            tr!("⬇ Download the MP3", "⬇ Télécharger le MP3")
-        } else {
-            tr!("⬇ Download the video", "⬇ Télécharger la vidéo")
-        };
-        let button =
-            egui::Button::new(RichText::new(label).strong()).min_size(vec2(ui.available_width().min(320.0), 36.0));
-        let download = ui.add_enabled(self.engine.is_ok(), button).clicked();
-        let dir = if sel.mp3 { &self.settings.music_dir } else { &self.settings.video_dir };
-        ui.weak(trf!("Into {}", "Dans {}", dir.display()));
-
-        if download {
-            let (kind, meta) = if sel.mp3 {
-                (Kind::Mp3, MetaPlan::Fixed(Box::new(sel.meta.tags.clone())))
-            } else {
-                (Kind::Video { max_height: sel.height }, MetaPlan::FromVideo)
-            };
-            self.jobs.add(sel.video.clone(), kind, range, meta);
-            if let Some(j) = self.jobs.list.last_mut() {
-                j.candidates = Some(sel.meta.candidates.clone());
+        let edit = editor.edit(job);
+        let ready = job.state == State::Done && !job.editing;
+        ui.horizontal(|ui| {
+            let button =
+                egui::Button::new(RichText::new(tr!("Save changes", "Enregistrer les modifications")).strong())
+                    .min_size(vec2(ui.available_width().min(280.0), 34.0));
+            if ui.add_enabled(ready && edit.is_some(), button).clicked() {
+                action = Some(JobAction::Apply);
             }
+            if job.editing {
+                ui.spinner();
+            }
+        });
+        if job.state != State::Done && edit.is_some() {
+            ui.weak(tr!("Saved once downloaded.", "À enregistrer une fois le fichier téléchargé."));
         }
-        match listen {
-            Some(Listen::From(t)) => {
-                self.stop_playback();
-                if let Some(url) = audio {
-                    self.playback = self.platform.play(&url, t, LISTEN_SECS);
+        if let Some(e) = &job.edit_error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        let id = job.id;
+        match action {
+            Some(JobAction::Apply) => {
+                if let Some(edit) = edit {
+                    editor.player.stop();
+                    let cache = self.platform.cache_dir();
+                    let exact = self.settings.precise_cut;
+                    self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact, &self.ctx);
                 }
             }
-            Some(Listen::Stop) => self.stop_playback(),
+            Some(a) => self.job_action(a),
             None => {}
         }
-        if close {
-            self.stop_playback();
-            self.selected = None;
-            self.tab = Tab::List;
+    }
+
+    fn job_action(&mut self, action: JobAction) {
+        match action {
+            JobAction::Remove(id) => {
+                self.jobs.remove(id);
+                if matches!(&self.side, Side::Job(e) if e.job == id) {
+                    self.side = Side::None;
+                }
+            }
+            JobAction::Cancel(id) => self.jobs.cancel(id),
+            JobAction::Retry(id) => self.jobs.retry(id),
+            JobAction::Open(target) => self.platform.open(&target),
+            JobAction::Show(id) => self.open_job(id),
+            JobAction::Apply => {}
         }
     }
 
@@ -690,16 +771,25 @@ impl App {
                 && ui.small_button(tr!("Clear finished", "Retirer les terminés")).clicked()
             {
                 self.jobs.clear_finished();
+                if let Side::Job(e) = &self.side
+                    && self.jobs.get(e.job).is_none()
+                {
+                    self.side = Side::None;
+                }
             }
         });
         if self.jobs.list.is_empty() {
             ui.weak(tr!("Nothing yet.", "Rien pour l'instant."));
             return;
         }
+        let shown = match &self.side {
+            Side::Job(e) => Some(e.job),
+            _ => None,
+        };
         let mut action = None;
         egui::ScrollArea::vertical().id_salt("jobs").auto_shrink([false, false]).show(ui, |ui| {
             for job in self.jobs.list.iter().rev() {
-                ui.horizontal(|ui| {
+                let row = ui.horizontal(|ui| {
                     if let Some(url) = &job.video.thumbnail {
                         ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(64.0, 36.0)).corner_radius(3.0));
                     }
@@ -708,22 +798,20 @@ impl App {
                             (Some(t), Kind::Mp3) => t.file_stem(),
                             _ => job.video.title.clone(),
                         };
-                        let kind = match job.kind {
-                            Kind::Mp3 => "MP3",
-                            Kind::Video { .. } => tr!("Video", "Vidéo"),
-                        };
-                        let cut = job
-                            .range
-                            .map(|(a, b)| format!(" · {}–{}", time::format(a), time::format(b)))
-                            .unwrap_or_default();
-                        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                        let selected = shown == Some(job.id);
+                        let title = ui.add(egui::Button::selectable(selected, RichText::new(name).strong()).truncate());
+                        if title.clicked() {
+                            action = Some(JobAction::Show(job.id));
+                        }
                         ui.horizontal(|ui| {
-                            ui.weak(format!("{kind}{cut}"));
+                            let cut = job.cut.map(|(a, b)| format!(" · ✂ {}–{}", time::format(a), time::format(b)));
+                            ui.weak(format!("{}{}", kind_label(job.kind), cut.unwrap_or_default()));
                             job_status(ui, job);
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if job.state.is_finished()
+                            && !job.editing
                             && ui
                                 .small_button("✕")
                                 .on_hover_text(tr!("Remove from the list", "Retirer de la liste"))
@@ -731,95 +819,19 @@ impl App {
                         {
                             action = Some(JobAction::Remove(job.id));
                         }
-                        match &job.state {
-                            State::Done => {
-                                if let Some(file) = &job.file {
-                                    if ui.small_button(tr!("Open", "Ouvrir")).clicked() {
-                                        action = Some(JobAction::Open(file.display().to_string()));
-                                    }
-                                    if let Some(dir) = file.parent()
-                                        && ui.small_button(tr!("Folder", "Dossier")).clicked()
-                                    {
-                                        action = Some(JobAction::Open(dir.display().to_string()));
-                                    }
-                                }
-                                if job.kind == Kind::Mp3 {
-                                    let b = ui.add_enabled(
-                                        !job.retagging,
-                                        egui::Button::new(tr!("Metadata…", "Métadonnées…")).small(),
-                                    );
-                                    if b.clicked() {
-                                        action = Some(JobAction::Retag(job.id));
-                                    }
-                                }
-                            }
-                            State::Failed(_) | State::Cancelled => {
-                                if ui.small_button(tr!("Retry", "Réessayer")).clicked() {
-                                    action = Some(JobAction::Retry(job.id));
-                                }
-                            }
-                            _ => {
-                                if ui.small_button(tr!("Cancel", "Annuler")).clicked() {
-                                    action = Some(JobAction::Cancel(job.id));
-                                }
-                            }
+                        if let Some(a) = job_buttons(ui, job) {
+                            action = Some(a);
                         }
                     });
                 });
+                if row.response.interact(egui::Sense::click()).clicked() {
+                    action = Some(JobAction::Show(job.id));
+                }
                 ui.add_space(2.0);
             }
         });
-        match action {
-            Some(JobAction::Remove(id)) => self.jobs.remove(id),
-            Some(JobAction::Cancel(id)) => self.jobs.cancel(id),
-            Some(JobAction::Retry(id)) => self.jobs.retry(id),
-            Some(JobAction::Open(target)) => self.platform.open(&target),
-            Some(JobAction::Retag(id)) => {
-                if let Some(job) = self.jobs.list.iter().find(|j| j.id == id) {
-                    let current = job.file.as_deref().and_then(glaneur_core::Tags::read_mp3).map(|mut t| {
-                        t.cover_url = job.tags.as_ref().and_then(|j| j.cover_url.clone());
-                        t.deezer_id = job.tags.as_ref().and_then(|j| j.deezer_id);
-                        t
-                    });
-                    let meta = MetaEditor::new(
-                        &self.ctx,
-                        &job.video,
-                        job.range,
-                        job.candidates.clone(),
-                        current.or(job.tags.clone()),
-                    );
-                    self.retag = Some(Retag { job: id, meta });
-                }
-            }
-            None => {}
-        }
-    }
-
-    fn retag_window(&mut self, ctx: &egui::Context) {
-        let Some(retag) = &mut self.retag else { return };
-        let mut open = true;
-        let mut apply = false;
-        egui::Window::new(tr!("MP3 metadata", "Métadonnées du MP3"))
-            .open(&mut open)
-            .default_width(480.0)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                retag.meta.ui(ui);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    apply = ui.button(RichText::new(tr!("Apply", "Appliquer")).strong()).clicked();
-                    ui.weak(tr!(
-                        "Rewrites the tags and renames the file.",
-                        "Réécrit les étiquettes et renomme le fichier."
-                    ));
-                });
-            });
-        if apply {
-            let (id, tags) = (retag.job, retag.meta.tags.clone());
-            self.jobs.retag(id, tags, ctx);
-            self.retag = None;
-        } else if !open {
-            self.retag = None;
+        if let Some(a) = action {
+            self.job_action(a);
         }
     }
 
@@ -850,12 +862,6 @@ impl App {
                         });
                         ui.end_row();
                     }
-                    ui.label(tr!("Proposed format", "Format proposé"));
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.settings.prefer_mp3, true, "MP3");
-                        ui.selectable_value(&mut self.settings.prefer_mp3, false, tr!("Video", "Vidéo"));
-                    });
-                    ui.end_row();
                     ui.label(tr!("Video quality", "Qualité vidéo"));
                     egui::ComboBox::from_id_salt("set-height").selected_text(settings::height_label(self.settings.video_height)).show_ui(ui, |ui| {
                         for h in settings::HEIGHTS {
@@ -920,21 +926,87 @@ enum JobAction {
     Cancel(u64),
     Retry(u64),
     Open(String),
-    Retag(u64),
+    Show(u64),
+    Apply,
 }
 
-impl Selected {
-    fn set_details(&mut self, d: Details) {
-        if let Some(duration) = d.video.duration {
-            self.crop.set_duration(duration);
-            self.video.duration = Some(duration);
+/// Annuler, réessayer, ouvrir le fichier ou son dossier.
+fn job_buttons(ui: &mut egui::Ui, job: &Job) -> Option<JobAction> {
+    let mut action = None;
+    match &job.state {
+        State::Done => {
+            if let Some(file) = &job.file {
+                if ui.small_button(tr!("Open", "Ouvrir")).clicked() {
+                    action = Some(JobAction::Open(file.display().to_string()));
+                }
+                if let Some(dir) = file.parent()
+                    && ui.small_button(tr!("Folder", "Dossier")).clicked()
+                {
+                    action = Some(JobAction::Open(dir.display().to_string()));
+                }
+            }
         }
-        self.meta.set_details(&d);
-        self.details = Some(d);
+        State::Failed(_) | State::Cancelled => {
+            if ui.small_button(tr!("Retry", "Réessayer")).clicked() {
+                action = Some(JobAction::Retry(job.id));
+            }
+        }
+        _ => {
+            if ui.small_button(tr!("Cancel", "Annuler")).clicked() {
+                action = Some(JobAction::Cancel(job.id));
+            }
+        }
+    }
+    action
+}
+
+fn kind_label(kind: Kind) -> String {
+    match kind {
+        Kind::Mp3 => "MP3".to_string(),
+        Kind::Video { max_height } => format!("{} {}", tr!("Video", "Vidéo"), settings::height_label(max_height)),
     }
 }
 
-fn job_status(ui: &mut egui::Ui, job: &crate::jobs::Job) {
+fn height_combo(ui: &mut egui::Ui, id: &str, height: &mut Option<u32>) {
+    egui::ComboBox::from_id_salt(id).selected_text(settings::height_label(*height)).show_ui(ui, |ui| {
+        for h in settings::HEIGHTS {
+            ui.selectable_value(height, h, settings::height_label(h));
+        }
+    });
+}
+
+/// Miniature, titre, chaîne, durée.
+fn video_header(ui: &mut egui::Ui, video: &Video, max_width: f32, platform: &dyn Platform) {
+    if let Some(url) = &video.thumbnail {
+        let w = ui.available_width().min(max_width);
+        ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(w, w * 9.0 / 16.0)).corner_radius(6.0));
+    }
+    ui.add(egui::Label::new(RichText::new(&video.title).strong().size(16.0)).wrap());
+    ui.horizontal_wrapped(|ui| {
+        if let Some(c) = &video.channel {
+            ui.label(c);
+        }
+        if let Some(d) = video.duration {
+            ui.weak(time::format(d));
+        }
+        if ui.small_button("↗").on_hover_text(tr!("Open on YouTube", "Ouvrir sur YouTube")).clicked() {
+            platform.open(&video.url);
+        }
+    });
+}
+
+/// Efface les fichiers entiers mis de côté lors d'une session passée.
+fn clean_originals(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.is_some_and(|age| age > ORIGINALS_MAX_AGE) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn job_status(ui: &mut egui::Ui, job: &Job) {
     match &job.state {
         State::Waiting => {
             ui.weak(tr!("waiting", "en attente"));
@@ -981,7 +1053,7 @@ fn job_status(ui: &mut egui::Ui, job: &crate::jobs::Job) {
         }
         State::Done => {
             ui.colored_label(Color32::from_rgb(60, 170, 90), "✔");
-            if job.retagging {
+            if job.editing {
                 ui.spinner();
             }
         }
@@ -1042,7 +1114,7 @@ fn video_row(ui: &mut egui::Ui, video: &Video, selected: bool, checked: &mut boo
     child.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if ui
             .button(tr!("Video", "Vidéo"))
-            .on_hover_text(tr!("Download the video now", "Télécharger la vidéo tout de suite"))
+            .on_hover_text(tr!("Choose the quality and download", "Choisir la qualité et télécharger"))
             .clicked()
         {
             action = RowAction::Video;

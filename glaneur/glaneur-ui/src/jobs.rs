@@ -1,10 +1,16 @@
 //! La file des téléchargements : chacun dans un fil, quelques-uns à la fois.
+//!
+//! On télécharge le fichier entier ; la coupe et les métadonnées se règlent
+//! ensuite, sur le fichier ([`Jobs::apply`]). Avant la première coupe, le
+//! fichier entier est mis de côté dans le cache, pour pouvoir changer la
+//! coupe autant de fois qu'on veut.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use glaneur_core::cut::Ffmpeg;
 use glaneur_core::matching::{self, Candidate, Target};
 use glaneur_core::tags::{self, sanitize_file_name};
 use glaneur_core::ytdlp::{self, Engine, Kind, Progress, Request};
@@ -13,11 +19,9 @@ use glaneur_core::{Tags, Video, deezer};
 use crate::settings::Settings;
 use crate::tr;
 
-/// D'où viennent les métadonnées d'un MP3.
-#[derive(Clone, Debug)]
+/// D'où viennent les métadonnées d'un MP3 au téléchargement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetaPlan {
-    /// Celles choisies dans la fiche.
-    Fixed(Box<Tags>),
     /// Le morceau Deezer le plus probable s'il l'est assez, sinon d'après la
     /// vidéo.
     Auto,
@@ -58,7 +62,6 @@ pub struct Job {
     pub id: u64,
     pub video: Video,
     pub kind: Kind,
-    pub range: Option<(f64, f64)>,
     pub meta: MetaPlan,
     pub state: State,
     pub cancel: Arc<AtomicBool>,
@@ -66,17 +69,38 @@ pub struct Job {
     pub file: Option<PathBuf>,
     /// Les étiquettes écrites (MP3).
     pub tags: Option<Tags>,
-    /// Les morceaux Deezer trouvés (pour changer d'avis après coup).
+    /// Les morceaux Deezer trouvés au téléchargement.
     pub candidates: Option<Vec<Candidate>>,
-    /// Modification des étiquettes en cours.
-    pub retagging: bool,
+    /// Le passage gardé, si le fichier a été coupé.
+    pub cut: Option<(f64, f64)>,
+    /// Le fichier entier, mis de côté à la première coupe.
+    pub original: Option<PathBuf>,
+    /// Coupe ou étiquettes en cours d'écriture.
+    pub editing: bool,
+    pub edit_error: Option<String>,
+}
+
+/// Ce que l'on change sur un fichier téléchargé.
+#[derive(Clone, Debug)]
+pub struct Edit {
+    /// Nouvelles étiquettes (MP3).
+    pub tags: Option<Tags>,
+    /// Passage à garder (`None` : tout le fichier).
+    pub cut: Option<(f64, f64)>,
+}
+
+struct Edited {
+    file: PathBuf,
+    tags: Option<Tags>,
+    cut: Option<(f64, f64)>,
+    original: Option<PathBuf>,
 }
 
 enum Event {
     State(State),
     Matched { tags: Tags, candidates: Option<Vec<Candidate>> },
     Done(PathBuf),
-    Retagged(Result<(PathBuf, Tags), String>),
+    Edited(Result<Edited, String>),
 }
 
 /// Nouvelle d'un fil : le téléchargement concerné et ce qui arrive.
@@ -90,25 +114,34 @@ pub struct Jobs {
 }
 
 impl Jobs {
-    pub fn add(&mut self, video: Video, kind: Kind, range: Option<(f64, f64)>, meta: MetaPlan) {
+    /// Met une vidéo dans la file ; rend son numéro.
+    pub fn add(&mut self, video: Video, kind: Kind, meta: MetaPlan) -> u64 {
         self.next_id += 1;
         self.list.push(Job {
             id: self.next_id,
             video,
             kind,
-            range,
             meta,
             state: State::Waiting,
             cancel: Arc::new(AtomicBool::new(false)),
             file: None,
             tags: None,
             candidates: None,
-            retagging: false,
+            cut: None,
+            original: None,
+            editing: false,
+            edit_error: None,
         });
+        self.next_id
     }
 
-    pub fn active(&self) -> usize {
-        self.list.iter().filter(|j| j.state.is_active()).count()
+    pub fn get(&self, id: u64) -> Option<&Job> {
+        self.list.iter().find(|j| j.id == id)
+    }
+
+    /// Téléchargements ou modifications en cours.
+    pub fn busy(&self) -> usize {
+        self.list.iter().filter(|j| j.state.is_active() || j.editing).count()
     }
 
     pub fn pending(&self) -> usize {
@@ -136,21 +169,24 @@ impl Jobs {
                         job.file = Some(file);
                         job.state = State::Done;
                     }
-                    Event::Retagged(result) => {
-                        job.retagging = false;
+                    Event::Edited(result) => {
+                        job.editing = false;
                         match result {
-                            Ok((file, tags)) => {
-                                job.file = Some(file);
-                                job.tags = Some(tags);
+                            Ok(e) => {
+                                job.file = Some(e.file);
+                                job.tags = e.tags.or(job.tags.take());
+                                job.cut = e.cut;
+                                job.original = e.original;
+                                job.edit_error = None;
                             }
-                            Err(e) => job.state = State::Failed(e),
+                            Err(e) => job.edit_error = Some(e),
                         }
                     }
                 }
             }
         }
         let Some(engine) = engine else { return };
-        while self.active() < settings.parallel {
+        while self.list.iter().filter(|j| j.state.is_active()).count() < settings.parallel {
             let Some(i) = self.list.iter().position(|j| j.state == State::Waiting) else { break };
             self.list[i].state = State::Starting;
             let tx = self.sender();
@@ -159,15 +195,13 @@ impl Jobs {
                 id: job.id,
                 video: job.video.clone(),
                 kind: job.kind,
-                range: job.range,
-                meta: job.meta.clone(),
+                meta: job.meta,
                 cancel: Arc::clone(&job.cancel),
                 engine: engine.clone(),
                 out_dir: match job.kind {
                     Kind::Mp3 => settings.music_dir.clone(),
                     Kind::Video { .. } => settings.video_dir.clone(),
                 },
-                precise_cut: settings.precise_cut,
             };
             let ctx = ctx.clone();
             std::thread::spawn(move || work.run(&tx, &ctx));
@@ -192,32 +226,106 @@ impl Jobs {
         }
     }
 
+    /// Retire un téléchargement fini de la liste (le fichier reste ; le
+    /// fichier entier mis de côté est effacé).
     pub fn remove(&mut self, id: u64) {
-        self.list.retain(|j| j.id != id || !j.state.is_finished());
+        self.list.retain(|j| {
+            let keep = j.id != id || !j.state.is_finished() || j.editing;
+            if !keep && let Some(original) = &j.original {
+                let _ = std::fs::remove_file(original);
+            }
+            keep
+        });
     }
 
     pub fn clear_finished(&mut self) {
-        self.list.retain(|j| !j.state.is_finished() || matches!(j.state, State::Failed(_)));
+        let ids: Vec<u64> =
+            self.list.iter().filter(|j| matches!(j.state, State::Done | State::Cancelled)).map(|j| j.id).collect();
+        for id in ids {
+            self.remove(id);
+        }
     }
 
-    /// Réécrit les étiquettes d'un MP3 téléchargé, et le renomme.
-    pub fn retag(&mut self, id: u64, tags: Tags, ctx: &egui::Context) {
+    /// Coupe le fichier téléchargé et réécrit ses étiquettes (puis le
+    /// renomme d'après elles). `cache` : où mettre de côté le fichier entier.
+    pub fn apply(&mut self, id: u64, edit: Edit, ffmpeg: Ffmpeg, cache: PathBuf, exact: bool, ctx: &egui::Context) {
         let tx = self.sender();
         let Some(job) = self.list.iter_mut().find(|j| j.id == id) else { return };
         let Some(file) = job.file.clone() else { return };
-        job.retagging = true;
+        if job.editing || job.state != State::Done {
+            return;
+        }
+        job.editing = true;
+        job.edit_error = None;
+        let (current_cut, original) = (job.cut, job.original.clone());
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result =
-                write_tags(&file, &tags).and_then(|()| tags::rename_to(&file, &tags.file_stem())).map(|f| (f, tags));
-            let _ = tx.send((id, Event::Retagged(result)));
+            let result = apply_edit(&file, original, current_cut, edit, &ffmpeg, &cache, id, exact);
+            let _ = tx.send((id, Event::Edited(result)));
             ctx.request_repaint();
         });
     }
 }
 
+/// Le travail de [`Jobs::apply`], dans un fil.
+#[allow(clippy::too_many_arguments)]
+fn apply_edit(
+    file: &Path,
+    original: Option<PathBuf>,
+    current_cut: Option<(f64, f64)>,
+    edit: Edit,
+    ffmpeg: &Ffmpeg,
+    cache: &Path,
+    id: u64,
+    exact: bool,
+) -> Result<Edited, String> {
+    let err = |e: std::io::Error| format!("{} : {e}", file.display());
+    let mut original = original;
+    if edit.cut != current_cut {
+        match edit.cut {
+            Some((start, end)) => {
+                // Le fichier entier, mis de côté une fois pour toutes.
+                let source = match &original {
+                    Some(o) => o.clone(),
+                    None => {
+                        std::fs::create_dir_all(cache).map_err(err)?;
+                        let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                        let stored = cache.join(format!("{}-{id}.{ext}", std::process::id()));
+                        std::fs::copy(file, &stored).map_err(err)?;
+                        original = Some(stored.clone());
+                        stored
+                    }
+                };
+                let tmp = temp_name(file);
+                ffmpeg.cut(&source, &tmp, start, end, exact)?;
+                std::fs::rename(&tmp, file).map_err(err)?;
+            }
+            None => {
+                // Retour au fichier entier.
+                if let Some(o) = &original {
+                    std::fs::copy(o, file).map_err(err)?;
+                }
+            }
+        }
+    }
+    let mut file = file.to_path_buf();
+    let is_mp3 = file.extension().is_some_and(|e| e == "mp3");
+    if is_mp3 && let Some(tags) = &edit.tags {
+        write_tags(&file, tags)?;
+        file = tags::rename_to(&file, &tags.file_stem())?;
+    }
+    Ok(Edited { file, tags: edit.tags, cut: edit.cut, original })
+}
+
+/// `.nom.glaneur.ext`, à côté du fichier.
+fn temp_name(file: &Path) -> PathBuf {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((&name, ""));
+    file.with_file_name(format!(".{stem}.glaneur.{ext}"))
+}
+
 /// Télécharge la pochette et écrit les étiquettes.
-fn write_tags(file: &std::path::Path, tags: &Tags) -> Result<(), String> {
+fn write_tags(file: &Path, tags: &Tags) -> Result<(), String> {
     let cover = tags.cover_url.as_deref().and_then(|url| match deezer::fetch_bytes(url) {
         Ok(bytes) => Some(bytes),
         Err(e) => {
@@ -233,12 +341,10 @@ struct Work {
     id: u64,
     video: Video,
     kind: Kind,
-    range: Option<(f64, f64)>,
     meta: MetaPlan,
     cancel: Arc<AtomicBool>,
     engine: Engine,
     out_dir: PathBuf,
-    precise_cut: bool,
 }
 
 impl Work {
@@ -255,13 +361,12 @@ impl Work {
     }
 
     fn download(&self, send: &dyn Fn(Event)) -> Result<PathBuf, String> {
-        let (tags, candidates) = match (self.kind, &self.meta) {
+        let (tags, candidates) = match (self.kind, self.meta) {
             (Kind::Video { .. }, _) => (None, None),
-            (Kind::Mp3, MetaPlan::Fixed(tags)) => (Some((**tags).clone()), None),
             (Kind::Mp3, MetaPlan::FromVideo) => (Some(Tags::from_video(&self.video, None)), None),
             (Kind::Mp3, MetaPlan::Auto) => {
                 send(Event::State(State::Matching));
-                let found = matching::find(&Target::of(&self.video, self.range)).ok();
+                let found = matching::find(&Target::of(&self.video, None)).ok();
                 let best = found.as_ref().and_then(|c| c.first()).filter(|c| c.score >= matching::CONFIDENT);
                 let tags = match best {
                     Some(c) => {
@@ -287,8 +392,8 @@ impl Work {
         let request = Request {
             url: self.video.url.clone(),
             kind: self.kind,
-            range: self.range,
-            precise_cut: self.precise_cut,
+            range: None,
+            precise_cut: false,
             file_stem: tags::unique_stem(&self.out_dir, &stem, self.kind.extension()),
             out_dir: self.out_dir.clone(),
         };
@@ -327,12 +432,23 @@ pub fn speed_text(bytes_per_sec: f64) -> String {
 mod tests {
     use super::*;
 
-    /// Téléchargement réel (réseau, yt-dlp) : `cargo test -- --ignored`.
+    fn wait(jobs: &mut Jobs, engine: &Engine, settings: &Settings, until: impl Fn(&Job) -> bool) {
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        while !until(&jobs.list[0]) {
+            assert!(start.elapsed().as_secs() < 120, "trop long");
+            jobs.poll(Some(engine), settings, &ctx);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// Téléchargement réel (réseau, yt-dlp, ffmpeg) : `cargo test -- --ignored`.
     #[test]
     #[ignore]
-    fn downloads_a_cut_mp3_with_metadata() {
+    fn downloads_then_cuts_and_retags() {
         let engine = Engine::detect().expect("yt-dlp");
         let dir = std::env::temp_dir().join(format!("glaneur-jobs-{}", std::process::id()));
+        let cache = dir.join("cache");
         let settings = Settings { music_dir: dir.clone(), video_dir: dir.clone(), ..Default::default() };
         let video = Video {
             id: "VHoT4N43jK8".into(),
@@ -343,33 +459,46 @@ mod tests {
             ..Default::default()
         };
         let mut jobs = Jobs::default();
-        jobs.add(video, Kind::Mp3, Some((20.0, 32.0)), MetaPlan::Auto);
-        let ctx = egui::Context::default();
-        let start = std::time::Instant::now();
-        while !jobs.list[0].state.is_finished() {
-            assert!(start.elapsed().as_secs() < 120, "trop long");
-            jobs.poll(Some(&engine), &settings, &ctx);
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
+        let id = jobs.add(video, Kind::Mp3, MetaPlan::Auto);
+        wait(&mut jobs, &engine, &settings, |j| j.state.is_finished());
         let job = &jobs.list[0];
         assert_eq!(job.state, State::Done, "{:?}", job.state);
         let file = job.file.clone().unwrap();
         assert_eq!(file.file_name().unwrap(), "Stromae - Alors On Danse.mp3");
         let tags = Tags::read_mp3(&file).unwrap();
         assert_eq!(tags.artist, "Stromae");
-        assert!(!tags.album.is_empty());
         assert!(job.candidates.as_ref().is_some_and(|c| c.len() > 1));
+        let ffmpeg = Ffmpeg::default();
+        let full = ffmpeg.duration(&file).unwrap();
+        assert!(full > 200.0, "{full}");
 
-        // Changer d'avis après coup : nouvelles étiquettes, nouveau nom.
-        let other = Tags { title: "Autre titre".into(), ..tags };
-        jobs.retag(job.id, other, &ctx);
-        while jobs.list[0].retagging {
-            jobs.poll(Some(&engine), &settings, &ctx);
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        let renamed = jobs.list[0].file.clone().unwrap();
+        // Couper et changer le titre : fichier coupé, renommé, étiqueté.
+        let ctx = egui::Context::default();
+        let other = Tags { title: "Autre titre".into(), ..tags.clone() };
+        let edit = Edit { tags: Some(other), cut: Some((20.0, 32.0)) };
+        jobs.apply(id, edit, ffmpeg.clone(), cache.clone(), true, &ctx);
+        wait(&mut jobs, &engine, &settings, |j| !j.editing);
+        let job = &jobs.list[0];
+        assert_eq!(job.edit_error, None);
+        let renamed = job.file.clone().unwrap();
         assert_eq!(renamed.file_name().unwrap(), "Stromae - Autre titre.mp3");
         assert!(!file.exists());
+        let d = ffmpeg.duration(&renamed).unwrap();
+        assert!((d - 12.0).abs() < 0.2, "{d}");
+        assert_eq!(Tags::read_mp3(&renamed).unwrap().title, "Autre titre");
+
+        // Autre coupe, depuis le fichier entier ; puis plus de coupe.
+        jobs.apply(id, Edit { tags: None, cut: Some((0.0, 5.0)) }, ffmpeg.clone(), cache.clone(), true, &ctx);
+        wait(&mut jobs, &engine, &settings, |j| !j.editing);
+        assert!((ffmpeg.duration(&renamed).unwrap() - 5.0).abs() < 0.2);
+        jobs.apply(id, Edit { tags: Some(tags), cut: None }, ffmpeg.clone(), cache.clone(), true, &ctx);
+        wait(&mut jobs, &engine, &settings, |j| !j.editing);
+        let back = jobs.list[0].file.clone().unwrap();
+        assert!((ffmpeg.duration(&back).unwrap() - full).abs() < 0.5);
+        assert_eq!(back.file_name().unwrap(), "Stromae - Alors On Danse.mp3");
+
+        jobs.remove(id);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0, "le fichier entier mis de côté est effacé");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

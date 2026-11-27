@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use glaneur_core::ytdlp::Engine;
 
-/// Une écoute en cours (pour choisir où couper).
+/// Une lecture en cours (pour choisir où couper).
 pub trait Playback {
     fn is_playing(&mut self) -> bool;
     fn stop(&mut self);
@@ -13,6 +13,8 @@ pub trait Playback {
 pub trait Platform {
     /// Fichier des réglages.
     fn settings_file(&self) -> Option<PathBuf>;
+    /// Cache : les fichiers entiers mis de côté avant une coupe.
+    fn cache_dir(&self) -> PathBuf;
     /// Fichier de la langue choisie.
     fn lang_file(&self) -> Option<PathBuf>;
     fn default_music_dir(&self) -> PathBuf;
@@ -28,8 +30,9 @@ pub trait Platform {
     }
     /// Ouvre un fichier, un dossier ou un lien avec l'application par défaut.
     fn open(&self, _target: &str) {}
-    /// Écoute `secs` secondes d'un flux audio à partir de `start`.
-    fn play(&self, _url: &str, _start: f64, _secs: f64) -> Option<Box<dyn Playback>> {
+    /// Joue `secs` secondes d'un fichier téléchargé à partir de `start`
+    /// (`video` : avec l'image).
+    fn play(&self, _file: &Path, _start: f64, _secs: f64, _video: bool) -> Option<Box<dyn Playback>> {
         None
     }
     fn can_play(&self) -> bool {

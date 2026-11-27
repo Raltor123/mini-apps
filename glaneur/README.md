@@ -20,10 +20,10 @@ JavaScript (deno, ou node, bun, QuickJS) et un script, `yt-dlp-ejs`.
 | Outil         | Rôle                                         | Obligatoire |
 |---------------|----------------------------------------------|-------------|
 | `yt-dlp`      | recherche, informations, téléchargement      | oui         |
-| `ffmpeg`      | MP3, coupes, vidéo + son (fournit `ffplay`)  | oui         |
+| `ffmpeg`      | MP3, vidéo + son, coupes (fournit `ffplay`)  | oui         |
 | deno ou node  | moteur JavaScript pour les défis de YouTube  | recommandé  |
 | `yt-dlp-ejs`  | le script qui résout ces défis               | recommandé  |
-| `ffplay`      | écouter le passage avant de couper           | non         |
+| `ffplay`      | écouter / regarder pour choisir la coupe     | non         |
 | `xdg-desktop-portal` (+ un backend, `-gtk` convient) | choisir un dossier | non |
 
 Glaneur prend deno s'il est là (yt-dlp l'active d'office), sinon node, bun
@@ -50,10 +50,10 @@ pipx install 'yt-dlp[default]'      # se met à jour : pipx upgrade yt-dlp
 # (ou, sous Debian 13 : sudo apt install -t trixie-backports yt-dlp)
 ```
 
-Sous Fedora, le `ffmpeg-free` des dépôts suffit pour les MP3 et les vidéos
-entières ; mais sans encodeur libx264, une vidéo **coupée exactement** est
-réencodée en MPEG-4 part 2 (moins bon, moins bien lu). Le `ffmpeg` de
-[RPM Fusion](https://rpmfusion.org) l'a :
+Sous Fedora, le `ffmpeg-free` des dépôts suffit. Il n'a pas libx264 : une
+vidéo coupée exactement est alors réencodée avec libopenh264, moins
+efficace (fichier plus lourd à qualité égale). Le `ffmpeg` de
+[RPM Fusion](https://rpmfusion.org) a libx264 :
 `sudo dnf swap ffmpeg-free ffmpeg --allowerasing`.
 
 Pour compiler : Rust 1.88 ou plus (celui de Debian 13 est trop ancien :
@@ -80,6 +80,7 @@ make uninstall
 glaneur                                   # fenêtre vide
 glaneur stromae alors on danse            # lance la recherche
 glaneur 'https://youtu.be/VHoT4N43jK8'    # ouvre la vidéo
+glaneur --mp3 'https://youtu.be/VHoT4N43jK8'   # télécharge son MP3
 glaneur 'https://www.youtube.com/playlist?list=…'
 ```
 
@@ -90,47 +91,51 @@ sites que yt-dlp connaît. Un lien de vidéo vu dans une playlist
 
 **La liste** montre les vidéos avec leur miniature, durée, chaîne et vues.
 « Plus de résultats » en bas en demande d'autres. Sur chaque ligne, **MP3**
-et **Vidéo** téléchargent tout de suite ; un clic ouvre la **fiche**.
+télécharge le son tout de suite ; **Vidéo** (ou un clic sur la ligne) ouvre
+le panneau de la vidéo, où l'on choisit la qualité avant de télécharger.
 
 **Playlists** : toutes les vidéos arrivent cochées ; « ⬇ N MP3 » ou
-« ⬇ N vidéos » les met toutes dans la file. Les cases servent aussi pour
-une recherche.
+« ⬇ N vidéos » (avec la qualité choisie à côté) les met toutes dans la
+file. Les cases servent aussi pour une recherche.
 
-**La fiche** d'une vidéo :
+On télécharge d'abord le **fichier entier** ; la coupe et les métadonnées
+se règlent ensuite, dans le panneau du téléchargement (un clic sur une
+ligne des téléchargements le rouvre) :
 
-- **Format** : MP3 (son seul) ou vidéo MP4 (H.264 et AAC à résolution
-  égale, lisible partout), avec sa qualité maximale.
-- **Ne garder qu'un passage** : glisser les poignées de la barre (ou tout le
-  passage par son milieu), taper les temps (`1:23`, `83`, `1:02:03.5`), ou
-  prendre un chapitre. En fond, les « moments les plus revus » de YouTube.
-  ▶ écoute quelques secondes au début ou à la fin du passage (avec
-  `ffplay`). Seul le passage est téléchargé, coupé exactement (pour la
-  vidéo, la coupe exacte réencode : c'est plus lent ; un réglage permet de
-  couper au plus près sans réencoder).
+- **Passage à garder** : une barre avec la tête de lecture et deux poignées
+  (début et fin), les « moments les plus revus » de YouTube en fond et les
+  chapitres. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
+  (`ffplay` : sans fenêtre pour un MP3, dans une fenêtre pour une vidéo),
+  jusqu'à la fin du passage gardé. Un clic sur la barre déplace la tête de
+  lecture ; lâcher une poignée fait écouter la coupe. Les temps se tapent
+  aussi (`1:23`, `83`, `1:02:03.5`), ⇤ / ⇥ mettent le début ou la fin à la
+  tête de lecture, et un chapitre se prend d'un coup.
 - **Métadonnées** (MP3) : Glaneur devine l'artiste et le titre (d'après le
   titre de la vidéo, sans les « (Official Video) », « [Clip officiel] »…,
   et la chaîne), interroge Deezer de plusieurs façons et classe les morceaux
-  trouvés : ressemblance du titre et de l'artiste, durée (de la vidéo ou du
-  passage gardé), popularité, et une pénalité pour une autre version
-  (live, remix, reprise…) ou un invité absent de la vidéo. Le plus probable
-  est choisi s'il l'est assez, avec sa note ; on peut en prendre un autre,
+  trouvés : ressemblance du titre et de l'artiste, durée, popularité, et une
+  pénalité pour une autre version (live, remix, reprise…) ou un invité
+  absent de la vidéo. Au téléchargement, le plus probable est pris s'il est
+  assez sûr (sinon le titre de la vidéo) ; on peut en prendre un autre,
   chercher autrement, ou s'en tenir à la vidéo, puis tout modifier à la main.
   Une musique reconnue est signalée (« ♫ Reconnue : … »).
+- **Enregistrer les modifications** coupe le fichier et réécrit ses
+  étiquettes (le MP3 est renommé d'après elles). Un MP3 se coupe sans être
+  réencodé (aucune perte, à 26 ms près) ; une vidéo est réencodée en H.264
+  pour une coupe exacte (plus lent ; un réglage permet de couper sans
+  réencoder, sur l'image clé précédente). Le fichier entier est gardé de
+  côté (dans `~/.cache/glaneur`) tant que le téléchargement est dans la
+  liste : on peut recouper autrement, ou tout garder à nouveau.
 
 Le MP3 est nommé `Artiste - Titre.mp3` (sans écraser un fichier existant)
 et étiqueté en ID3v2.3 avec la pochette (1000 × 1000 de Deezer, sinon la
 miniature YouTube) et le lien de la vidéo.
 
 **Téléchargements** (en bas) : avancement, débit et temps restant ; annuler,
-réessayer, ouvrir le fichier ou son dossier. Les téléchargements rapides
-(boutons d'une ligne, playlists) prennent le morceau Deezer le plus
-probable s'il est assez sûr, sinon le titre de la vidéo ; **Métadonnées…**
-permet après coup d'en choisir un autre : les étiquettes sont réécrites et
-le fichier renommé.
+réessayer, ouvrir le fichier ou son dossier.
 
 **Réglages** (⚙) : dossiers des MP3 et des vidéos (par défaut ceux de
-`~/.config/user-dirs.dirs`, sinon `~/Music` et `~/Videos`), format proposé,
-qualité vidéo, téléchargements simultanés, coupes exactes, métadonnées
+`~/.config/user-dirs.dirs`, sinon `~/Music` et `~/Videos`), qualité vidéo, téléchargements simultanés, coupes exactes, métadonnées
 automatiques, solveur de yt-dlp, langue. Ils sont dans
 `~/.config/glaneur/settings.json`.
 
@@ -147,7 +152,7 @@ onglets : Liste, Vidéo, Téléchargements.
 
 ```sh
 make test            # tests unitaires
-make test-online     # essais réels (réseau) : téléchargement coupé, Deezer, étiquettes
+make test-online     # essais réels (réseau) : téléchargement, Deezer, coupe, étiquettes
 cargo run -p glaneur-core --example probe -- meta 'https://youtu.be/VHoT4N43jK8'
 ```
 

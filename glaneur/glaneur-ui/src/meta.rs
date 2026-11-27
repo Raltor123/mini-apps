@@ -110,6 +110,18 @@ impl MetaEditor {
         }
     }
 
+    /// Ce que le téléchargement a trouvé, tant que l'utilisateur n'a rien
+    /// choisi lui-même.
+    pub fn adopt(&mut self, tags: &Tags) {
+        if self.chosen_by_user {
+            return;
+        }
+        self.details_rx = None;
+        self.choice = tags.deezer_id.map_or(Choice::Video, Choice::Track);
+        self.tags = tags.clone();
+        self.chosen_by_user = true;
+    }
+
     /// Le meilleur morceau, s'il est assez probable pour dire « c'est une
     /// musique ».
     pub fn recognized(&self) -> Option<&Candidate> {

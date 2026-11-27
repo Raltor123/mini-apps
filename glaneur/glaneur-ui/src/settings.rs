@@ -11,8 +11,6 @@ pub struct Settings {
     pub music_dir: PathBuf,
     /// Où vont les vidéos.
     pub video_dir: PathBuf,
-    /// Format proposé d'abord : MP3 (sinon vidéo).
-    pub prefer_mp3: bool,
     /// Hauteur maximale des vidéos (`None` : la meilleure).
     pub video_height: Option<u32>,
     /// Coupe exacte des vidéos (réencodage : plus lent).
@@ -32,7 +30,6 @@ impl Default for Settings {
         Settings {
             music_dir: PathBuf::new(),
             video_dir: PathBuf::new(),
-            prefer_mp3: true,
             video_height: Some(1080),
             precise_cut: true,
             auto_metadata: true,
@@ -91,12 +88,12 @@ mod tests {
         let file = std::env::temp_dir().join(format!("glaneur-settings-{}.json", std::process::id()));
         let defaults = Settings { music_dir: "/m".into(), video_dir: "/v".into(), ..Default::default() };
         assert_eq!(Settings::load(Some(&file), defaults.clone()), defaults);
-        let mine = Settings { prefer_mp3: false, parallel: 9, ..defaults.clone() };
+        let mine = Settings { auto_metadata: false, parallel: 9, ..defaults.clone() };
         mine.save(Some(&file));
         let back = Settings::load(Some(&file), defaults.clone());
-        assert!(!back.prefer_mp3);
+        assert!(!back.auto_metadata);
         assert_eq!(back.parallel, 4);
-        std::fs::write(&file, r#"{"prefer_mp3": false}"#).unwrap();
+        std::fs::write(&file, r#"{"auto_metadata": false}"#).unwrap();
         assert_eq!(Settings::load(Some(&file), defaults).music_dir, PathBuf::from("/m"));
         let _ = std::fs::remove_file(file);
     }

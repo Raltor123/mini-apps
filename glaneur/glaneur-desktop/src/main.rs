@@ -46,7 +46,7 @@ fn system_lang() -> Lang {
     languages.split(':').chain([locale.as_str()]).find_map(Lang::parse).unwrap_or(Lang::En)
 }
 
-/// Écoute par `ffplay`, sans fenêtre.
+/// Lecture par `ffplay` (fenêtre pour une vidéo, aucune pour le son).
 struct FfPlay(Child);
 
 impl Playback for FfPlay {
@@ -71,6 +71,14 @@ struct Desktop;
 impl Platform for Desktop {
     fn settings_file(&self) -> Option<PathBuf> {
         Some(config_dir().join("settings.json"))
+    }
+
+    fn cache_dir(&self) -> PathBuf {
+        env::var_os("XDG_CACHE_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".cache"))
+            .join("glaneur")
     }
 
     fn lang_file(&self) -> Option<PathBuf> {
@@ -111,24 +119,15 @@ impl Platform for Desktop {
             .spawn();
     }
 
-    fn play(&self, url: &str, start: f64, secs: f64) -> Option<Box<dyn Playback>> {
-        let child = Command::new("ffplay")
-            .args([
-                "-nodisp",
-                "-autoexit",
-                "-loglevel",
-                "quiet",
-                "-ss",
-                &format!("{start:.2}"),
-                "-t",
-                &format!("{secs:.2}"),
-            ])
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
+    fn play(&self, file: &Path, start: f64, secs: f64, video: bool) -> Option<Box<dyn Playback>> {
+        let mut cmd = Command::new("ffplay");
+        cmd.args(["-autoexit", "-loglevel", "quiet", "-ss", &format!("{start:.2}"), "-t", &format!("{secs:.2}")]);
+        if video {
+            cmd.args(["-window_title", "Glaneur", "-x", "640"]);
+        } else {
+            cmd.arg("-nodisp");
+        }
+        let child = cmd.arg(file).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()?;
         Some(Box::new(FfPlay(child)))
     }
 
@@ -177,8 +176,14 @@ impl eframe::App for DesktopApp {
 
 fn main() -> eframe::Result {
     let platform = Desktop;
-    // `glaneur <recherche ou lien>` : lance la recherche, ouvre le lien.
-    let text = env::args().skip(1).collect::<Vec<_>>().join(" ");
+    // `glaneur <recherche ou lien>` : lance la recherche, ouvre le lien ;
+    // `glaneur --mp3 <lien>` : télécharge son MP3.
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    let mp3 = args.first().is_some_and(|a| a == "--mp3");
+    if mp3 {
+        args.remove(0);
+    }
+    let text = args.join(" ");
     let screenshot = env::var_os("GLANEUR_SCREENSHOT").map(|f| {
         let after = env::var("GLANEUR_SCREENSHOT_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(8.0);
         (PathBuf::from(f), std::time::Instant::now() + std::time::Duration::from_secs_f64(after), false)
@@ -198,7 +203,9 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             cc.egui_ctx.set_theme(egui::ThemePreference::System);
             let mut app = App::new(&cc.egui_ctx, Box::new(platform));
-            if !text.trim().is_empty() {
+            if mp3 {
+                app.download_mp3_of(&text);
+            } else if !text.trim().is_empty() {
                 app.open_text(&text);
             }
             Ok(Box::new(DesktopApp { app, screenshot }))
