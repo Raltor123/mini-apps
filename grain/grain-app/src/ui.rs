@@ -1133,7 +1133,10 @@ mod tests {
                 ..Default::default()
             };
             let app = &mut self.app;
-            self.ctx.run_ui(raw, |ui| app.ui(ui))
+            let mut out = self.ctx.run_ui(raw, |ui| app.ui(ui));
+            // Pas de moteur de rendu ici : epaint 0.37 refuse (en debug) qu'on jette des textures non appliquées.
+            out.textures_delta.clear();
+            out
         }
 
         fn idle(&mut self, n: usize) {
@@ -1374,7 +1377,8 @@ mod tests {
         };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
         let app = &mut h.app;
-        let out = h.ctx.run_ui(raw, |ui| app.ui(ui));
+        let mut out = h.ctx.run_ui(raw, |ui| app.ui(ui));
+        out.textures_delta.clear();
         assert!(h.app.dlg.confirm_quit, "la confirmation doit s'afficher");
         let cancelled = out
             .viewport_output
