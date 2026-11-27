@@ -167,6 +167,10 @@ impl DesktopApp {
 }
 
 impl eframe::App for DesktopApp {
+    fn on_exit(&mut self) {
+        self.app.shutdown();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
         let ctx = ui.ctx().clone();

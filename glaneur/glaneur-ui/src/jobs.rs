@@ -217,6 +217,27 @@ impl Jobs {
         }
     }
 
+    /// À la fermeture : arrête les téléchargements en cours (yt-dlp est tué
+    /// et les fichiers partiels effacés par leur fil) et attend un peu
+    /// qu'ils le fassent.
+    pub fn shutdown(&mut self) {
+        let running: Vec<u64> = self.list.iter().filter(|j| j.state.is_active()).map(|j| j.id).collect();
+        for id in &running {
+            self.cancel(*id);
+        }
+        let Some((_, rx)) = &self.channel else { return };
+        let mut left = running.len();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while left > 0 {
+            let wait = deadline.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(wait) {
+                Ok((_, Event::State(State::Cancelled | State::Failed(_)) | Event::Done(_))) => left -= 1,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+
     /// Relance un téléchargement échoué ou annulé.
     pub fn retry(&mut self, id: u64) {
         if let Some(job) = self.list.iter_mut().find(|j| j.id == id) {
