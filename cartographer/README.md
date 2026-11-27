@@ -83,7 +83,7 @@ nom de l'image si elle est dans le même dossier que lui, sinon son chemin.
 plusieurs niveaux de détail, dans `<image>.cartotiles` à côté d'elle (barre
 de progression dans le panneau, refait si l'image change). L'image est lue en
 flux, sans jamais être entière en mémoire : une carte PNG de 34 000 × 24 000 px
-(816 Mpx) se découpe en 6 s environ avec 140 Mo de mémoire. À l'affichage,
+(816 Mpx) se découpe en 4 s environ avec 140 Mo de mémoire. À l'affichage,
 seules les tuiles visibles sont chargées, au niveau adapté au zoom. Sans
 interface : `cartographer --tile carte.png`. Les PNG entrelacés ne sont pas
 pris en charge pour le découpage (les ré-enregistrer sans entrelacement).
