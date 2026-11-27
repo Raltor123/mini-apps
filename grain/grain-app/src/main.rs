@@ -13,12 +13,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    grain_core::i18n::init();
     let first = std::env::args_os().nth(1);
     if first.as_deref().is_some_and(cli::is_command_line) {
         return match cli::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("Error: {e:?}");
+                eprintln!("{}: {e:?}", grain_core::tr!("Error", "Erreur"));
                 ExitCode::FAILURE
             }
         };

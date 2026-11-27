@@ -64,14 +64,14 @@ impl BlendMode {
     pub fn label(self) -> &'static str {
         match self {
             BlendMode::Normal => "Normal",
-            BlendMode::Multiply => "Produit",
-            BlendMode::Screen => "Écran",
-            BlendMode::Overlay => "Incrustation",
-            BlendMode::Darken => "Obscurcir",
-            BlendMode::Lighten => "Éclaircir",
-            BlendMode::HardLight => "Lumière crue",
-            BlendMode::SoftLight => "Lumière douce",
-            BlendMode::Difference => "Différence",
+            BlendMode::Multiply => crate::tr!("Multiply", "Produit"),
+            BlendMode::Screen => crate::tr!("Screen", "Écran"),
+            BlendMode::Overlay => crate::tr!("Overlay", "Incrustation"),
+            BlendMode::Darken => crate::tr!("Darken", "Obscurcir"),
+            BlendMode::Lighten => crate::tr!("Lighten", "Éclaircir"),
+            BlendMode::HardLight => crate::tr!("Hard light", "Lumière crue"),
+            BlendMode::SoftLight => crate::tr!("Soft light", "Lumière douce"),
+            BlendMode::Difference => crate::tr!("Difference", "Différence"),
             BlendMode::Exclusion => "Exclusion",
         }
     }

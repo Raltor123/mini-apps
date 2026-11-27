@@ -155,7 +155,7 @@ fn errors_name_the_problem() {
         return;
     }
     let e = OnnxModel::load(&data("absent.onnx"), None, Device::Cpu).err().unwrap().to_string();
-    assert!(e.contains("introuvable"), "{e}");
+    assert!(e.contains("not found"), "{e}");
     let bad = std::env::temp_dir().join("grain_not_a_model.onnx");
     std::fs::write(&bad, b"ceci n'est pas un modele").unwrap();
     assert!(OnnxModel::load(&bad, None, Device::Cpu).is_err());
@@ -179,7 +179,7 @@ fn the_device_choice_is_honoured_or_explained() {
             assert_eq!(*auto.backend(), Backend::Cpu);
             assert!(auto.fallback_reason().is_some_and(|r| !r.is_empty()), "{why}");
             let e = OnnxModel::load(&path, None, Device::Gpu).err().unwrap().to_string();
-            assert!(e.contains("GPU indisponible"), "{e}");
+            assert!(e.contains("GPU unavailable"), "{e}");
         }
         // Sur une machine avec le plugin et une carte, le même modèle doit donner le même résultat.
         Ok(()) => {

@@ -9,6 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::{Error, Result};
+use grain_core::trf;
 
 /// Un réseau qui transforme une tuile `3 × t × t` (planes R, G, B, valeurs 0..1) en une
 /// tuile de même forme.
@@ -101,7 +102,12 @@ pub fn run_tiled(rgb: &[f32], w: usize, h: usize, model: &dyn TileModel, t: &Til
             }
             let out = model.infer(&chw, tile)?;
             if out.len() != chw.len() {
-                return Err(Error::Model(format!("le réseau a rendu {} valeurs au lieu de {}", out.len(), chw.len())));
+                return Err(Error::Model(trf!(
+                    "the network returned {} values instead of {}",
+                    "le réseau a rendu {} valeurs au lieu de {}",
+                    out.len(),
+                    chw.len()
+                )));
             }
             // Recollage pondéré : on ne fond que du côté où une autre tuile prend le relais.
             let (fade_l, fade_r) = (x0 > 0, x0 + tile < w);

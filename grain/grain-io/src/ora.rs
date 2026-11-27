@@ -19,6 +19,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::error::{Error, Result};
 use crate::formats::{decode_bytes, encode_png};
+use grain_core::{tr, trf};
 
 const MAX_LAYERS: usize = 512;
 const MAX_ENTRY: u64 = 1 << 30;
@@ -40,22 +41,23 @@ struct LayerInfo {
 }
 
 fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str, max: u64) -> Result<Vec<u8>> {
-    let entry = zip.by_name(name).map_err(|_| bad(format!("entrée « {name} » absente")))?;
+    let entry = zip.by_name(name).map_err(|_| bad(trf!("missing entry “{name}”", "entrée « {name} » absente")))?;
     let mut out = Vec::new();
     entry.take(max + 1).read_to_end(&mut out)?;
     if out.len() as u64 > max {
-        return Err(bad(format!("entrée « {name} » démesurée")));
+        return Err(bad(trf!("entry “{name}” too large", "entrée « {name} » démesurée")));
     }
     Ok(out)
 }
 
 fn parse_stack(xml: &[u8]) -> Result<(u32, u32, Vec<LayerInfo>)> {
-    let text = std::str::from_utf8(xml).map_err(|_| bad("stack.xml n'est pas de l'UTF-8"))?;
+    let text =
+        std::str::from_utf8(xml).map_err(|_| bad(tr!("stack.xml is not UTF-8", "stack.xml n'est pas de l'UTF-8")))?;
     let mut reader = Reader::from_str(text);
     let mut size: Option<(u32, u32)> = None;
     let mut layers = Vec::new();
     loop {
-        let ev = reader.read_event().map_err(|e| bad(format!("stack.xml : {e}")))?;
+        let ev = reader.read_event().map_err(|e| bad(trf!("stack.xml: {e}", "stack.xml : {e}")))?;
         let e = match ev {
             Event::Eof => break,
             Event::Start(e) | Event::Empty(e) => e,
@@ -68,11 +70,11 @@ fn parse_stack(xml: &[u8]) -> Result<(u32, u32, Vec<LayerInfo>)> {
         }
         let get = |key: &str| -> Result<Option<String>> {
             for a in e.attributes() {
-                let a = a.map_err(|e| bad(format!("attribut : {e}")))?;
+                let a = a.map_err(|e| bad(trf!("attribute: {e}", "attribut : {e}")))?;
                 if a.key.as_ref() == key.as_bytes() {
                     let v = a
                         .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                        .map_err(|e| bad(format!("attribut : {e}")))?;
+                        .map_err(|e| bad(trf!("attribute: {e}", "attribut : {e}")))?;
                     return Ok(Some(v.into_owned()));
                 }
             }
@@ -86,11 +88,12 @@ fn parse_stack(xml: &[u8]) -> Result<(u32, u32, Vec<LayerInfo>)> {
             }
         } else {
             if layers.len() >= MAX_LAYERS {
-                return Err(bad(format!("plus de {MAX_LAYERS} calques")));
+                return Err(bad(trf!("more than {MAX_LAYERS} layers", "plus de {MAX_LAYERS} calques")));
             }
-            let src = get("src")?.ok_or_else(|| bad("calque sans attribut src"))?;
+            let src =
+                get("src")?.ok_or_else(|| bad(tr!("layer without a src attribute", "calque sans attribut src")))?;
             layers.push(LayerInfo {
-                name: get("name")?.unwrap_or_else(|| format!("Calque {}", layers.len() + 1)),
+                name: get("name")?.unwrap_or_else(|| trf!("Layer {}", "Calque {}", layers.len() + 1)),
                 x: get("x")?.and_then(|v| v.trim().parse().ok()).unwrap_or(0),
                 y: get("y")?.and_then(|v| v.trim().parse().ok()).unwrap_or(0),
                 opacity: get("opacity")?
@@ -104,7 +107,8 @@ fn parse_stack(xml: &[u8]) -> Result<(u32, u32, Vec<LayerInfo>)> {
             });
         }
     }
-    let (w, h) = size.ok_or_else(|| bad("dimensions de l'image absentes de stack.xml"))?;
+    let (w, h) = size
+        .ok_or_else(|| bad(tr!("image size missing from stack.xml", "dimensions de l'image absentes de stack.xml")))?;
     Ok((w, h, layers))
 }
 
@@ -120,10 +124,10 @@ pub fn read<R: Read + Seek>(r: R) -> Result<Document> {
     let mut layers = Vec::with_capacity(infos.len());
     for (n, info) in infos.iter().rev().enumerate() {
         let png = read_entry(&mut zip, &info.src, MAX_ENTRY)?;
-        let img = decode_bytes(&png).map_err(|e| bad(format!("calque « {} » : {e}", info.name)))?.image;
+        let img = decode_bytes(&png).map_err(|e| bad(trf!("layer “{}”: {e}", "calque « {} » : {e}", info.name)))?.image;
         total_area += u64::from(img.width) * u64::from(img.height);
         if total_area > MAX_AREA * 2 {
-            return Err(bad("les calques totalisent trop de pixels"));
+            return Err(bad(tr!("the layers add up to too many pixels", "les calques totalisent trop de pixels")));
         }
         let mut layer = Layer::new(n as u64 + 1, &info.name, Raster::from_image(&img), (info.x, info.y));
         layer.props.opacity = info.opacity;
@@ -303,7 +307,7 @@ mod tests {
         }
         let d = read(Cursor::new(buf.into_inner())).unwrap();
         assert_eq!(d.layers().len(), 2);
-        assert_eq!(d.layers()[0].props.name, "Calque 2");
+        assert_eq!(d.layers()[0].props.name, "Layer 2");
         assert_eq!(d.layers()[1].props.name, "haut");
         assert_eq!(d.layers()[1].props.opacity, 0.25);
         assert_eq!(d.layers()[1].props.blend, BlendMode::Normal);

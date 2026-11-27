@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use grain_core::{Anchor, Document, LayerId, Rect, RgbaImage};
+use grain_core::{tr, trf};
 use grain_denoise::{Hooks, JpegModel, Params, Post, Preset};
 use grain_io::clipboard::Backend;
 use grain_io::{LoadedImage, SaveOptions};
@@ -113,7 +114,7 @@ pub struct AppState {
 }
 
 fn stem(path: &Path) -> String {
-    path.file_stem().and_then(|s| s.to_str()).unwrap_or("Calque").to_owned()
+    path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr!("Layer", "Calque")).to_owned()
 }
 
 fn is_ora(path: &Path) -> bool {
@@ -151,7 +152,7 @@ impl AppState {
     }
 
     pub fn title(&self) -> String {
-        let name = self.path.as_ref().map_or("Sans titre".to_owned(), |p| stem(p));
+        let name = self.path.as_ref().map_or(tr!("Untitled", "Sans titre").to_owned(), |p| stem(p));
         format!("{}{} — Grain", name, if self.is_dirty() { " •" } else { "" })
     }
 
@@ -188,11 +189,12 @@ impl AppState {
             Ok((doc, model)) => {
                 // Une image ordinaire n'est pas un projet : « Enregistrer » demandera un nom .ora.
                 let project = is_ora(path).then(|| path.to_owned());
-                let msg = format!("« {} » ouvert : {} × {}", stem(path), doc.canvas().w, doc.canvas().h);
+                let msg =
+                    trf!("“{}” opened: {} × {}", "« {} » ouvert : {} × {}", stem(path), doc.canvas().w, doc.canvas().h);
                 self.replace_document(doc, project, model);
                 self.info(msg);
             }
-            Err(e) => self.fail(format!("Impossible d'ouvrir {} : {e}", path.display())),
+            Err(e) => self.fail(trf!("Cannot open {}: {e}", "Impossible d'ouvrir {} : {e}", path.display())),
         }
     }
 
@@ -205,9 +207,9 @@ impl AppState {
                     self.path = Some(path.to_owned());
                     self.saved_version = self.doc.version();
                 }
-                self.info(format!("Enregistré : {}", path.display()));
+                self.info(trf!("Saved: {}", "Enregistré : {}", path.display()));
             }
-            Err(e) => self.fail(format!("Échec de l'enregistrement : {e}")),
+            Err(e) => self.fail(trf!("Save failed: {e}", "Échec de l'enregistrement : {e}")),
         }
     }
 
@@ -222,7 +224,7 @@ impl AppState {
         match Document::new(width, height, Some(background)) {
             Ok(doc) => {
                 self.replace_document(doc, None, None);
-                self.info(format!("Nouvelle image {width} × {height}"));
+                self.info(trf!("New image {width} × {height}", "Nouvelle image {width} × {height}"));
             }
             Err(e) => self.fail(e.to_string()),
         }
@@ -238,13 +240,13 @@ impl AppState {
     fn check_active(&mut self) -> Option<LayerId> {
         let id = self.active.filter(|&id| self.doc.layer(id).is_some());
         if id.is_none() {
-            self.fail("Aucun calque actif");
+            self.fail(tr!("No active layer", "Aucun calque actif"));
         }
         id
     }
 
     pub fn new_layer(&mut self) {
-        match self.doc.add_empty_layer("Calque") {
+        match self.doc.add_empty_layer(tr!("Layer", "Calque")) {
             Ok(id) => self.active = Some(id),
             Err(e) => self.fail(e.to_string()),
         }
@@ -255,7 +257,7 @@ impl AppState {
             Ok(id) => {
                 self.active = Some(id);
                 self.models.clear();
-                self.info("Image aplatie");
+                self.info(tr!("Image flattened", "Image aplatie"));
             }
             Err(e) => self.fail(e.to_string()),
         }
@@ -317,7 +319,7 @@ impl AppState {
     /// Applique la sélection comme nouveau cadre.
     pub fn apply_crop(&mut self, delete_outside: bool) {
         let Some(r) = self.selection else {
-            self.fail("Aucune sélection à recadrer");
+            self.fail(tr!("No selection to crop to", "Aucune sélection à recadrer"));
             return;
         };
         match self.doc.crop(r, delete_outside) {
@@ -326,7 +328,7 @@ impl AppState {
                     self.models.clear(); // la grille 8×8 n'est plus alignée
                 }
                 self.selection = None;
-                self.info(format!("Recadré : {} × {}", r.w, r.h));
+                self.info(trf!("Cropped: {} × {}", "Recadré : {} × {}", r.w, r.h));
             }
             Err(e) => self.fail(e.to_string()),
         }
@@ -336,7 +338,7 @@ impl AppState {
         match self.doc.resize_image(w, h) {
             Ok(()) => {
                 self.models.clear();
-                self.info(format!("Image redimensionnée : {w} × {h}"));
+                self.info(trf!("Image resized: {w} × {h}", "Image redimensionnée : {w} × {h}"));
             }
             Err(e) => self.fail(e.to_string()),
         }
@@ -344,7 +346,7 @@ impl AppState {
 
     pub fn resize_canvas(&mut self, w: u32, h: u32, anchor: Anchor) {
         match self.doc.resize_canvas(w, h, anchor) {
-            Ok(()) => self.info(format!("Canevas : {w} × {h}")),
+            Ok(()) => self.info(trf!("Canvas: {w} × {h}", "Canevas : {w} × {h}")),
             Err(e) => self.fail(e.to_string()),
         }
     }
@@ -372,7 +374,7 @@ impl AppState {
         let Some(id) = self.check_active() else { return };
         let Some(layer) = self.doc.layer(id) else { return };
         if layer.props.locked {
-            self.fail("Le calque est verrouillé");
+            self.fail(tr!("The layer is locked", "Le calque est verrouillé"));
             return;
         }
         let image = layer.raster.to_image();
@@ -400,16 +402,16 @@ impl AppState {
                 pre_pass,
                 ..grain_nn::NnParams::default()
             };
-            self.start(Job::spawn("Débruitage (réseau de neurones)", move |ctl| {
-                ctl.set_stage("Chargement du modèle");
-                let what = std::sync::Mutex::new(String::from("Réseau de neurones"));
+            self.start(Job::spawn(tr!("Denoising (neural network)", "Débruitage (réseau de neurones)"), move |ctl| {
+                ctl.set_stage(tr!("Loading the model", "Chargement du modèle"));
+                let what = std::sync::Mutex::new(String::from(tr!("Neural network", "Réseau de neurones")));
                 let on_backend = |b: &grain_nn::Backend, _why: Option<&str>| {
                     *what.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                        format!("Réseau de neurones ({})", b.label());
+                        trf!("Neural network ({})", "Réseau de neurones ({})", b.label());
                 };
                 let progress = |done: usize, total: usize| {
                     let what = what.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                    ctl.set_stage(&format!("{what} : tuile {done} sur {total}"));
+                    ctl.set_stage(&trf!("{what}: tile {done} of {total}", "{what} : tuile {done} sur {total}"));
                 };
                 let hooks = grain_nn::NnHooks {
                     progress: Some(&progress),
@@ -422,7 +424,7 @@ impl AppState {
             return;
         }
         let params = opts.params(self.models.get(&id).cloned());
-        self.start(Job::spawn("Débruitage", move |ctl| {
+        self.start(Job::spawn(tr!("Denoising", "Débruitage"), move |ctl| {
             let on_stage = |s: grain_denoise::Stage| ctl.set_stage(s.label());
             let hooks = Hooks { on_stage: Some(&on_stage), cancel: Some(ctl.cancel_flag()) };
             let out = grain_denoise::denoise(&image, &params, &hooks).map_err(|e| e.to_string())?;
@@ -441,11 +443,11 @@ impl AppState {
     }
 
     pub fn paste_as_layer(&mut self) {
-        self.clipboard_job("Lecture du presse-papiers", false);
+        self.clipboard_job(tr!("Reading the clipboard", "Lecture du presse-papiers"), false);
     }
 
     pub fn new_from_clipboard(&mut self) {
-        self.clipboard_job("Lecture du presse-papiers", true);
+        self.clipboard_job(tr!("Reading the clipboard", "Lecture du presse-papiers"), true);
     }
 
     pub fn copy_to_clipboard(&mut self) {
@@ -453,10 +455,12 @@ impl AppState {
             return;
         }
         match self.doc.render() {
-            Ok(img) => self.start(Job::spawn("Copie dans le presse-papiers", move |_| {
-                Backend::detect().write_image(&img).map_err(|e| e.to_string())?;
-                Ok(JobOutput::Copied)
-            })),
+            Ok(img) => {
+                self.start(Job::spawn(tr!("Copying to the clipboard", "Copie dans le presse-papiers"), move |_| {
+                    Backend::detect().write_image(&img).map_err(|e| e.to_string())?;
+                    Ok(JobOutput::Copied)
+                }))
+            }
             Err(e) => self.fail(e.to_string()),
         }
     }
@@ -475,8 +479,11 @@ impl AppState {
         self.job = None;
         match res {
             Ok(out) => self.finish(out),
-            Err(e) if e.contains("annulée") => self.info(format!("{label} : annulé")),
-            Err(e) => self.fail(format!("{label} : {e}")),
+            // Message d'annulation de grain-denoise ou grain-nn, dans l'une ou l'autre langue.
+            Err(e) if e.contains("cancelled") || e.contains("annulée") => {
+                self.info(trf!("{label}: cancelled", "{label} : annulé"))
+            }
+            Err(e) => self.fail(trf!("{label}: {e}", "{label} : {e}")),
         }
         true
     }
@@ -484,29 +491,36 @@ impl AppState {
     fn finish(&mut self, out: JobOutput) {
         match out {
             JobOutput::Denoised { layer, image } => {
-                match self.doc.replace_layer_image(layer, "Débruitage", &image, None) {
+                match self.doc.replace_layer_image(layer, tr!("Denoising", "Débruitage"), &image, None) {
                     Ok(()) => {
                         self.models.remove(&layer);
-                        self.info("Débruitage terminé (Ctrl+Z pour revenir en arrière)");
+                        self.info(tr!(
+                            "Denoising done (Ctrl+Z to undo)",
+                            "Débruitage terminé (Ctrl+Z pour revenir en arrière)"
+                        ));
                     }
                     Err(e) => self.fail(e.to_string()),
                 }
             }
-            JobOutput::ClipboardNew(l) => match Document::from_image(&l.image, "Presse-papiers") {
+            JobOutput::ClipboardNew(l) => match Document::from_image(&l.image, tr!("Clipboard", "Presse-papiers")) {
                 Ok(mut doc) => {
                     doc.set_icc(l.icc);
-                    let msg =
-                        format!("Nouvelle image depuis le presse-papiers : {} × {}", doc.canvas().w, doc.canvas().h);
+                    let msg = trf!(
+                        "New image from the clipboard: {} × {}",
+                        "Nouvelle image depuis le presse-papiers : {} × {}",
+                        doc.canvas().w,
+                        doc.canvas().h
+                    );
                     self.replace_document(doc, None, None);
                     self.info(msg);
                 }
                 Err(e) => self.fail(e.to_string()),
             },
             JobOutput::ClipboardLayer(l) => {
-                self.add_layer_from_image(&l.image, "Collage");
-                self.info("Collé comme nouveau calque");
+                self.add_layer_from_image(&l.image, tr!("Pasted", "Collage"));
+                self.info(tr!("Pasted as a new layer", "Collé comme nouveau calque"));
             }
-            JobOutput::Copied => self.info("Image copiée dans le presse-papiers"),
+            JobOutput::Copied => self.info(tr!("Image copied to the clipboard", "Image copiée dans le presse-papiers")),
         }
     }
 }
@@ -554,7 +568,7 @@ mod tests {
         assert_eq!(s.doc.layers().len(), 1);
         assert!(s.active.is_some());
         assert!(!s.is_dirty());
-        assert!(s.title().starts_with("Sans titre"));
+        assert!(s.title().starts_with("Untitled"));
     }
 
     #[test]
@@ -592,7 +606,7 @@ mod tests {
         assert!(s.known_model().is_none(), "après débruitage, les pixels ne sont plus ceux du JPEG");
         let lum = |s: &AppState| f64::from(s.doc.layers()[0].raster.pixel(40, 30)[1]);
         assert!(lum(&s) > 15.0, "image éclaircie, vu {}", lum(&s));
-        assert_eq!(s.doc.undo_name(), Some("Débruitage"));
+        assert_eq!(s.doc.undo_name(), Some("Denoising"));
         s.undo();
         assert!(lum(&s) < 12.0);
     }
@@ -613,7 +627,7 @@ mod tests {
         wait_job(&mut s);
         let n = s.notice.as_ref().expect("un message est attendu");
         assert!(n.error, "{}", n.text);
-        assert!(n.text.contains("introuvable"), "{}", n.text);
+        assert!(n.text.contains("not found"), "{}", n.text);
         assert_eq!(s.doc.version(), v);
     }
 
@@ -640,7 +654,7 @@ mod tests {
         wait_job(&mut s);
         let n = s.notice.as_ref().expect("un message est attendu");
         assert!(!n.error, "{}", n.text);
-        assert_eq!(s.doc.undo_name(), Some("Débruitage"));
+        assert_eq!(s.doc.undo_name(), Some("Denoising"));
         assert_ne!(s.doc.layers()[0].raster.pixel(40, 30), before, "le calque doit avoir changé");
         s.undo();
         assert_eq!(s.doc.layers()[0].raster.pixel(40, 30), before);
@@ -656,7 +670,7 @@ mod tests {
         wait_job(&mut s);
         assert_eq!(s.doc.version(), v);
         assert!(
-            s.notice.as_ref().is_some_and(|n| n.text.contains("annulé")),
+            s.notice.as_ref().is_some_and(|n| n.text.contains("cancelled")),
             "{:?}",
             s.notice.as_ref().map(|n| &n.text)
         );
@@ -725,6 +739,6 @@ mod tests {
         s.doc.set_layer_props(id, p).unwrap();
         s.start_denoise(&DenoiseOptions::default());
         assert!(!s.busy());
-        assert!(s.notice.as_ref().unwrap().text.contains("verrouillé"));
+        assert!(s.notice.as_ref().unwrap().text.contains("locked"));
     }
 }

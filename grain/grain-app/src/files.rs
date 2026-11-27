@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use grain_core::tr;
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle, WindowHandle,
 };
@@ -48,22 +49,24 @@ fn dialog(parent: Option<&Parent>, title: &str) -> rfd::FileDialog {
 }
 
 pub fn pick_open(parent: Option<&Parent>) -> Option<PathBuf> {
-    dialog(parent, "Ouvrir une image").add_filter("Images et projets Grain", IMAGES).pick_file()
+    dialog(parent, tr!("Open an image", "Ouvrir une image"))
+        .add_filter(tr!("Images and Grain projects", "Images et projets Grain"), IMAGES)
+        .pick_file()
 }
 
 pub fn pick_save_project(parent: Option<&Parent>, name: &str) -> Option<PathBuf> {
-    dialog(parent, "Enregistrer le projet")
+    dialog(parent, tr!("Save the project", "Enregistrer le projet"))
         .set_file_name(format!("{name}.ora"))
-        .add_filter("OpenRaster (calques)", &["ora"])
+        .add_filter(tr!("OpenRaster (layers)", "OpenRaster (calques)"), &["ora"])
         .save_file()
 }
 
 pub fn pick_export(parent: Option<&Parent>, name: &str) -> Option<PathBuf> {
-    dialog(parent, "Exporter l'image aplatie")
+    dialog(parent, tr!("Export the flattened image", "Exporter l'image aplatie"))
         .set_file_name(format!("{name}.png"))
         .add_filter("PNG", &["png"])
         .add_filter("JPEG", &["jpg", "jpeg"])
-        .add_filter("WebP (sans perte)", &["webp"])
+        .add_filter(tr!("WebP (lossless)", "WebP (sans perte)"), &["webp"])
         .add_filter("TIFF", &["tif", "tiff"])
         .save_file()
 }

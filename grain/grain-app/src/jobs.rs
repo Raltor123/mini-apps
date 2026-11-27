@@ -1,4 +1,5 @@
 //! Tâches longues exécutées hors du fil de l'interface (débruitage, presse-papiers).
+use grain_core::tr;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -35,8 +36,9 @@ impl<T: Send + 'static> Job<T> {
         let ctl = JobCtl { cancel: Arc::new(AtomicBool::new(false)), stage: Arc::new(Mutex::new(String::new())) };
         let worker = ctl.clone();
         std::thread::spawn(move || {
-            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&worker)))
-                .unwrap_or_else(|_| Err("la tâche s'est arrêtée de façon inattendue".into()));
+            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&worker))).unwrap_or_else(|_| {
+                Err(tr!("the task stopped unexpectedly", "la tâche s'est arrêtée de façon inattendue").into())
+            });
             let _ = tx.send(res);
         });
         Self { label: label.to_owned(), rx, ctl }
@@ -47,7 +49,7 @@ impl<T: Send + 'static> Job<T> {
         match self.rx.try_recv() {
             Ok(r) => Some(r),
             Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err("la tâche a disparu".into())),
+            Err(TryRecvError::Disconnected) => Some(Err(tr!("the task vanished", "la tâche a disparu").into())),
         }
     }
 
@@ -86,7 +88,7 @@ mod tests {
     #[test]
     fn a_panic_becomes_an_error() {
         let job: Job<()> = Job::spawn("t", |_| panic!("boum"));
-        assert!(wait(&job).unwrap_err().contains("inattendue"));
+        assert!(wait(&job).unwrap_err().contains("unexpectedly"));
     }
 
     #[test]

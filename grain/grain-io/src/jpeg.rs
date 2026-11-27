@@ -12,6 +12,7 @@
 use grain_core::quant::{STD_CHROMA, STD_LUMA, scaled_table};
 
 use crate::error::{Error, Result};
+use grain_core::tr;
 
 /// Ordre zigzag : `ZIGZAG[i]` est la position, en ordre naturel (ligne par ligne), du
 /// i-ème coefficient d'une table de quantification.
@@ -65,19 +66,19 @@ impl JpegInfo {
         self.tables.get(usize::from(c.table))?.as_ref()
     }
 
-    /// « 4:2:0 », « 4:4:4 », « gris »… ou « autre ».
+    /// « 4:2:0 », « 4:4:4 », « gris »… ou « autre » (dans la langue de l'interface).
     pub fn subsampling(&self) -> &'static str {
         match self.components.as_slice() {
-            [_] => "gris",
+            [_] => tr!("grey", "gris"),
             [y, a, b] if a.h == 1 && a.v == 1 && b.h == 1 && b.v == 1 => match (y.h, y.v) {
                 (1, 1) => "4:4:4",
                 (2, 1) => "4:2:2",
                 (1, 2) => "4:4:0",
                 (2, 2) => "4:2:0",
                 (4, 1) => "4:1:1",
-                _ => "autre",
+                _ => tr!("other", "autre"),
             },
-            _ => "autre",
+            _ => tr!("other", "autre"),
         }
     }
 
@@ -110,7 +111,7 @@ fn be16(b: &[u8], i: usize) -> Option<usize> {
 /// Analyse l'en-tête d'un JPEG. Échoue si ce n'en est pas un ou s'il n'a pas de SOF.
 pub fn parse(data: &[u8]) -> Result<JpegInfo> {
     if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
-        return Err(Error::Jpeg("signature SOI absente".into()));
+        return Err(Error::Jpeg(tr!("missing SOI marker", "signature SOI absente").into()));
     }
     let mut info = JpegInfo { width: 0, height: 0, progressive: false, components: Vec::new(), tables: [None; 4] };
     let mut have_sof = false;
@@ -138,21 +139,21 @@ pub fn parse(data: &[u8]) -> Result<JpegInfo> {
             if have_sof {
                 break; // fichier tronqué mais en-tête exploitable
             }
-            return Err(Error::Jpeg("segment tronqué".into()));
+            return Err(Error::Jpeg(tr!("truncated segment", "segment tronqué").into()));
         }
         let seg = &data[i + 4..i + 2 + len];
         match marker {
             0xDB => parse_dqt(seg, &mut info)?,
             0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => {
                 if seg.len() < 6 {
-                    return Err(Error::Jpeg("SOF trop court".into()));
+                    return Err(Error::Jpeg(tr!("SOF too short", "SOF trop court").into()));
                 }
                 info.progressive = matches!(marker, 0xC2 | 0xC6 | 0xCA | 0xCE);
                 info.height = be16(seg, 1).unwrap_or(0) as u32;
                 info.width = be16(seg, 3).unwrap_or(0) as u32;
                 let n = usize::from(seg[5]);
                 if seg.len() < 6 + 3 * n || n == 0 || n > 4 {
-                    return Err(Error::Jpeg("composants invalides".into()));
+                    return Err(Error::Jpeg(tr!("invalid components", "composants invalides").into()));
                 }
                 info.components = (0..n)
                     .map(|k| {
@@ -175,7 +176,7 @@ pub fn parse(data: &[u8]) -> Result<JpegInfo> {
         }
     }
     if !have_sof {
-        return Err(Error::Jpeg("aucun segment SOF".into()));
+        return Err(Error::Jpeg(tr!("no SOF segment", "aucun segment SOF").into()));
     }
     Ok(info)
 }
@@ -185,7 +186,7 @@ fn parse_dqt(mut seg: &[u8], info: &mut JpegInfo) -> Result<()> {
         let (precision, id) = (seg[0] >> 4, usize::from(seg[0] & 15));
         let size = if precision == 0 { 64 } else { 128 };
         if seg.len() < 1 + size || id > 3 || precision > 1 {
-            return Err(Error::Jpeg("table de quantification invalide".into()));
+            return Err(Error::Jpeg(tr!("invalid quantization table", "table de quantification invalide").into()));
         }
         let mut table = [0u16; 64];
         for k in 0..64 {
@@ -281,6 +282,6 @@ mod tests {
         info.components = vec![comp(1, 1), comp(1, 1), comp(1, 1)];
         assert_eq!(info.subsampling(), "4:4:4");
         info.components = vec![comp(1, 1)];
-        assert_eq!(info.subsampling(), "gris");
+        assert_eq!(info.subsampling(), "grey");
     }
 }

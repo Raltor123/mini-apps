@@ -17,6 +17,7 @@ use crate::image::RgbaImage;
 use crate::layer::{Layer, LayerId, LayerProps};
 use crate::raster::{Raster, TILE_BYTES};
 use crate::resample;
+use crate::{tr, trf};
 
 /// Modification élémentaire et réversible du document.
 #[derive(Clone, Debug)]
@@ -163,7 +164,7 @@ impl Document {
         if let Some(px) = background {
             raster.fill(px);
         }
-        let layer = Layer::new(1, "Arrière-plan", raster, (0, 0));
+        let layer = Layer::new(1, tr!("Background", "Arrière-plan"), raster, (0, 0));
         Ok(Self::from_parts(Rect::new(0, 0, width, height), vec![layer]))
     }
 
@@ -318,7 +319,7 @@ impl Document {
         let id = self.alloc_id();
         let raster = Raster::new(self.canvas.w, self.canvas.h);
         let layer = Layer::new(id, name, raster, (self.canvas.x, self.canvas.y));
-        self.push_layer("Nouveau calque", layer)
+        self.push_layer(tr!("New layer", "Nouveau calque"), layer)
     }
 
     /// Ajoute `img` comme nouveau calque, au-dessus des autres. Sans `offset`, l'image est
@@ -332,23 +333,26 @@ impl Document {
         });
         let id = self.alloc_id();
         let layer = Layer::new(id, name, Raster::from_image(img), offset);
-        self.push_layer("Ajouter un calque", layer)
+        self.push_layer(tr!("Add layer", "Ajouter un calque"), layer)
     }
 
     pub fn duplicate_layer(&mut self, id: LayerId) -> Result<LayerId> {
         let index = self.index_of(id)?;
         let mut copy = self.layers[index].clone();
         copy.id = self.alloc_id();
-        copy.props.name = format!("{} copie", copy.props.name);
+        copy.props.name = trf!("{} copy", "{} copie", copy.props.name);
         let new_id = copy.id;
-        self.execute("Dupliquer le calque", Command::AddLayer { index: index + 1, layer: copy })?;
+        self.execute(
+            tr!("Duplicate layer", "Dupliquer le calque"),
+            Command::AddLayer { index: index + 1, layer: copy },
+        )?;
         Ok(new_id)
     }
 
     pub fn delete_layer(&mut self, id: LayerId) -> Result<()> {
         let index = self.index_of(id)?;
         let layer = self.layers[index].clone();
-        self.execute("Supprimer le calque", Command::RemoveLayer { index, layer })
+        self.execute(tr!("Delete layer", "Supprimer le calque"), Command::RemoveLayer { index, layer })
     }
 
     /// Déplace un calque à l'indice `to` (0 = tout en bas).
@@ -360,7 +364,7 @@ impl Document {
         if from == to {
             return Ok(());
         }
-        self.execute("Réordonner les calques", Command::MoveLayer { from, to })
+        self.execute(tr!("Reorder layers", "Réordonner les calques"), Command::MoveLayer { from, to })
     }
 
     /// Change nom, position, opacité, mode, visibilité ou verrou. L'opacité est bornée à [0, 1].
@@ -370,7 +374,7 @@ impl Document {
         if old == props {
             return Ok(());
         }
-        self.execute("Propriétés du calque", Command::SetProps { id, old, new: props })
+        self.execute(tr!("Layer properties", "Propriétés du calque"), Command::SetProps { id, old, new: props })
     }
 
     /// Comme [`set_layer_props`](Self::set_layer_props), mais pour un réglage continu : tant
@@ -410,7 +414,7 @@ impl Document {
         if new == old {
             return Ok(());
         }
-        self.execute("Déplacer le calque", Command::SetProps { id, old, new })
+        self.execute(tr!("Move layer", "Déplacer le calque"), Command::SetProps { id, old, new })
     }
 
     /// Modifie les pixels d'un calque. Rien n'est enregistré si `f` ne change aucun pixel.
@@ -483,7 +487,7 @@ impl Document {
             // Du haut vers le bas, pour que les indices restent valables.
             cmds.extend(removed.into_iter().rev());
         }
-        self.execute("Recadrer", Command::Batch(cmds))
+        self.execute(tr!("Crop", "Recadrer"), Command::Batch(cmds))
     }
 
     /// Met toute l'image à l'échelle `new_w × new_h` (Lanczos3 en lumière linéaire).
@@ -527,7 +531,7 @@ impl Document {
                 new_offset: off,
             });
         }
-        self.execute("Redimensionner l'image", Command::Batch(cmds))
+        self.execute(tr!("Resize image", "Redimensionner l'image"), Command::Batch(cmds))
     }
 
     /// Change la taille du canevas sans toucher aux pixels ; `anchor` dit quel bord reste fixe.
@@ -537,7 +541,7 @@ impl Document {
         if new == self.canvas {
             return Ok(());
         }
-        self.execute("Redimensionner le canevas", Command::SetCanvas { old: self.canvas, new })
+        self.execute(tr!("Resize canvas", "Redimensionner le canevas"), Command::SetCanvas { old: self.canvas, new })
     }
 
     // ---------------------------------------------------------------- rendu
@@ -556,7 +560,12 @@ impl Document {
     pub fn flatten(&mut self) -> Result<LayerId> {
         let img = self.render()?;
         let id = self.alloc_id();
-        let layer = Layer::new(id, "Image aplatie", Raster::from_image(&img), (self.canvas.x, self.canvas.y));
+        let layer = Layer::new(
+            id,
+            tr!("Flattened image", "Image aplatie"),
+            Raster::from_image(&img),
+            (self.canvas.x, self.canvas.y),
+        );
         let mut cmds: Vec<Command> = self
             .layers
             .iter()
@@ -565,7 +574,7 @@ impl Document {
             .map(|(index, l)| Command::RemoveLayer { index, layer: l.clone() })
             .collect();
         cmds.push(Command::AddLayer { index: 0, layer });
-        self.execute("Aplatir l'image", Command::Batch(cmds))?;
+        self.execute(tr!("Flatten image", "Aplatir l'image"), Command::Batch(cmds))?;
         Ok(id)
     }
 }
@@ -593,7 +602,7 @@ mod tests {
     fn new_document_has_a_filled_background() {
         let d = Document::new(30, 20, Some([255, 255, 255, 255])).unwrap();
         assert_eq!(d.layers().len(), 1);
-        assert_eq!(d.layers()[0].props.name, "Arrière-plan");
+        assert_eq!(d.layers()[0].props.name, "Background");
         let img = d.render().unwrap();
         assert_eq!((img.width, img.height), (30, 20));
         assert!(img.data.iter().all(|&b| b == 255));
@@ -830,7 +839,7 @@ mod tests {
         let copy = d.duplicate_layer(id).unwrap();
         assert_eq!(d.layers().len(), 2);
         assert_eq!(d.layers()[1].id, copy);
-        assert_eq!(d.layers()[1].props.name, "p copie");
+        assert_eq!(d.layers()[1].props.name, "p copy");
         assert_eq!(d.layers()[1].raster.to_image(), d.layers()[0].raster.to_image());
         d.delete_layer(id).unwrap();
         assert_eq!(d.layers().len(), 1);

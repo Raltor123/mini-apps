@@ -999,7 +999,6 @@ name = "grain-core"
 version = "0.3.0"
 dependencies = [
  "rayon",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1008,7 +1007,6 @@ version = "0.3.0"
 dependencies = [
  "grain-core",
  "rayon",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1018,7 +1016,6 @@ dependencies = [
  "grain-core",
  "image",
  "quick-xml",
- "thiserror 2.0.21",
  "zip",
 ]
 
@@ -1031,7 +1028,6 @@ dependencies = [
  "libloading 0.8.9",
  "ort",
  "rayon",
- "thiserror 2.0.21",
 ]
 
 [[package]]

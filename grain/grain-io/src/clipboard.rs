@@ -11,6 +11,7 @@ use grain_core::RgbaImage;
 
 use crate::error::{Error, Result};
 use crate::formats::{LoadedImage, decode_bytes, encode_png};
+use grain_core::{tr, trf};
 
 /// Types MIME acceptés, du préféré (sans perte) au moins bon.
 const PREFERRED: [&str; 5] = ["image/png", "image/webp", "image/tiff", "image/bmp", "image/jpeg"];
@@ -55,27 +56,38 @@ impl Backend {
     }
 
     fn run(&self, base: &[String], extra: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
-        let (prog, lead) = base.split_first().ok_or_else(|| Error::Clipboard("commande vide".into()))?;
+        let (prog, lead) =
+            base.split_first().ok_or_else(|| Error::Clipboard(tr!("empty command", "commande vide").into()))?;
         let mut cmd = Command::new(prog);
         cmd.args(lead).args(extra).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 let pkg = if self.kind == Kind::Wayland { "wl-clipboard" } else { "xclip" };
-                Error::Clipboard(format!("« {prog} » est introuvable (paquet {pkg})"))
+                Error::Clipboard(trf!(
+                    "“{prog}” not found (package {pkg})",
+                    "« {prog} » est introuvable (paquet {pkg})"
+                ))
             } else {
-                Error::Clipboard(format!("{prog} : {e}"))
+                Error::Clipboard(trf!("{prog}: {e}", "{prog} : {e}"))
             }
         })?;
         if let Some(data) = input {
-            let mut stdin = child.stdin.take().ok_or_else(|| Error::Clipboard("stdin indisponible".into()))?;
-            stdin.write_all(data).map_err(|e| Error::Clipboard(format!("écriture : {e}")))?;
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| Error::Clipboard(tr!("stdin unavailable", "stdin indisponible").into()))?;
+            stdin.write_all(data).map_err(|e| Error::Clipboard(trf!("write: {e}", "écriture : {e}")))?;
         }
         let out = child.wait_with_output().map_err(|e| Error::Clipboard(e.to_string()))?;
         if !out.status.success() {
             let msg = String::from_utf8_lossy(&out.stderr);
             let msg = msg.trim();
-            return Err(Error::Clipboard(if msg.is_empty() { format!("{prog} a échoué") } else { msg.to_owned() }));
+            return Err(Error::Clipboard(if msg.is_empty() {
+                trf!("{prog} failed", "{prog} a échoué")
+            } else {
+                msg.to_owned()
+            }));
         }
         Ok(out.stdout)
     }
@@ -92,16 +104,20 @@ impl Backend {
     pub fn read_image(&self) -> Result<LoadedImage> {
         let types = self.list_types()?;
         let refs: Vec<&str> = types.iter().map(String::as_str).collect();
-        let mime = pick_image_type(&refs)
-            .ok_or_else(|| Error::Clipboard("le presse-papiers ne contient pas d'image".into()))?;
+        let mime = pick_image_type(&refs).ok_or_else(|| {
+            Error::Clipboard(tr!("the clipboard holds no image", "le presse-papiers ne contient pas d'image").into())
+        })?;
         let bytes = match self.kind {
             Kind::Wayland => self.run(&self.paste, &["--no-newline", "--type", mime], None)?,
             Kind::X11 => self.run(&self.paste, &["-t", mime, "-o"], None)?,
         };
         if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD {
-            return Err(Error::Clipboard("contenu du presse-papiers inutilisable".into()));
+            return Err(Error::Clipboard(
+                tr!("unusable clipboard content", "contenu du presse-papiers inutilisable").into(),
+            ));
         }
-        decode_bytes(&bytes).map_err(|e| Error::Clipboard(format!("image illisible ({mime}) : {e}")))
+        decode_bytes(&bytes)
+            .map_err(|e| Error::Clipboard(trf!("unreadable image ({mime}): {e}", "image illisible ({mime}) : {e}")))
     }
 
     /// Place l'image (en PNG, sans perte) dans le presse-papiers.
@@ -175,7 +191,7 @@ mod tests {
         std::fs::write(&data, b"").unwrap();
         let be = fake(&d, "text/plain\\n", &data);
         let err = be.read_image().unwrap_err().to_string();
-        assert!(err.contains("pas d'image"), "{err}");
+        assert!(err.contains("holds no image"), "{err}");
     }
 
     #[test]

@@ -13,6 +13,7 @@ use crate::noise::estimate_sigma;
 use crate::output::FloatImage;
 use crate::plane::Plane;
 use crate::{Error, Result};
+use grain_core::tr;
 
 /// Ce que l'on sait de la compression JPEG subie par l'image.
 #[derive(Clone, Debug)]
@@ -105,11 +106,11 @@ pub enum Stage {
 impl Stage {
     pub fn label(self) -> &'static str {
         match self {
-            Stage::Convert => "Conversion",
-            Stage::Deblock => "Déblocage JPEG",
-            Stage::Luma => "Luminance",
-            Stage::Chroma => "Chrominance",
-            Stage::Finish => "Finalisation",
+            Stage::Convert => tr!("Conversion", "Conversion"),
+            Stage::Deblock => tr!("JPEG deblocking", "Déblocage JPEG"),
+            Stage::Luma => tr!("Luminance", "Luminance"),
+            Stage::Chroma => tr!("Chrominance", "Chrominance"),
+            Stage::Finish => tr!("Finishing", "Finalisation"),
         }
     }
 }

@@ -11,6 +11,7 @@ pub mod document;
 pub mod error;
 pub mod geometry;
 pub mod history;
+pub mod i18n;
 pub mod image;
 pub mod layer;
 pub mod quant;

@@ -11,6 +11,7 @@ use egui::{
     pos2, vec2,
 };
 use grain_core::{Anchor, BlendMode, Rect, RgbaImage};
+use grain_core::{i18n, tr, trf};
 use grain_denoise::Preset;
 
 use crate::files;
@@ -251,15 +252,16 @@ impl GrainApp {
         });
         egui::Panel::top("tools").show(root, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.st.tool, Tool::Move, "Déplacer");
-                ui.selectable_value(&mut self.st.tool, Tool::Crop, "Recadrer");
+                ui.selectable_value(&mut self.st.tool, Tool::Move, tr!("Move", "Déplacer"));
+                ui.selectable_value(&mut self.st.tool, Tool::Crop, tr!("Crop", "Recadrer"));
                 ui.separator();
-                if ui.button("Ajuster").clicked() {
+                if ui.button(tr!("Fit", "Ajuster")).clicked() {
                     cmds.push(Cmd::Fit);
                 }
                 if ui.button("100 %").clicked() {
                     cmds.push(Cmd::Actual);
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), language_selector);
             });
         });
         egui::Panel::bottom("status").show(root, |ui| self.status_bar(ui));
@@ -347,45 +349,71 @@ impl GrainApp {
                 ui.close();
             }
         };
-        ui.menu_button("Fichier", |ui| {
-            item(ui, "Nouvelle image…", "Ctrl+N", true, Cmd::NewDialog);
-            item(ui, "Nouvelle depuis le presse-papiers", "", !busy, Cmd::NewFromClipboard);
-            item(ui, "Ouvrir…", "Ctrl+O", true, Cmd::Open);
+        ui.menu_button(tr!("File", "Fichier"), |ui| {
+            item(ui, tr!("New image…", "Nouvelle image…"), "Ctrl+N", true, Cmd::NewDialog);
+            item(ui, tr!("New from clipboard", "Nouvelle depuis le presse-papiers"), "", !busy, Cmd::NewFromClipboard);
+            item(ui, tr!("Open…", "Ouvrir…"), "Ctrl+O", true, Cmd::Open);
             ui.separator();
-            item(ui, "Enregistrer", "Ctrl+S", true, Cmd::Save);
-            item(ui, "Enregistrer sous… (.ora)", "Ctrl+Maj+S", true, Cmd::SaveAs);
-            item(ui, "Exporter l'image aplatie…", "", true, Cmd::Export);
+            item(ui, tr!("Save", "Enregistrer"), "Ctrl+S", true, Cmd::Save);
+            item(
+                ui,
+                tr!("Save as… (.ora)", "Enregistrer sous… (.ora)"),
+                tr!("Ctrl+Shift+S", "Ctrl+Maj+S"),
+                true,
+                Cmd::SaveAs,
+            );
+            item(ui, tr!("Export flattened image…", "Exporter l'image aplatie…"), "", true, Cmd::Export);
             ui.separator();
-            item(ui, "Quitter", "", true, Cmd::Quit);
+            item(ui, tr!("Quit", "Quitter"), "", true, Cmd::Quit);
         });
-        ui.menu_button("Édition", |ui| {
-            let undo = self.st.doc.undo_name().map_or("Annuler".to_owned(), |n| format!("Annuler : {n}"));
-            let redo = self.st.doc.redo_name().map_or("Rétablir".to_owned(), |n| format!("Rétablir : {n}"));
+        ui.menu_button(tr!("Edit", "Édition"), |ui| {
+            let undo = self
+                .st
+                .doc
+                .undo_name()
+                .map_or(tr!("Undo", "Annuler").to_owned(), |n| trf!("Undo: {n}", "Annuler : {n}"));
+            let redo = self
+                .st
+                .doc
+                .redo_name()
+                .map_or(tr!("Redo", "Rétablir").to_owned(), |n| trf!("Redo: {n}", "Rétablir : {n}"));
             item(ui, &undo, "Ctrl+Z", self.st.doc.can_undo(), Cmd::Undo);
-            item(ui, &redo, "Ctrl+Maj+Z", self.st.doc.can_redo(), Cmd::Redo);
+            item(ui, &redo, tr!("Ctrl+Shift+Z", "Ctrl+Maj+Z"), self.st.doc.can_redo(), Cmd::Redo);
             ui.separator();
-            item(ui, "Copier l'image", "Ctrl+C", !busy, Cmd::Copy);
-            item(ui, "Coller comme calque", "Ctrl+V", !busy, Cmd::Paste);
+            item(ui, tr!("Copy image", "Copier l'image"), "Ctrl+C", !busy, Cmd::Copy);
+            item(ui, tr!("Paste as layer", "Coller comme calque"), "Ctrl+V", !busy, Cmd::Paste);
         });
         ui.menu_button("Image", |ui| {
-            item(ui, "Recadrer sur la sélection", "Entrée", self.st.selection.is_some(), Cmd::ApplyCrop);
-            item(ui, "Redimensionner l'image…", "", true, Cmd::ResizeDialog);
-            item(ui, "Redimensionner le canevas…", "", true, Cmd::CanvasDialog);
-            item(ui, "Aplatir", "", true, Cmd::Flatten);
+            item(
+                ui,
+                tr!("Crop to selection", "Recadrer sur la sélection"),
+                tr!("Enter", "Entrée"),
+                self.st.selection.is_some(),
+                Cmd::ApplyCrop,
+            );
+            item(ui, tr!("Resize image…", "Redimensionner l'image…"), "", true, Cmd::ResizeDialog);
+            item(ui, tr!("Resize canvas…", "Redimensionner le canevas…"), "", true, Cmd::CanvasDialog);
+            item(ui, tr!("Flatten", "Aplatir"), "", true, Cmd::Flatten);
             ui.separator();
-            item(ui, "Débruiter le calque actif…", "", !busy && self.st.active.is_some(), Cmd::DenoiseDialog);
+            item(
+                ui,
+                tr!("Denoise active layer…", "Débruiter le calque actif…"),
+                "",
+                !busy && self.st.active.is_some(),
+                Cmd::DenoiseDialog,
+            );
         });
-        ui.menu_button("Calque", |ui| {
-            item(ui, "Nouveau calque", "", true, Cmd::NewLayer);
-            item(ui, "Dupliquer", "", self.st.active.is_some(), Cmd::Duplicate);
-            item(ui, "Supprimer", "", self.st.active.is_some(), Cmd::Delete);
+        ui.menu_button(tr!("Layer", "Calque"), |ui| {
+            item(ui, tr!("New layer", "Nouveau calque"), "", true, Cmd::NewLayer);
+            item(ui, tr!("Duplicate", "Dupliquer"), "", self.st.active.is_some(), Cmd::Duplicate);
+            item(ui, tr!("Delete", "Supprimer"), "", self.st.active.is_some(), Cmd::Delete);
             ui.separator();
-            item(ui, "Monter", "", self.st.active.is_some(), Cmd::LayerUp);
-            item(ui, "Descendre", "", self.st.active.is_some(), Cmd::LayerDown);
+            item(ui, tr!("Move up", "Monter"), "", self.st.active.is_some(), Cmd::LayerUp);
+            item(ui, tr!("Move down", "Descendre"), "", self.st.active.is_some(), Cmd::LayerDown);
         });
-        ui.menu_button("Affichage", |ui| {
-            item(ui, "Ajuster à la fenêtre", "0", true, Cmd::Fit);
-            item(ui, "Taille réelle", "1", true, Cmd::Actual);
+        ui.menu_button(tr!("View", "Affichage"), |ui| {
+            item(ui, tr!("Fit to window", "Ajuster à la fenêtre"), "0", true, Cmd::Fit);
+            item(ui, tr!("Actual size", "Taille réelle"), "1", true, Cmd::Actual);
         });
     }
 
@@ -397,7 +425,7 @@ impl GrainApp {
                 ui.spinner();
                 let stage = job.stage();
                 ui.label(if stage.is_empty() { job.label.clone() } else { format!("{} — {stage}", job.label) });
-                if ui.button("Annuler").clicked() {
+                if ui.button(tr!("Cancel", "Annuler")).clicked() {
                     self.st.cancel_job();
                 }
             } else if let Some(n) = &self.st.notice {
@@ -407,7 +435,14 @@ impl GrainApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let c = self.st.doc.canvas();
                 let mib = self.st.doc.history_bytes() as f64 / 1_048_576.0;
-                ui.label(format!("{:.0} % — {} × {} — historique {:.0} Mio", self.view.zoom * 100.0, c.w, c.h, mib));
+                ui.label(trf!(
+                    "{:.0} % — {} × {} — history {:.0} MiB",
+                    "{:.0} % — {} × {} — historique {:.0} Mio",
+                    self.view.zoom * 100.0,
+                    c.w,
+                    c.h,
+                    mib
+                ));
             });
         });
     }
@@ -416,10 +451,10 @@ impl GrainApp {
 
     fn side_panel(&mut self, ui: &mut egui::Ui, cmds: &mut Vec<Cmd>) {
         if self.st.tool == Tool::Crop {
-            ui.heading("Recadrage");
+            ui.heading(tr!("Crop", "Recadrage"));
             match self.st.selection {
                 None => {
-                    ui.label("Tracez un rectangle sur l'image.");
+                    ui.label(tr!("Draw a rectangle on the image.", "Tracez un rectangle sur l'image."));
                 }
                 Some(mut r) => {
                     let canvas = self.st.doc.canvas();
@@ -430,7 +465,7 @@ impl GrainApp {
                         ui.label("Y");
                         ui.add(egui::DragValue::new(&mut r.y).range(canvas.y..=canvas.bottom() - 1));
                         ui.end_row();
-                        ui.label("L");
+                        ui.label(tr!("W", "L"));
                         ui.add(egui::DragValue::new(&mut r.w).range(1..=canvas.w));
                         ui.label("H");
                         ui.add(egui::DragValue::new(&mut r.h).range(1..=canvas.h));
@@ -441,12 +476,15 @@ impl GrainApp {
                     {
                         self.st.selection = Some(c);
                     }
-                    ui.checkbox(&mut self.delete_outside, "Supprimer les pixels hors cadre");
+                    ui.checkbox(
+                        &mut self.delete_outside,
+                        tr!("Delete pixels outside the frame", "Supprimer les pixels hors cadre"),
+                    );
                     ui.horizontal(|ui| {
-                        if ui.button("Recadrer").clicked() {
+                        if ui.button(tr!("Crop", "Recadrer")).clicked() {
                             cmds.push(Cmd::ApplyCrop);
                         }
-                        if ui.button("Annuler").clicked() {
+                        if ui.button(tr!("Cancel", "Annuler")).clicked() {
                             cmds.push(Cmd::CancelSelection);
                         }
                     });
@@ -455,7 +493,7 @@ impl GrainApp {
             ui.separator();
         }
 
-        ui.heading("Calques");
+        ui.heading(tr!("Layers", "Calques"));
         let active = self.st.active;
         let mut select = None;
         let mut visibility = None;
@@ -463,11 +501,11 @@ impl GrainApp {
             for layer in self.st.doc.layers().iter().rev() {
                 ui.horizontal(|ui| {
                     let mut vis = layer.props.visible;
-                    if ui.checkbox(&mut vis, "").on_hover_text("Visible").changed() {
+                    if ui.checkbox(&mut vis, "").on_hover_text(tr!("Visible", "Visible")).changed() {
                         visibility = Some((layer.id, vis));
                     }
                     let label = if layer.props.locked {
-                        format!("{} (verrouillé)", layer.props.name)
+                        trf!("{} (locked)", "{} (verrouillé)", layer.props.name)
                     } else {
                         layer.props.name.clone()
                     };
@@ -488,19 +526,19 @@ impl GrainApp {
             let _ = self.st.doc.set_layer_props(id, p);
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Nouveau").on_hover_text("Nouveau calque vide").clicked() {
+            if ui.button(tr!("New", "Nouveau")).on_hover_text(tr!("New empty layer", "Nouveau calque vide")).clicked() {
                 cmds.push(Cmd::NewLayer);
             }
-            if ui.button("Dupliquer").clicked() {
+            if ui.button(tr!("Duplicate", "Dupliquer")).clicked() {
                 cmds.push(Cmd::Duplicate);
             }
-            if ui.button("Supprimer").clicked() {
+            if ui.button(tr!("Delete", "Supprimer")).clicked() {
                 cmds.push(Cmd::Delete);
             }
-            if ui.button("Monter").clicked() {
+            if ui.button(tr!("Up", "Monter")).clicked() {
                 cmds.push(Cmd::LayerUp);
             }
-            if ui.button("Descendre").clicked() {
+            if ui.button(tr!("Down", "Descendre")).clicked() {
                 cmds.push(Cmd::LayerDown);
             }
         });
@@ -513,10 +551,10 @@ impl GrainApp {
         let Some(layer) = self.st.doc.layer(id) else { return };
         let original = layer.props.clone();
         let mut p = original.clone();
-        ui.heading("Propriétés");
+        ui.heading(tr!("Properties", "Propriétés"));
         ui.text_edit_singleline(&mut p.name);
-        ui.add(egui::Slider::new(&mut p.opacity, 0.0..=1.0).text("Opacité"));
-        egui::ComboBox::from_label("Mode").selected_text(p.blend.label()).show_ui(ui, |ui| {
+        ui.add(egui::Slider::new(&mut p.opacity, 0.0..=1.0).text(tr!("Opacity", "Opacité")));
+        egui::ComboBox::from_label(tr!("Mode", "Mode")).selected_text(p.blend.label()).show_ui(ui, |ui| {
             for m in BlendMode::ALL {
                 ui.selectable_value(&mut p.blend, m, m.label());
             }
@@ -526,7 +564,7 @@ impl GrainApp {
             ui.add(egui::DragValue::new(&mut p.offset.0).prefix("x "));
             ui.add(egui::DragValue::new(&mut p.offset.1).prefix("y "));
         });
-        ui.checkbox(&mut p.locked, "Verrouillé");
+        ui.checkbox(&mut p.locked, tr!("Locked", "Verrouillé"));
         if p != original {
             let _ = self.st.doc.set_layer_props_live(id, p);
         }
@@ -730,15 +768,15 @@ impl GrainApp {
     fn new_dialog(&mut self, ctx: &Context) {
         let Some(d) = &mut self.dlg.new else { return };
         let (mut ok, mut cancel) = (false, false);
-        Self::window("Nouvelle image").show(ctx, |ui| {
+        Self::window(tr!("New image", "Nouvelle image")).show(ctx, |ui| {
             egui::Grid::new("new").show(ui, |ui| {
-                ui.label("Largeur");
+                ui.label(tr!("Width", "Largeur"));
                 ui.add(egui::DragValue::new(&mut d.w).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
                 ui.end_row();
-                ui.label("Hauteur");
+                ui.label(tr!("Height", "Hauteur"));
                 ui.add(egui::DragValue::new(&mut d.h).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
                 ui.end_row();
-                ui.label("Fond");
+                ui.label(tr!("Background", "Fond"));
                 ui.horizontal(|ui| {
                     ui.add_enabled(!d.transparent, |ui: &mut egui::Ui| ui.color_edit_button_srgba(&mut d.color));
                     ui.checkbox(&mut d.transparent, "Transparent");
@@ -746,8 +784,8 @@ impl GrainApp {
                 ui.end_row();
             });
             ui.horizontal(|ui| {
-                ok = ui.button("Créer").clicked();
-                cancel = ui.button("Annuler").clicked();
+                ok = ui.button(tr!("Create", "Créer")).clicked();
+                cancel = ui.button(tr!("Cancel", "Annuler")).clicked();
             });
         });
         if ok {
@@ -763,17 +801,17 @@ impl GrainApp {
     fn resize_dialog(&mut self, ctx: &Context) {
         let Some(d) = &mut self.dlg.resize else { return };
         let (mut ok, mut cancel) = (false, false);
-        Self::window("Redimensionner l'image").show(ctx, |ui| {
+        Self::window(tr!("Resize image", "Redimensionner l'image")).show(ctx, |ui| {
             let (old_w, old_h) = (d.w, d.h);
             egui::Grid::new("resize").show(ui, |ui| {
-                ui.label("Largeur");
+                ui.label(tr!("Width", "Largeur"));
                 ui.add(egui::DragValue::new(&mut d.w).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
                 ui.end_row();
-                ui.label("Hauteur");
+                ui.label(tr!("Height", "Hauteur"));
                 ui.add(egui::DragValue::new(&mut d.h).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
                 ui.end_row();
             });
-            ui.checkbox(&mut d.keep_ratio, "Conserver les proportions");
+            ui.checkbox(&mut d.keep_ratio, tr!("Keep proportions", "Conserver les proportions"));
             if d.keep_ratio {
                 if d.w != old_w {
                     d.h = ((d.w as f32 / d.ratio).round() as u32).max(1);
@@ -781,10 +819,10 @@ impl GrainApp {
                     d.w = ((d.h as f32 * d.ratio).round() as u32).max(1);
                 }
             }
-            ui.label("Lanczos3, calculé en lumière linéaire.");
+            ui.label(tr!("Lanczos3, computed in linear light.", "Lanczos3, calculé en lumière linéaire."));
             ui.horizontal(|ui| {
-                ok = ui.button("Redimensionner").clicked();
-                cancel = ui.button("Annuler").clicked();
+                ok = ui.button(tr!("Resize", "Redimensionner")).clicked();
+                cancel = ui.button(tr!("Cancel", "Annuler")).clicked();
             });
         });
         if ok {
@@ -799,16 +837,16 @@ impl GrainApp {
     fn canvas_dialog(&mut self, ctx: &Context) {
         let Some(d) = &mut self.dlg.canvas else { return };
         let (mut ok, mut cancel) = (false, false);
-        Self::window("Redimensionner le canevas").show(ctx, |ui| {
+        Self::window(tr!("Resize canvas", "Redimensionner le canevas")).show(ctx, |ui| {
             egui::Grid::new("canvas").show(ui, |ui| {
-                ui.label("Largeur");
+                ui.label(tr!("Width", "Largeur"));
                 ui.add(egui::DragValue::new(&mut d.w).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
                 ui.end_row();
-                ui.label("Hauteur");
+                ui.label(tr!("Height", "Hauteur"));
                 ui.add(egui::DragValue::new(&mut d.h).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
                 ui.end_row();
             });
-            ui.label("Ancrage");
+            ui.label(tr!("Anchor", "Ancrage"));
             egui::Grid::new("anchor").show(ui, |ui| {
                 use Anchor::*;
                 for row in [[TopLeft, Top, TopRight], [Left, Center, Right], [BottomLeft, Bottom, BottomRight]] {
@@ -818,10 +856,13 @@ impl GrainApp {
                     ui.end_row();
                 }
             });
-            ui.label("Les pixels ne sont pas modifiés ; le cadre seul change.");
+            ui.label(tr!(
+                "Pixels are not modified; only the frame changes.",
+                "Les pixels ne sont pas modifiés ; le cadre seul change."
+            ));
             ui.horizontal(|ui| {
-                ok = ui.button("Appliquer").clicked();
-                cancel = ui.button("Annuler").clicked();
+                ok = ui.button(tr!("Apply", "Appliquer")).clicked();
+                cancel = ui.button(tr!("Cancel", "Annuler")).clicked();
             });
         });
         if ok {
@@ -844,7 +885,7 @@ impl GrainApp {
         if d.network && d.runtime.is_none() {
             d.runtime = Some(
                 grain_nn::runtime::init_runtime()
-                    .map(|(_, v)| format!("ONNX Runtime {v} détecté"))
+                    .map(|(_, v)| trf!("ONNX Runtime {v} found", "ONNX Runtime {v} détecté"))
                     .map_err(|e| e.to_string()),
             );
         }
@@ -858,15 +899,15 @@ impl GrainApp {
             && matches!(d.runtime, Some(Ok(_)))
             && gpu_ok;
         let (mut run, mut cancel) = (false, false);
-        Self::window("Débruiter").show(ctx, |ui| {
+        Self::window(tr!("Denoise", "Débruiter")).show(ctx, |ui| {
             match &layer_info {
-                Some((name, w, h)) => ui.label(format!("Calque : {name} ({w} × {h})")),
-                None => ui.label("Aucun calque actif"),
+                Some((name, w, h)) => ui.label(trf!("Layer: {name} ({w} × {h})", "Calque : {name} ({w} × {h})")),
+                None => ui.label(tr!("No active layer", "Aucun calque actif")),
             };
             ui.horizontal(|ui| {
-                ui.label("Moteur :");
-                ui.selectable_value(&mut d.network, false, "Classique (rapide)");
-                ui.selectable_value(&mut d.network, true, "Réseau de neurones");
+                ui.label(tr!("Engine:", "Moteur :"));
+                ui.selectable_value(&mut d.network, false, tr!("Classic (fast)", "Classique (rapide)"));
+                ui.selectable_value(&mut d.network, true, tr!("Neural network", "Réseau de neurones"));
             });
             ui.separator();
             if d.network {
@@ -876,13 +917,16 @@ impl GrainApp {
                 Self::jpeg_source(ui, d, known);
                 Self::classic_section(ui, d);
             }
-            ui.add(egui::Slider::new(&mut d.opts.lift_ev, 0.0..=8.0).text("Éclaircir (EV)"));
+            ui.add(egui::Slider::new(&mut d.opts.lift_ev, 0.0..=8.0).text(tr!("Brighten (EV)", "Éclaircir (EV)")));
             ui.add(egui::Slider::new(&mut d.opts.grain, 0.0..=3.0).text("Grain"));
-            ui.label("Le résultat remplace les pixels du calque ; Ctrl+Z revient en arrière.");
+            ui.label(tr!(
+                "The result replaces the layer's pixels; Ctrl+Z undoes it.",
+                "Le résultat remplace les pixels du calque ; Ctrl+Z revient en arrière."
+            ));
             ui.horizontal(|ui| {
                 let can_run = layer_info.is_some() && (!d.network || net_ready);
-                run = ui.add_enabled(can_run, egui::Button::new("Lancer")).clicked();
-                cancel = ui.button("Fermer").clicked();
+                run = ui.add_enabled(can_run, egui::Button::new(tr!("Run", "Lancer"))).clicked();
+                cancel = ui.button(tr!("Close", "Fermer")).clicked();
             });
         });
         if run {
@@ -906,10 +950,13 @@ impl GrainApp {
     /// Ce que l'on sait de la compression JPEG, nécessaire au déblocage (classique comme réseau).
     fn jpeg_source(ui: &mut egui::Ui, d: &mut DenoiseDlg, known: bool) {
         if known {
-            ui.label("Tables de quantification JPEG du fichier : connues (déblocage actif).");
+            ui.label(tr!(
+                "The file's JPEG quantization tables: known (deblocking on).",
+                "Tables de quantification JPEG du fichier : connues (déblocage actif)."
+            ));
         } else {
             ui.horizontal(|ui| {
-                ui.checkbox(&mut d.assume_qf, "Image issue d'un JPEG, qualité");
+                ui.checkbox(&mut d.assume_qf, tr!("Image from a JPEG, quality", "Image issue d'un JPEG, qualité"));
                 ui.add_enabled(d.assume_qf, egui::DragValue::new(&mut d.qf).range(1..=100));
             });
         }
@@ -917,8 +964,11 @@ impl GrainApp {
 
     fn classic_section(ui: &mut egui::Ui, d: &mut DenoiseDlg) {
         ui.horizontal(|ui| {
-            for (label, preset) in [("Léger", Preset::Light), ("Équilibré", Preset::Balanced), ("Fort", Preset::Strong)]
-            {
+            for (label, preset) in [
+                (tr!("Light", "Léger"), Preset::Light),
+                (tr!("Balanced", "Équilibré"), Preset::Balanced),
+                (tr!("Strong", "Fort"), Preset::Strong),
+            ] {
                 if ui.selectable_label(d.opts.preset == preset, label).clicked() && d.opts.preset != preset {
                     let keep = (d.opts.lift_ev, d.opts.grain);
                     d.opts = DenoiseOptions::from_preset(preset);
@@ -928,22 +978,26 @@ impl GrainApp {
         });
         ui.add(egui::Slider::new(&mut d.opts.strength, 0.0..=2.5).text("Luminance"));
         ui.add(egui::Slider::new(&mut d.opts.chroma, 0.0..=2.5).text("Chrominance"));
-        ui.add(egui::Slider::new(&mut d.opts.detail, 0.0..=0.5).text("Texture conservée"));
+        ui.add(egui::Slider::new(&mut d.opts.detail, 0.0..=0.5).text(tr!("Texture kept", "Texture conservée")));
     }
 
     fn network_section(ui: &mut egui::Ui, d: &mut DenoiseDlg, spec: Option<&'static grain_nn::ModelSpec>, ready: bool) {
-        let selected = spec.map_or("?", |s| s.label);
-        egui::ComboBox::from_label("Modèle").selected_text(selected).show_ui(ui, |ui| {
+        let selected = spec.map_or("?", |s| s.label());
+        egui::ComboBox::from_label(tr!("Model", "Modèle")).selected_text(selected).show_ui(ui, |ui| {
             for m in grain_nn::MODELS {
-                ui.selectable_value(&mut d.net_model, m.id, m.label);
+                ui.selectable_value(&mut d.net_model, m.id, m.label());
             }
         });
         if let Some(s) = spec {
-            ui.small(s.notes);
+            ui.small(s.notes());
             if grain_nn::models::installed_path(s).is_none() {
                 ui.colored_label(
                     Color32::from_rgb(230, 170, 60),
-                    format!("Modèle non installé. Dans un terminal : grain models install {}", s.id),
+                    trf!(
+                        "Model not installed. In a terminal: grain models install {}",
+                        "Modèle non installé. Dans un terminal : grain models install {}",
+                        s.id
+                    ),
                 );
             }
         }
@@ -960,36 +1014,45 @@ impl GrainApp {
             None => {}
         }
         ui.horizontal(|ui| {
-            ui.label("Calcul :");
+            ui.label(tr!("Compute:", "Calcul :"));
             for dev in [grain_nn::Device::Auto, grain_nn::Device::Cpu, grain_nn::Device::Gpu] {
                 ui.selectable_value(&mut d.opts.net_device, dev, dev.label());
             }
         });
         match &d.gpu {
             Some(Ok(())) => {
-                ui.small("GPU détecté (Vulkan) : quelques secondes par photo au lieu de plusieurs minutes.");
+                ui.small(tr!(
+                    "GPU found (Vulkan): a few seconds per photo instead of several minutes.",
+                    "GPU détecté (Vulkan) : quelques secondes par photo au lieu de plusieurs minutes."
+                ));
             }
             Some(Err(e)) if d.opts.net_device != grain_nn::Device::Cpu => {
                 let msg = if d.opts.net_device == grain_nn::Device::Gpu {
-                    format!("GPU indisponible : {e}")
+                    trf!("GPU unavailable: {e}", "GPU indisponible : {e}")
                 } else {
-                    format!("GPU indisponible, le processeur sera utilisé : {e}")
+                    trf!(
+                        "GPU unavailable, the processor will be used: {e}",
+                        "GPU indisponible, le processeur sera utilisé : {e}"
+                    )
                 };
                 ui.colored_label(Color32::from_rgb(230, 170, 60), msg);
             }
             _ => {}
         }
         ui.horizontal(|ui| {
-            ui.label("Relever avant le réseau :");
+            ui.label(tr!("Brighten before the network:", "Relever avant le réseau :"));
             ui.selectable_value(&mut d.lift_mode, LiftMode::Auto, "Auto");
-            ui.selectable_value(&mut d.lift_mode, LiftMode::Off, "Non");
-            ui.selectable_value(&mut d.lift_mode, LiftMode::Manual, "Manuel");
+            ui.selectable_value(&mut d.lift_mode, LiftMode::Off, tr!("No", "Non"));
+            ui.selectable_value(&mut d.lift_mode, LiftMode::Manual, tr!("Manual", "Manuel"));
         });
         if d.lift_mode == LiftMode::Manual {
-            ui.add(egui::Slider::new(&mut d.lift_manual, 0.0..=6.0).text("EV avant réseau"));
+            ui.add(egui::Slider::new(&mut d.lift_manual, 0.0..=6.0).text(tr!("EV before network", "EV avant réseau")));
         }
-        ui.checkbox(&mut d.opts.net_deblock, "Retirer d'abord les blocs JPEG (conseillé)");
-        ui.add(egui::Slider::new(&mut d.opts.net_blend, 0.0..=1.0).text("Force"));
+        ui.checkbox(
+            &mut d.opts.net_deblock,
+            tr!("Remove JPEG blocks first (recommended)", "Retirer d'abord les blocs JPEG (conseillé)"),
+        );
+        ui.add(egui::Slider::new(&mut d.opts.net_blend, 0.0..=1.0).text(tr!("Strength", "Force")));
         ui.small(
             "Le réseau traite l'image par tuiles de 512 px : moins d'une seconde chacune sur un GPU, \
              plusieurs secondes sur le processeur. L'annulation prend effet entre deux tuiles.",
@@ -1001,11 +1064,11 @@ impl GrainApp {
             return;
         }
         let (mut quit, mut stay) = (false, false);
-        Self::window("Modifications non enregistrées").show(ctx, |ui| {
-            ui.label("Quitter sans enregistrer ?");
+        Self::window(tr!("Unsaved changes", "Modifications non enregistrées")).show(ctx, |ui| {
+            ui.label(tr!("Quit without saving?", "Quitter sans enregistrer ?"));
             ui.horizontal(|ui| {
-                quit = ui.button("Quitter sans enregistrer").clicked();
-                stay = ui.button("Revenir").clicked();
+                quit = ui.button(tr!("Quit without saving", "Quitter sans enregistrer")).clicked();
+                stay = ui.button(tr!("Go back", "Revenir")).clicked();
             });
         });
         if quit {
@@ -1021,6 +1084,16 @@ impl GrainApp {
 impl Default for GrainApp {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Bouton de langue : affiche la langue courante (« EN » ou « FR ») et passe à l'autre d'un clic.
+/// Le choix est retenu pour les prochains lancements, ligne de commande comprise.
+fn language_selector(ui: &mut egui::Ui) {
+    let lang = i18n::current();
+    let tip = tr!("Passer en français", "Switch to English");
+    if ui.button(lang.code().to_uppercase()).on_hover_text(tip).clicked() {
+        i18n::choose(lang.other());
     }
 }
 

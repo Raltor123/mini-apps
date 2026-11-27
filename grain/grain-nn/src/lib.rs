@@ -11,19 +11,29 @@ pub mod models;
 pub mod runtime;
 pub mod tiling;
 
+use grain_core::{tr, trf};
+
 pub use models::{MODELS, ModelRef, ModelSpec};
 pub use runtime::{Backend, Device};
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum Error {
-    #[error("opération annulée")]
     Cancelled,
     /// ONNX Runtime absent, trop ancien ou en échec.
-    #[error("{0}")]
     Runtime(String),
-    #[error("{0}")]
     Model(String),
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Cancelled => f.write_str(tr!("operation cancelled", "opération annulée")),
+            Error::Runtime(m) | Error::Model(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -115,9 +125,12 @@ pub fn resolve(model: &ModelRef) -> Result<PathBuf> {
     match model {
         ModelRef::File(p) => Ok(p.clone()),
         ModelRef::Known(id) => {
-            let spec = models::spec(id).ok_or_else(|| Error::Model(format!("modèle inconnu : {id}")))?;
+            let spec =
+                models::spec(id).ok_or_else(|| Error::Model(trf!("unknown model: {id}", "modèle inconnu : {id}")))?;
             models::installed_path(spec).ok_or_else(|| {
-                Error::Model(format!(
+                Error::Model(trf!(
+                    "model “{id}” is not installed (expected: {}). Prepare it with \
+                     `grain models install {id}`.",
                     "le modèle « {id} » n'est pas installé (attendu : {}). Préparez-le avec \
                      `grain models install {id}`.",
                     models::models_dir().join(spec.file).display()
@@ -187,7 +200,8 @@ pub fn denoise_float(
     hooks: &NnHooks<'_>,
 ) -> Result<FloatImage> {
     if tile <= params.overlap || !tile.is_multiple_of(8) {
-        return Err(Error::Model(format!(
+        return Err(Error::Model(trf!(
+            "invalid {tile} px tile (must be a multiple of 8, larger than the {} px overlap)",
             "tuile de {tile} px invalide (multiple de 8, plus grande que le recouvrement de {} px)",
             params.overlap
         )));

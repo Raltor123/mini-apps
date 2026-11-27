@@ -14,6 +14,7 @@ use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFo
 use crate::error::{Error, Result};
 use crate::jpeg::{self, JpegInfo};
 use crate::ora;
+use grain_core::{tr, trf};
 
 /// Une image décodée, avec ce que le fichier disait d'elle.
 #[derive(Debug)]
@@ -67,7 +68,7 @@ pub fn load_document(path: &Path) -> Result<Document> {
         return ora::read(std::fs::File::open(path)?);
     }
     let loaded = load_image(path)?;
-    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Calque");
+    let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr!("Layer", "Calque"));
     let mut doc = Document::from_image(&loaded.image, name)?;
     doc.set_icc(loaded.icc);
     Ok(doc)
@@ -134,7 +135,10 @@ fn encode_by_extension(path: &Path, img: &RgbaImage, opts: &SaveOptions) -> Resu
             TiffEncoder::new(&mut out).write_image(&img.data, img.width, img.height, ExtendedColorType::Rgba8)?;
             Ok(out.into_inner())
         }
-        other => Err(Error::Unsupported(format!("extension « .{other} » (png, jpg, webp, tiff, ora)"))),
+        other => Err(Error::Unsupported(trf!(
+            "extension “.{other}” (png, jpg, webp, tiff, ora)",
+            "extension « .{other} » (png, jpg, webp, tiff, ora)"
+        ))),
     }
 }
 

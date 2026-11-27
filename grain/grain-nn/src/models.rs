@@ -11,30 +11,52 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug)]
 pub struct ModelSpec {
     pub id: &'static str,
-    pub label: &'static str,
+    /// Libellé, en anglais puis en français (voir [`ModelSpec::label`]).
+    pub labels: [&'static str; 2],
     /// Nom du fichier ONNX dans le dossier des modèles.
     pub file: &'static str,
     /// Côté de la tuile pour laquelle le graphe a été exporté.
     pub tile: usize,
-    pub notes: &'static str,
+    /// Description, en anglais puis en français (voir [`ModelSpec::notes`]).
+    pub notes_en_fr: [&'static str; 2],
+}
+
+impl ModelSpec {
+    /// Libellé dans la langue de l'interface.
+    pub fn label(&self) -> &'static str {
+        grain_core::tr!(self.labels[0], self.labels[1])
+    }
+
+    /// Description dans la langue de l'interface.
+    pub fn notes(&self) -> &'static str {
+        grain_core::tr!(self.notes_en_fr[0], self.notes_en_fr[1])
+    }
 }
 
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         id: "scunet-real",
-        label: "SCUNet — photos réelles (fidèle)",
+        labels: ["SCUNet — real photos (faithful)", "SCUNet — photos réelles (fidèle)"],
         file: "scunet_color_real_psnr_t512.onnx",
         tile: 512,
-        notes: "Swin-Conv-UNet entraîné sur des dégradations réelles (bruit, JPEG, flou). \
-                Version « PSNR » : lisse proprement, peu d'invention.",
+        notes_en_fr: [
+            "Swin-Conv-UNet trained on real degradations (noise, JPEG, blur). \
+             “PSNR” version: smooths cleanly, invents little.",
+            "Swin-Conv-UNet entraîné sur des dégradations réelles (bruit, JPEG, flou). \
+             Version « PSNR » : lisse proprement, peu d'invention.",
+        ],
     },
     ModelSpec {
         id: "scunet-real-gan",
-        label: "SCUNet — photos réelles (texture)",
+        labels: ["SCUNet — real photos (texture)", "SCUNet — photos réelles (texture)"],
         file: "scunet_color_real_gan_t512.onnx",
         tile: 512,
-        notes: "Même réseau, entraîné avec un critère adverse : texture plus vive, mais peut \
-                inventer des détails.",
+        notes_en_fr: [
+            "Same network, trained with an adversarial loss: livelier texture, but may \
+             invent details.",
+            "Même réseau, entraîné avec un critère adverse : texture plus vive, mais peut \
+             inventer des détails.",
+        ],
     },
 ];
 

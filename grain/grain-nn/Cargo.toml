@@ -11,4 +11,3 @@ grain-denoise = { version = "0.3.0", path = "../grain-denoise" }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "api-22"] }
 libloading = "0.8"
 rayon = "1.12.0"
-thiserror = "2.0.21"

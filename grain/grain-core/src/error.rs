@@ -1,23 +1,37 @@
 //! Erreurs du cœur.
 
+use std::fmt;
+
 use crate::layer::LayerId;
+use crate::trf;
 
 /// Erreurs possibles des opérations du cœur.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    #[error("calque introuvable (id {0})")]
     LayerNotFound(LayerId),
-    #[error("calque verrouillé (id {0})")]
     LayerLocked(LayerId),
-    #[error("indice de calque hors limites : {0}")]
     BadIndex(usize),
-    #[error("dimensions invalides : {w} × {h}")]
     BadSize { w: u32, h: u32 },
-    #[error("rectangle vide")]
     EmptyRect,
-    #[error("tampon de {got} octets, {expected} attendus")]
     BadBuffer { got: usize, expected: usize },
 }
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&match self {
+            Error::LayerNotFound(id) => trf!("layer not found (id {id})", "calque introuvable (id {id})"),
+            Error::LayerLocked(id) => trf!("layer locked (id {id})", "calque verrouillé (id {id})"),
+            Error::BadIndex(i) => trf!("layer index out of range: {i}", "indice de calque hors limites : {i}"),
+            Error::BadSize { w, h } => trf!("invalid size: {w} × {h}", "dimensions invalides : {w} × {h}"),
+            Error::EmptyRect => crate::tr!("empty rectangle", "rectangle vide").to_owned(),
+            Error::BadBuffer { got, expected } => {
+                trf!("buffer of {got} bytes, {expected} expected", "tampon de {got} octets, {expected} attendus")
+            }
+        })
+    }
+}
+
+impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -26,6 +26,7 @@ use ort::value::{Tensor, ValueType};
 
 use crate::tiling::TileModel;
 use crate::{Error, Result};
+use grain_core::{tr, trf};
 
 /// Où faire tourner le réseau.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,9 +51,9 @@ impl Device {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Auto (GPU si possible)",
-            Self::Cpu => "Processeur",
-            Self::Gpu => "Carte graphique",
+            Self::Auto => tr!("Auto (GPU if possible)", "Auto (GPU si possible)"),
+            Self::Cpu => tr!("Processor", "Processeur"),
+            Self::Gpu => tr!("Graphics card", "Carte graphique"),
         }
     }
 }
@@ -67,7 +68,7 @@ pub enum Backend {
 impl Backend {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Cpu => "processeur",
+            Self::Cpu => tr!("processor", "processeur"),
             Self::Gpu => "GPU (Vulkan)",
         }
     }
@@ -193,8 +194,14 @@ pub fn init_runtime() -> Result<(PathBuf, String)> {
     runtime().map(|r| (r.path.clone(), r.version.clone()))
 }
 
-const HINT: &str = "Installez ONNX Runtime (Arch : `sudo pacman -S onnxruntime`, ou `grain gpu install`) \
-                    ou indiquez sa bibliothèque avec la variable ORT_DYLIB_PATH.";
+fn hint() -> &'static str {
+    tr!(
+        "Install ONNX Runtime (Arch: `sudo pacman -S onnxruntime`, or `grain gpu install`) \
+         or point to its library with the ORT_DYLIB_PATH variable.",
+        "Installez ONNX Runtime (Arch : `sudo pacman -S onnxruntime`, ou `grain gpu install`) \
+         ou indiquez sa bibliothèque avec la variable ORT_DYLIB_PATH."
+    )
+}
 
 fn init_inner() -> std::result::Result<Runtime, String> {
     let candidates = ort_candidates(std::env::var("ORT_DYLIB_PATH").ok(), &gpu_dir());
@@ -203,21 +210,21 @@ fn init_inner() -> std::result::Result<Runtime, String> {
     let env = catch_unwind(AssertUnwindSafe(|| -> std::result::Result<Environment, String> {
         ort::init_from(&c).map_err(|e| e.to_string())?.build().map_err(|e| e.to_string())
     }))
-    .map_err(|_| format!("chargement d'ONNX Runtime ({}) impossible", path.display()))?
-    .map_err(|e| format!("initialisation d'ONNX Runtime : {e}"))?;
+    .map_err(|_| trf!("cannot load ONNX Runtime ({})", "chargement d'ONNX Runtime ({}) impossible", path.display()))?
+    .map_err(|e| trf!("ONNX Runtime initialization: {e}", "initialisation d'ONNX Runtime : {e}"))?;
     Ok(Runtime { path, version, env, gpu: OnceLock::new() })
 }
 
 /// Cherche parmi `candidates` une bibliothèque ONNX Runtime assez récente ; rend son chemin et
 /// sa version. Ne touche pas à `ort`.
 fn probe(candidates: &[String]) -> std::result::Result<(PathBuf, String), String> {
-    let mut last_err = String::from("aucun chemin à essayer");
+    let mut last_err = String::from(tr!("no path to try", "aucun chemin à essayer"));
     for c in candidates {
         // SAFETY : on ne fait que charger la bibliothèque et lire deux symboles C documentés.
         let lib = match unsafe { libloading::Library::new(c) } {
             Ok(l) => l,
             Err(e) => {
-                last_err = format!("{c} : {e}");
+                last_err = trf!("{c}: {e}", "{c} : {e}");
                 continue;
             }
         };
@@ -226,13 +233,13 @@ fn probe(candidates: &[String]) -> std::result::Result<(PathBuf, String), String
                 match lib.get(b"OrtGetApiBase") {
                     Ok(g) => g,
                     Err(e) => {
-                        last_err = format!("{c} n'est pas ONNX Runtime : {e}");
+                        last_err = trf!("{c} is not ONNX Runtime: {e}", "{c} n'est pas ONNX Runtime : {e}");
                         continue;
                     }
                 };
             let base = getter();
             if base.is_null() {
-                last_err = format!("{c} : OrtGetApiBase a rendu NULL");
+                last_err = trf!("{c}: OrtGetApiBase returned NULL", "{c} : OrtGetApiBase a rendu NULL");
                 continue;
             }
             let _ = (*base).get_api; // lu par ort ; on ne s'en sert pas ici
@@ -240,38 +247,59 @@ fn probe(candidates: &[String]) -> std::result::Result<(PathBuf, String), String
         };
         let minor = minor_of(&version);
         if minor < required_minor() {
-            return Err(format!(
-                "ONNX Runtime {version} ({c}) est trop ancien : Grain demande au moins 1.{}. {HINT}",
-                required_minor()
+            return Err(trf!(
+                "ONNX Runtime {version} ({c}) is too old: Grain needs at least 1.{}. {}",
+                "ONNX Runtime {version} ({c}) est trop ancien : Grain demande au moins 1.{}. {}",
+                required_minor(),
+                hint()
             ));
         }
         return Ok((PathBuf::from(c), version));
     }
-    Err(format!("ONNX Runtime introuvable ({last_err}). {HINT}"))
+    Err(trf!("ONNX Runtime not found ({last_err}). {}", "ONNX Runtime introuvable ({last_err}). {}", hint()))
 }
 
 fn minor_of(version: &str) -> u32 {
     version.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).unwrap_or(0)
 }
 
-const GPU_HINT: &str = "Installez le plugin avec `grain gpu install` (ou `pip install onnxruntime \
-                        onnxruntime-ep-webgpu`, puis GRAIN_WEBGPU_LIB et ORT_DYLIB_PATH).";
+fn gpu_hint() -> &'static str {
+    tr!(
+        "Install the plugin with `grain gpu install` (or `pip install onnxruntime \
+         onnxruntime-ep-webgpu`, then GRAIN_WEBGPU_LIB and ORT_DYLIB_PATH).",
+        "Installez le plugin avec `grain gpu install` (ou `pip install onnxruntime \
+         onnxruntime-ep-webgpu`, puis GRAIN_WEBGPU_LIB et ORT_DYLIB_PATH)."
+    )
+}
 
 /// Enregistre le plugin WebGPU auprès d'ONNX Runtime (une seule fois par processus).
 fn register_gpu(rt: &Runtime) -> std::result::Result<(), String> {
     rt.gpu
         .get_or_init(|| {
             if minor_of(&rt.version) < GPU_MIN_MINOR {
-                return Err(format!(
-                    "ONNX Runtime {} est trop ancien pour le GPU (1.{GPU_MIN_MINOR}.4 au moins). {GPU_HINT}",
-                    rt.version
+                return Err(trf!(
+                    "ONNX Runtime {} is too old for the GPU (1.{GPU_MIN_MINOR}.4 at least). {}",
+                    "ONNX Runtime {} est trop ancien pour le GPU (1.{GPU_MIN_MINOR}.4 au moins). {}",
+                    rt.version,
+                    gpu_hint()
                 ));
             }
-            let plugin = find_plugin(&rt.path)
-                .ok_or_else(|| format!("plugin WebGPU introuvable ({PLUGIN_FILE}). {GPU_HINT}"))?;
+            let plugin = find_plugin(&rt.path).ok_or_else(|| {
+                trf!(
+                    "WebGPU plugin not found ({PLUGIN_FILE}). {}",
+                    "plugin WebGPU introuvable ({PLUGIN_FILE}). {}",
+                    gpu_hint()
+                )
+            })?;
             catch_unwind(AssertUnwindSafe(|| rt.env.register_ep_library("webgpu", &plugin)))
-                .map_err(|_| format!("le plugin WebGPU ({}) a planté au chargement", plugin.display()))?
-                .map_err(|e| format!("plugin WebGPU {} : {e}", plugin.display()))
+                .map_err(|_| {
+                    trf!(
+                        "the WebGPU plugin ({}) crashed while loading",
+                        "le plugin WebGPU ({}) a planté au chargement",
+                        plugin.display()
+                    )
+                })?
+                .map_err(|e| trf!("WebGPU plugin {}: {e}", "plugin WebGPU {} : {e}", plugin.display()))
         })
         .clone()
 }
@@ -286,9 +314,13 @@ fn pick_gpu(rt: &Runtime) -> std::result::Result<ort::device::Device<'_>, String
                 && d.hardware_device().ty() == DeviceType::GPU
         })
         .ok_or_else(|| {
-            "le plugin WebGPU ne voit aucune carte graphique (pilote Vulkan absent ? essayez \
-             `vulkaninfo --summary` ; sous Arch : vulkan-icd-loader et vulkan-radeon)"
-                .to_string()
+            tr!(
+                "the WebGPU plugin sees no graphics card (no Vulkan driver? try \
+                 `vulkaninfo --summary`; on Arch: vulkan-icd-loader and vulkan-radeon)",
+                "le plugin WebGPU ne voit aucune carte graphique (pilote Vulkan absent ? essayez \
+                 `vulkaninfo --summary` ; sous Arch : vulkan-icd-loader et vulkan-radeon)"
+            )
+            .to_string()
         })
 }
 
@@ -309,7 +341,7 @@ pub struct OnnxModel {
 }
 
 fn to_err(what: &str, e: impl std::fmt::Display) -> Error {
-    Error::Model(format!("{what} : {e}"))
+    Error::Model(trf!("{what}: {e}", "{what} : {e}"))
 }
 
 /// Crée la session : sur le GPU `gpu` s'il est donné, sinon sur le processeur.
@@ -331,8 +363,12 @@ fn build_session(
         }
         b.commit_from_file(path)
     }))
-    .map_err(|_| Error::Runtime("ONNX Runtime a échoué au chargement du modèle".into()))?
-    .map_err(|e| to_err("lecture du modèle", e))
+    .map_err(|_| {
+        Error::Runtime(
+            tr!("ONNX Runtime failed while loading the model", "ONNX Runtime a échoué au chargement du modèle").into(),
+        )
+    })?
+    .map_err(|e| to_err(tr!("reading the model", "lecture du modèle"), e))
 }
 
 impl OnnxModel {
@@ -341,7 +377,7 @@ impl OnnxModel {
     pub fn load(path: &Path, threads: Option<usize>, device: Device) -> Result<Self> {
         let rt = runtime()?;
         if !path.is_file() {
-            return Err(Error::Model(format!("modèle introuvable : {}", path.display())));
+            return Err(Error::Model(trf!("model not found: {}", "modèle introuvable : {}", path.display())));
         }
         let mut fallback = None;
         let mut loaded: Option<(Session, Backend)> = None;
@@ -351,7 +387,7 @@ impl OnnxModel {
             match attempt {
                 Ok(s) => loaded = Some((s, Backend::Gpu)),
                 Err(e) if device == Device::Gpu => {
-                    return Err(Error::Runtime(format!("GPU indisponible : {e}")));
+                    return Err(Error::Runtime(trf!("GPU unavailable: {e}", "GPU indisponible : {e}")));
                 }
                 Err(e) => fallback = Some(e),
             }
@@ -361,18 +397,26 @@ impl OnnxModel {
             None => (build_session(rt, path, threads, None)?, Backend::Cpu),
         };
 
-        let input = session.inputs().first().ok_or_else(|| Error::Model("le modèle n'a aucune entrée".into()))?;
+        let input = session
+            .inputs()
+            .first()
+            .ok_or_else(|| Error::Model(tr!("the model has no input", "le modèle n'a aucune entrée").into()))?;
         let static_tile = match input.dtype() {
             ValueType::Tensor { shape, .. } => {
                 if shape.len() != 4 || shape[1] != 3 {
-                    return Err(Error::Model(format!(
+                    return Err(Error::Model(trf!(
+                        "expected input [1, 3, H, W], the model declares {:?}",
                         "entrée attendue [1, 3, H, W], le modèle déclare {:?}",
                         shape.iter().collect::<Vec<_>>()
                     )));
                 }
                 (shape[2] > 0 && shape[2] == shape[3]).then(|| shape[2] as usize)
             }
-            _ => return Err(Error::Model("l'entrée du modèle n'est pas un tenseur".into())),
+            _ => {
+                return Err(Error::Model(
+                    tr!("the model input is not a tensor", "l'entrée du modèle n'est pas un tenseur").into(),
+                ));
+            }
         };
         let input_name = input.name().to_string();
         Ok(Self { input_name, session: Mutex::new(session), static_tile, backend, fallback, path: path.to_path_buf() })
@@ -397,13 +441,17 @@ impl OnnxModel {
 impl TileModel for OnnxModel {
     fn infer(&self, chw: &[f32], tile: usize) -> Result<Vec<f32>> {
         let tensor = Tensor::from_array(([1usize, 3, tile, tile], chw.to_vec().into_boxed_slice()))
-            .map_err(|e| to_err("création du tenseur d'entrée", e))?;
+            .map_err(|e| to_err(tr!("creating the input tensor", "création du tenseur d'entrée"), e))?;
         let mut session = self.session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let outputs =
-            session.run(ort::inputs![self.input_name.as_str() => tensor]).map_err(|e| to_err("inférence", e))?;
-        let (shape, data) = outputs[0].try_extract_tensor::<f32>().map_err(|e| to_err("lecture de la sortie", e))?;
+        let outputs = session
+            .run(ort::inputs![self.input_name.as_str() => tensor])
+            .map_err(|e| to_err(tr!("inference", "inférence"), e))?;
+        let (shape, data) = outputs[0]
+            .try_extract_tensor::<f32>()
+            .map_err(|e| to_err(tr!("reading the output", "lecture de la sortie"), e))?;
         if data.len() != 3 * tile * tile {
-            return Err(Error::Model(format!(
+            return Err(Error::Model(trf!(
+                "output of shape {:?}, expected [1, 3, {tile}, {tile}] (does the model change the size?)",
                 "sortie de forme {:?}, attendu [1, 3, {tile}, {tile}] (le modèle change-t-il la taille ?)",
                 shape.iter().collect::<Vec<_>>()
             )));
@@ -483,15 +531,15 @@ mod tests {
     #[test]
     fn a_missing_library_gives_an_actionable_message() {
         let e = probe(&["/nulle/part/libonnxruntime.so".to_string()]).unwrap_err();
-        assert!(e.contains("introuvable") && e.contains("pacman -S onnxruntime"), "{e}");
+        assert!(e.contains("not found") && e.contains("pacman -S onnxruntime"), "{e}");
         let e = probe(&[]).unwrap_err();
-        assert!(e.contains("introuvable"), "{e}");
+        assert!(e.contains("not found"), "{e}");
     }
 
     #[test]
     fn a_library_that_is_not_onnx_runtime_is_rejected() {
         // libc est chargeable partout mais n'exporte pas OrtGetApiBase.
         let e = probe(&["libc.so.6".to_string()]).unwrap_err();
-        assert!(e.contains("n'est pas ONNX Runtime"), "{e}");
+        assert!(e.contains("is not ONNX Runtime"), "{e}");
     }
 }

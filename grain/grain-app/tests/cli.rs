@@ -3,8 +3,18 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+/// Lance grain en anglais, sans tenir compte de la langue choisie dans la fenêtre ni de la locale.
 fn grain(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_grain")).args(args).output().expect("lancement de grain")
+    grain_in("en", args)
+}
+
+fn grain_in(lang: &str, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_grain"))
+        .args(args)
+        .env("XDG_CONFIG_HOME", dir("config"))
+        .env("LANGUAGE", lang)
+        .output()
+        .expect("lancement de grain")
 }
 
 fn dir(name: &str) -> PathBuf {
@@ -43,7 +53,7 @@ fn bad_arguments_give_readable_errors() {
     let out = d.join("x.png");
     let o = grain(&["new", "10", "10", "--bg", "rouge", "-o", out.to_str().unwrap()]);
     assert!(!o.status.success());
-    assert!(String::from_utf8_lossy(&o.stderr).contains("couleur"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("invalid color"));
 
     let o = grain(&["info", d.join("absent.png").to_str().unwrap()]);
     assert!(!o.status.success());
@@ -70,12 +80,12 @@ fn denoise_uses_the_jpeg_tables_and_lifts() {
     std::fs::write(&src, bytes).unwrap();
 
     let info = ok(&grain(&["info", src.to_str().unwrap()]));
-    assert!(info.contains("≈ 75") && info.contains("table IJG exacte"), "{info}");
+    assert!(info.contains("≈ 75") && info.contains("exact IJG table"), "{info}");
 
     let out = d.join("out.png");
     let o = grain(&["denoise", src.to_str().unwrap(), "--lift", "3", "-o", out.to_str().unwrap()]);
     ok(&o);
-    assert!(String::from_utf8_lossy(&o.stderr).contains("déblocage actif"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("deblocking on"));
     let before = image::open(&src).unwrap().into_rgb8();
     let after = image::open(&out).unwrap().into_rgb8();
     assert_eq!(after.dimensions(), (160, 128));
@@ -98,5 +108,18 @@ fn png_input_says_how_to_enable_deblocking() {
     assert!(String::from_utf8_lossy(&o.stderr).contains("--assume-qf"));
     let o = grain(&["denoise", a.to_str().unwrap(), "--assume-qf", "75", "-o", d.join("o2.png").to_str().unwrap()]);
     ok(&o);
-    assert!(String::from_utf8_lossy(&o.stderr).contains("déblocage actif"));
+    assert!(String::from_utf8_lossy(&o.stderr).contains("deblocking on"));
+}
+
+#[test]
+fn follows_the_system_language() {
+    let d = dir("lang");
+    let a = d.join("a.png");
+    ok(&grain(&["new", "4", "4", "-o", a.to_str().unwrap()]));
+    assert!(ok(&grain_in("en", &["info", a.to_str().unwrap()])).contains("size       : 4 × 4"));
+    assert!(ok(&grain_in("fr_FR", &["info", a.to_str().unwrap()])).contains("dimensions : 4 × 4"));
+    let help = ok(&grain_in("fr", &["--help"]));
+    assert!(help.contains("Recadre sur le rectangle"), "{help}");
+    let err = grain_in("en", &["info", d.join("absent.png").to_str().unwrap()]);
+    assert!(String::from_utf8_lossy(&err.stderr).contains("reading"));
 }
