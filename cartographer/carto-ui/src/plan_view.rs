@@ -49,6 +49,9 @@ pub struct View {
     flight: Option<Flight>,
     /// Animer les déplacements et rotations (sinon : immédiats).
     pub animate: bool,
+    /// Aimanter la rotation à deux doigts sur les crans de 45° (voir
+    /// [`snap_rotation`]).
+    pub snap: bool,
     /// Taille de la zone d'affichage à la dernière image.
     last_size: Vec2,
 }
@@ -85,6 +88,7 @@ impl Default for View {
             gesture_rotating: false,
             flight: None,
             animate: true,
+            snap: true,
             last_size: Vec2::ZERO,
         }
     }
@@ -112,6 +116,15 @@ pub fn snap_rotation(rotation_deg: f32, north_deg: f32) -> f32 {
 }
 
 impl View {
+    /// Rotation visée par le geste : aimantée sur les crans si `snap`.
+    fn gesture_target(&self, north_deg: f32) -> f32 {
+        if self.snap {
+            snap_rotation(self.gesture_rotation, north_deg)
+        } else {
+            carto_core::geom::normalize_deg(self.gesture_rotation)
+        }
+    }
+
     fn sin_cos(&self) -> (f32, f32) {
         self.rotation_deg.to_radians().sin_cos()
     }
@@ -445,7 +458,7 @@ impl<'a> PlanView<'a> {
             let north = self.plan.north_deg;
             if view.gesture_rotating {
                 view.gesture_rotation += delta;
-                let target = snap_rotation(view.gesture_rotation, north);
+                let target = view.gesture_target(north);
                 view.rotate_about(rect, t.center_pos, carto_core::geom::delta_deg(view.rotation_deg, target));
                 user_rotated = delta != 0.0;
             } else {
@@ -453,7 +466,7 @@ impl<'a> PlanView<'a> {
                 if view.gesture_rotation.abs() >= ROTATION_THRESHOLD_DEG {
                     view.gesture_rotating = true;
                     view.gesture_rotation += view.rotation_deg;
-                    let target = snap_rotation(view.gesture_rotation, north);
+                    let target = view.gesture_target(north);
                     view.rotate_about(rect, t.center_pos, carto_core::geom::delta_deg(view.rotation_deg, target));
                     user_rotated = true;
                 }

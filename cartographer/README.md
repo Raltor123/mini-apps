@@ -162,10 +162,11 @@ Sur le téléphone :
 
 - la liste en haut choisit le plan, « Recadrer » montre tout le plan,
   l'engrenage ouvre les réglages : langue, animations (déplacements et
-  rotations, ou immédiats), carte affichée ou non à l'ouverture d'un plan,
-  légende des passages, dossier des plans, état de la boussole ;
+  rotations, ou immédiats), rotation aimantée ou libre, carte affichée ou
+  non à l'ouverture d'un plan, légende des passages, dossier des plans, état de la boussole ;
 - un doigt déplace la carte, deux doigts zooment et la **tournent** (avec
-  des crans : le nord s'aimante sur les huit directions, tous les 45°) ;
+  des crans : le nord s'aimante sur les huit directions, tous les 45° ;
+  désactivable dans les réglages) ;
 - toucher un nœud (ou l'intérieur d'une salle) affiche sa description et le
   cap de chaque sortie ;
 - en haut à gauche de la carte, trois petits boutons affichent ou masquent :

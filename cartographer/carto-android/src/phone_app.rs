@@ -92,11 +92,13 @@ struct Settings {
     animations: bool,
     /// À l'ouverture d'un plan, afficher sa carte (image de fond).
     map_on_open: bool,
+    /// Rotation à deux doigts aimantée tous les 45°.
+    snap_rotation: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { animations: true, map_on_open: true }
+        Settings { animations: true, map_on_open: true, snap_rotation: true }
     }
 }
 
@@ -110,6 +112,7 @@ impl Settings {
             match key.trim() {
                 "animations" => s.animations = on,
                 "map_on_open" => s.map_on_open = on,
+                "snap_rotation" => s.snap_rotation = on,
                 _ => {}
             }
         }
@@ -117,7 +120,12 @@ impl Settings {
     }
 
     fn save(&self, path: &Path) {
-        let text = format!("animations={}\nmap_on_open={}\n", u8::from(self.animations), u8::from(self.map_on_open));
+        let text = format!(
+            "animations={}\nmap_on_open={}\nsnap_rotation={}\n",
+            u8::from(self.animations),
+            u8::from(self.map_on_open),
+            u8::from(self.snap_rotation)
+        );
         if let Err(e) = fs::write(path, text) {
             log::warn!("{}: {e}", path.display());
         }
@@ -632,6 +640,13 @@ impl PhoneApp {
             (
                 &mut self.settings.animations,
                 tr!("Animations (moves, rotations)", "Animations (déplacements, rotations)"),
+            ),
+            (
+                &mut self.settings.snap_rotation,
+                tr!(
+                    "Magnetic rotation (snaps every 45° to north)",
+                    "Rotation aimantée (crans tous les 45° par rapport au nord)"
+                ),
             ),
             (
                 &mut self.settings.map_on_open,
@@ -1247,6 +1262,7 @@ impl eframe::App for PhoneApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.view.animate = self.settings.animations;
+        self.view.snap = self.settings.snap_rotation;
         if self.last_scan.is_none_or(|t| t.elapsed() >= SCAN_EVERY) {
             self.scan();
         }
