@@ -20,6 +20,7 @@ use crate::i18n;
 use crate::jobs::{Job, Jobs, MetaPlan, State, speed_text};
 use crate::platform::Platform;
 use crate::settings::{self, Settings};
+use crate::text;
 use crate::{tr, trf};
 
 /// Résultats demandés à chaque recherche (et en plus, à chaque « Plus »).
@@ -96,6 +97,8 @@ pub struct App {
     show_settings: bool,
     /// Faire défiler la liste des téléchargements jusqu'à celui ouvert.
     scroll_to_job: bool,
+    /// L'écran est gardé allumé (téléchargements en cours).
+    screen_kept_on: bool,
     /// Télécharger le MP3 du lien dès qu'il est lu (`glaneur --mp3 <lien>`).
     mp3_when_loaded: bool,
     ctx: egui::Context,
@@ -112,7 +115,7 @@ impl App {
         let settings = Settings::load(platform.settings_file().as_deref(), defaults);
         clean_originals(&platform.cache_dir());
         let engine = platform.engine();
-        let ffmpeg = Ffmpeg::at(engine.as_ref().ok().and_then(|e| e.ffmpeg.as_deref()));
+        let ffmpeg = engine.as_ref().map(Engine::ffmpeg).unwrap_or_default();
         let mut app = App {
             engine,
             ffmpeg,
@@ -133,6 +136,7 @@ impl App {
             tab: Tab::List,
             show_settings: false,
             mp3_when_loaded: false,
+            screen_kept_on: false,
             scroll_to_job: false,
             ctx: ctx.clone(),
         };
@@ -379,6 +383,30 @@ impl App {
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.poll();
+        text::poll(ui.ctx());
+        if let Some(shared) = self.platform.shared_text() {
+            self.open_text(&shared);
+        }
+        let busy = self.jobs.busy() > 0;
+        if busy != self.screen_kept_on {
+            self.platform.keep_screen_on(busy);
+            self.screen_kept_on = busy;
+        }
+        // Barres système (téléphone) : on réserve leur place.
+        if let Some([_, top, _, bottom]) = self.platform.content_rect().filter(|r| r[3] > r[1]) {
+            let ppp = ui.ctx().pixels_per_point();
+            let height = ui.ctx().viewport_rect().height() * ppp;
+            let bars = [("status-bar", top as f32 / ppp, true), ("nav-bar", (height - bottom as f32) / ppp, false)];
+            for (id, size, at_top) in bars {
+                if size > 0.0 {
+                    let panel = if at_top { egui::Panel::top(id) } else { egui::Panel::bottom(id) };
+                    panel.exact_size(size).frame(egui::Frame::NONE).show_separator_line(false).show(ui, |_| {});
+                }
+            }
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::BrowserBack)) {
+            self.back();
+        }
         let narrow = ui.available_width() < NARROW;
         let typing = ui.ctx().egui_wants_keyboard_input();
         if ui.input(|i| i.key_pressed(Key::Escape)) && !self.show_settings {
@@ -455,6 +483,20 @@ impl App {
         editor.rewind(job, self.platform.as_ref());
     }
 
+    /// Bouton retour (téléphone) : revenir à la liste, sinon quitter.
+    fn back(&mut self) {
+        if self.show_settings {
+            self.show_settings = false;
+        } else if self.tab != Tab::List {
+            self.stop_playback();
+            self.tab = Tab::List;
+        } else if !matches!(self.side, Side::None) {
+            self.side = Side::None;
+        } else {
+            self.platform.leave();
+        }
+    }
+
     fn toggle_playback(&mut self) {
         let Side::Job(editor) = &mut self.side else { return };
         let Some(job) = self.jobs.get(editor.job) else { return };
@@ -464,15 +506,13 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
         ui.horizontal(|ui| {
             let right = if narrow { 190.0 } else { 260.0 };
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(tr!(
-                        "Search YouTube, or paste a link (video, playlist)",
-                        "Chercher sur YouTube, ou coller un lien (vidéo, playlist)"
-                    ))
-                    .desired_width((ui.available_width() - right).max(120.0)),
+            let hint = tr!(
+                "Search YouTube, or paste a link (video, playlist)",
+                "Chercher sur YouTube, ou coller un lien (vidéo, playlist)"
             );
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let width = (ui.available_width() - right).max(120.0);
+            let title = tr!("Search or link", "Recherche ou lien");
+            let enter = text::field(ui, "query", &mut self.query, title, hint, width).submitted;
             let can = self.engine.is_ok() && self.loading.is_none();
             if (ui.add_enabled(can, egui::Button::new(tr!("Search", "Chercher"))).clicked() || enter) && can {
                 self.submit();
@@ -997,7 +1037,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let dir = if mp3 { &mut self.settings.music_dir } else { &mut self.settings.video_dir };
                             let mut text = dir.display().to_string();
-                            if ui.add(egui::TextEdit::singleline(&mut text).desired_width(260.0)).changed() {
+                            if text::field(ui, ("dir", mp3), &mut text, label, "", 260.0).changed {
                                 *dir = text.into();
                             }
                             if self.platform.can_pick_folder()

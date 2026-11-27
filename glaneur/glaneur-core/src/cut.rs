@@ -6,6 +6,7 @@
 //!   libopenh264), le son copié ; sinon copie, la coupe tombant alors sur
 //!   l'image clé précédente (quelques secondes plus tôt au pire).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -62,11 +63,13 @@ impl Render {
 pub struct Ffmpeg {
     pub ffmpeg: PathBuf,
     pub ffprobe: PathBuf,
+    /// Variables d'environnement ajoutées (bibliothèques d'Android…).
+    pub env: Vec<(OsString, OsString)>,
 }
 
 impl Default for Ffmpeg {
     fn default() -> Self {
-        Ffmpeg { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into() }
+        Ffmpeg { ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into(), env: vec![] }
     }
 }
 
@@ -75,9 +78,22 @@ impl Ffmpeg {
     pub fn at(location: Option<&Path>) -> Ffmpeg {
         match location {
             None => Ffmpeg::default(),
-            Some(p) if p.is_dir() => Ffmpeg { ffmpeg: p.join("ffmpeg"), ffprobe: p.join("ffprobe") },
-            Some(p) => Ffmpeg { ffmpeg: p.to_path_buf(), ffprobe: p.with_file_name("ffprobe") },
+            Some(p) if p.is_dir() => Ffmpeg { ffmpeg: p.join("ffmpeg"), ffprobe: p.join("ffprobe"), env: vec![] },
+            Some(p) => Ffmpeg { ffmpeg: p.to_path_buf(), ffprobe: p.with_file_name("ffprobe"), env: vec![] },
         }
+    }
+
+    /// Avec ces variables d'environnement.
+    pub fn with_env(mut self, env: Vec<(OsString, OsString)>) -> Ffmpeg {
+        self.env = env;
+        self
+    }
+
+    fn command(&self, program: &Path) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
+        cmd.stdin(Stdio::null());
+        cmd
     }
 
     /// Encodeur H.264 disponible (vérifié une fois).
@@ -85,7 +101,7 @@ impl Ffmpeg {
         static FOUND: OnceLock<Option<&'static str>> = OnceLock::new();
         *FOUND.get_or_init(|| {
             let out =
-                Command::new(&self.ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output().ok()?;
+                self.command(&self.ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).output().ok()?;
             let text = String::from_utf8_lossy(&out.stdout);
             let has = |name: &str| text.lines().any(|l| l.split_whitespace().nth(1) == Some(name));
             ["libx264", "libopenh264"].into_iter().find(|e| has(e))
@@ -94,7 +110,8 @@ impl Ffmpeg {
 
     /// Débit total du fichier (bits/s).
     fn bit_rate(&self, path: &Path) -> Option<f64> {
-        let out = Command::new(&self.ffprobe)
+        let out = self
+            .command(&self.ffprobe)
             .args(["-v", "error", "-show_entries", "format=bit_rate", "-of", "csv=p=0"])
             .arg(path)
             .stdin(Stdio::null())
@@ -112,7 +129,8 @@ impl Ffmpeg {
         if buckets == 0 || duration <= 0.0 {
             return Ok(vec![]);
         }
-        let mut child = Command::new(&self.ffmpeg)
+        let mut child = self
+            .command(&self.ffmpeg)
             .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
             .arg(path)
             .args(["-vn", "-ac", "1", "-ar", &format!("{RATE}"), "-f", "s16le", "-"])
@@ -156,7 +174,8 @@ impl Ffmpeg {
 
     /// Durée du fichier, en secondes.
     pub fn duration(&self, path: &Path) -> Option<f64> {
-        let out = Command::new(&self.ffprobe)
+        let out = self
+            .command(&self.ffprobe)
             .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
             .arg(path)
             .stdin(Stdio::null())
@@ -172,7 +191,7 @@ impl Ffmpeg {
         if end <= start {
             return Err("passage vide".to_string());
         }
-        let mut cmd = Command::new(&self.ffmpeg);
+        let mut cmd = self.command(&self.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
         if render.range.is_some() {
             cmd.args(["-ss", &format!("{start:.3}")]);

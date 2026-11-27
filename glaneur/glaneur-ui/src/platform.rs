@@ -46,4 +46,17 @@ pub trait Platform {
     fn can_play(&self) -> bool {
         false
     }
+    /// Zone de l'écran hors barres système, en pixels : (gauche, haut,
+    /// droite, bas). `None` : toute la fenêtre est utilisable.
+    fn content_rect(&self) -> Option<[i32; 4]> {
+        None
+    }
+    /// Bouton retour sur l'écran principal : quitter (mettre en arrière-plan).
+    fn leave(&self) {}
+    /// Garder l'écran allumé (téléchargements en cours) ou non.
+    fn keep_screen_on(&self, _on: bool) {}
+    /// Texte partagé avec l'appli depuis une autre (lien YouTube…).
+    fn shared_text(&self) -> Option<String> {
+        None
+    }
 }

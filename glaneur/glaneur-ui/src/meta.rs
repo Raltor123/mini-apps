@@ -9,7 +9,7 @@ use glaneur_core::deezer::{self, TrackDetails};
 use glaneur_core::matching::{self, Candidate, Target};
 use glaneur_core::{Details, Tags, Video, time};
 
-use crate::{tr, trf};
+use crate::{text, tr, trf};
 
 /// Note à partir de laquelle le meilleur morceau est choisi d'office dans la
 /// fiche (on le voit, on peut en changer).
@@ -183,12 +183,9 @@ impl MetaEditor {
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         self.poll();
         ui.horizontal(|ui| {
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(tr!("Search Deezer…", "Chercher sur Deezer…"))
-                    .desired_width(ui.available_width() - 90.0),
-            );
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let hint = tr!("Search Deezer…", "Chercher sur Deezer…");
+            let width = ui.available_width() - 90.0;
+            let enter = text::field(ui, "deezer", &mut self.query, tr!("Deezer", "Deezer"), hint, width).submitted;
             if (ui.button(tr!("Search", "Chercher")).clicked() || enter) && !self.query.trim().is_empty() {
                 self.search(Some(self.query.trim().to_string()));
             }
@@ -294,7 +291,7 @@ pub fn tag_fields(ui: &mut egui::Ui, tags: &mut Tags) {
         egui::Grid::new("tags").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
             let field = |ui: &mut egui::Ui, label: &str, value: &mut String| {
                 ui.label(label);
-                ui.add(egui::TextEdit::singleline(value).desired_width(width));
+                text::field(ui, label, value, label, "", width);
                 ui.end_row();
             };
             field(ui, tr!("Title", "Titre"), &mut tags.title);
@@ -304,11 +301,12 @@ pub fn tag_fields(ui: &mut egui::Ui, tags: &mut Tags) {
             field(ui, tr!("Date", "Date"), &mut tags.date);
             ui.label(tr!("Track", "Piste"));
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut tags.track).desired_width(32.0));
+                let small = if text::is_native() { 44.0 } else { 32.0 };
+                text::field(ui, "track", &mut tags.track, tr!("Track", "Piste"), "", small);
                 ui.label("/");
-                ui.add(egui::TextEdit::singleline(&mut tags.track_total).desired_width(32.0));
+                text::field(ui, "tracks", &mut tags.track_total, tr!("Tracks", "Pistes"), "", small);
                 ui.label(tr!("Disc", "Disque"));
-                ui.add(egui::TextEdit::singleline(&mut tags.disc).desired_width(28.0));
+                text::field(ui, "disc", &mut tags.disc, tr!("Disc", "Disque"), "", small);
             });
             ui.end_row();
             field(ui, tr!("Genre", "Genre"), &mut tags.genre);

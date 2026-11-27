@@ -13,7 +13,7 @@ use crate::crop::{Crop, CropAction};
 use crate::jobs::{Edit, Job, State};
 use crate::meta::MetaEditor;
 use crate::platform::{Platform, Playback};
-use crate::tr;
+use crate::{text, tr};
 
 /// Points de la forme d'onde (assez pour une barre large).
 const WAVEFORM_BUCKETS: usize = 1500;
@@ -184,7 +184,7 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.label(tr!("File name", "Nom du fichier"));
             let width = (ui.available_width() - 70.0).max(80.0);
-            if ui.add(egui::TextEdit::singleline(&mut text).desired_width(width)).changed() {
+            if text::field(ui, "file-name", &mut text, tr!("File name", "Nom du fichier"), "", width).changed {
                 self.name = Some(text);
             }
             ui.weak(format!(".{ext}"));

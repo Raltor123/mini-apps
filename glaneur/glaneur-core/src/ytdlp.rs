@@ -37,6 +37,10 @@ pub struct Engine {
     /// Laisse yt-dlp télécharger depuis GitHub le script qui résout ces
     /// défis (`--remote-components ejs:github`), s'il n'est pas installé.
     pub remote_components: bool,
+    /// Où yt-dlp met ses fichiers intermédiaires (`-P temp:`) ; sinon à côté
+    /// du fichier final. Sur Android, le dossier Musique n'accepte que des
+    /// fichiers de son.
+    pub temp_dir: Option<PathBuf>,
 }
 
 /// Cherche `name` dans le `PATH`.
@@ -71,7 +75,15 @@ impl Engine {
                 .map(|r| vec![if *r == "qjs" { "quickjs".to_string() } else { r.to_string() }])
                 .unwrap_or_default()
         };
-        Some(Engine { program, prefix: vec![], env: vec![], ffmpeg: None, js_runtimes, remote_components: false })
+        Some(Engine {
+            program,
+            prefix: vec![],
+            env: vec![],
+            ffmpeg: None,
+            js_runtimes,
+            remote_components: false,
+            temp_dir: None,
+        })
     }
 
     fn command(&self) -> Command {
@@ -99,6 +111,11 @@ impl Engine {
             return Err(error_from(&String::from_utf8_lossy(&output.stderr)));
         }
         serde_json::from_slice(&output.stdout).map_err(|e| format!("yt-dlp: {e}"))
+    }
+
+    /// ffmpeg tel que yt-dlp le lance.
+    pub fn ffmpeg(&self) -> crate::cut::Ffmpeg {
+        crate::cut::Ffmpeg::at(self.ffmpeg.as_deref()).with_env(self.env.clone())
     }
 
     /// Version de yt-dlp.
@@ -135,6 +152,13 @@ impl Engine {
         std::fs::create_dir_all(&req.out_dir).map_err(|e| format!("{}: {e}", req.out_dir.display()))?;
         let mut cmd = self.command();
         cmd.args(req.args());
+        if let Some(temp) = &self.temp_dir {
+            cmd.arg("-P").arg({
+                let mut a = OsString::from("temp:");
+                a.push(temp);
+                a
+            });
+        }
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| spawn_error(&self.program, e))?;
 

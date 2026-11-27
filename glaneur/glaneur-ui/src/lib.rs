@@ -13,6 +13,7 @@ mod jobs;
 mod meta;
 mod platform;
 mod settings;
+pub mod text;
 
 pub use app::App;
 pub use platform::{Platform, Playback};
