@@ -946,7 +946,8 @@ impl App {
             if ui.button(tr!("Save as…", "Enregistrer sous…")).on_hover_text("Ctrl+Shift+S").clicked() {
                 self.save(true);
             }
-            if ui.button(tr!("Sample", "Exemple")).clicked() {
+            // Plan d'exemple : pour le développement seulement.
+            if cfg!(debug_assertions) && ui.button(tr!("Sample", "Exemple")).clicked() {
                 self.replace_plan(Plan::sample(), None);
             }
             ui.separator();
