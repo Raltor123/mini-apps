@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Grain
+GenericName=Image Editor
+GenericName[fr]=Éditeur d'images
+Comment=Crop, resize, work with layers and denoise dark photos
+Comment[fr]=Recadrer, redimensionner, travailler par calques et débruiter des photos sombres
+Exec=@BINDIR@/grain %f
+Icon=grain
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/webp;image/tiff;image/openraster;
+Keywords=image;photo;crop;resize;layers;denoise;noise;night;
+Keywords[fr]=image;photo;recadrer;redimensionner;calques;débruiter;bruit;nuit;
+StartupWMClass=grain
