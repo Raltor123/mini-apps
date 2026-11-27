@@ -1,0 +1,18 @@
+//! Glaneur : l'interface (egui), commune au bureau et au téléphone.
+//!
+//! La plateforme fournit ses chemins, yt-dlp et quelques services
+//! ([`Platform`]) ; [`App::ui`] dessine tout, en deux colonnes sur un grand
+//! écran, en onglets sur un petit.
+
+pub mod i18n;
+
+mod app;
+mod crop;
+mod jobs;
+mod meta;
+mod platform;
+mod settings;
+
+pub use app::App;
+pub use platform::{Platform, Playback};
+pub use settings::Settings;

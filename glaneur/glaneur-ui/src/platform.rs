@@ -1,0 +1,38 @@
+//! Ce qui change d'une plateforme à l'autre (bureau, téléphone).
+
+use std::path::{Path, PathBuf};
+
+use glaneur_core::ytdlp::Engine;
+
+/// Une écoute en cours (pour choisir où couper).
+pub trait Playback {
+    fn is_playing(&mut self) -> bool;
+    fn stop(&mut self);
+}
+
+pub trait Platform {
+    /// Fichier des réglages.
+    fn settings_file(&self) -> Option<PathBuf>;
+    /// Fichier de la langue choisie.
+    fn lang_file(&self) -> Option<PathBuf>;
+    fn default_music_dir(&self) -> PathBuf;
+    fn default_video_dir(&self) -> PathBuf;
+    /// yt-dlp, ou ce qui manque pour le lancer.
+    fn engine(&self) -> Result<Engine, String>;
+    /// Choisir un dossier (`None` : annulé ou impossible).
+    fn pick_folder(&self, _start: &Path) -> Option<PathBuf> {
+        None
+    }
+    fn can_pick_folder(&self) -> bool {
+        false
+    }
+    /// Ouvre un fichier, un dossier ou un lien avec l'application par défaut.
+    fn open(&self, _target: &str) {}
+    /// Écoute `secs` secondes d'un flux audio à partir de `start`.
+    fn play(&self, _url: &str, _start: f64, _secs: f64) -> Option<Box<dyn Playback>> {
+        None
+    }
+    fn can_play(&self) -> bool {
+        false
+    }
+}

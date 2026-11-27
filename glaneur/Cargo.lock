@@ -1332,6 +1332,7 @@ dependencies = [
  "eframe",
  "glaneur-core",
  "glaneur-ui",
+ "image",
  "rfd",
 ]
 

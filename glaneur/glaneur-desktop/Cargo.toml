@@ -1,0 +1,13 @@
+[package]
+name = "glaneur"
+version.workspace = true
+edition.workspace = true
+description = "Glaneur : chercher et télécharger des vidéos YouTube, ou leur son seul en MP3 avec ses métadonnées"
+
+[dependencies]
+glaneur-core.workspace = true
+glaneur-ui.workspace = true
+eframe = { workspace = true, features = ["default"] }
+rfd = "0.18.0"
+# Captures d'écran (GLANEUR_SCREENSHOT).
+image = { version = "0.25", default-features = false, features = ["png"] }

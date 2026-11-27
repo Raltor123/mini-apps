@@ -324,10 +324,14 @@ pub fn queries(target: &Target) -> Vec<String> {
 
 /// Classe des morceaux, du plus probable au moins probable.
 pub fn rank(target: &Target, tracks: Vec<Track>) -> Vec<Candidate> {
+    // Le même morceau sort souvent plusieurs fois (rééditions d'un album au
+    // même nom…) : un seul suffit.
     let mut seen = HashSet::new();
     let mut out: Vec<Candidate> = tracks
         .into_iter()
-        .filter(|t| seen.insert(t.id))
+        .filter(|t| {
+            seen.insert((normalize(&t.artist.name), normalize(&t.title), normalize(&t.album.title), t.duration))
+        })
         .map(|track| Candidate { score: score(target, &track), track })
         .collect();
     out.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.track.rank.cmp(&a.track.rank)));

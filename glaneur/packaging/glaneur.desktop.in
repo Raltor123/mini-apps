@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Glaneur
+GenericName=Video and Music Downloader
+GenericName[fr]=Téléchargement de vidéos et de musique
+Comment=Search YouTube, download videos or their sound as MP3 with song metadata
+Comment[fr]=Chercher sur YouTube, télécharger des vidéos ou leur son en MP3 avec les métadonnées du morceau
+Exec=@BINDIR@/glaneur %u
+Icon=glaneur
+Terminal=false
+Categories=AudioVideo;
+Keywords=youtube;download;mp3;music;video;playlist;yt-dlp;
+Keywords[fr]=youtube;télécharger;mp3;musique;vidéo;playlist;yt-dlp;
+StartupWMClass=glaneur
