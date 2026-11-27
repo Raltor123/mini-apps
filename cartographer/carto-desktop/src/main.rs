@@ -10,13 +10,18 @@ use std::path::PathBuf;
 use carto_ui::i18n::{self, Lang};
 use eframe::egui;
 
-/// `$XDG_CONFIG_HOME/cartographer/language`.
-fn lang_file() -> Option<PathBuf> {
+/// `$XDG_CONFIG_HOME/cartographer`.
+fn config_dir() -> Option<PathBuf> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()).map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join("cartographer").join("language"))
+    Some(base.join("cartographer"))
+}
+
+/// `$XDG_CONFIG_HOME/cartographer/language`.
+fn lang_file() -> Option<PathBuf> {
+    Some(config_dir()?.join("language"))
 }
 
 /// Langue de la locale du système (`LANGUAGE`, puis `LC_ALL`,
@@ -90,7 +95,15 @@ fn send_cli(path: Option<PathBuf>, with_image: bool) -> i32 {
         path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| phone::file_name_for(&plan.name));
     let image = plan.background.as_ref().map(|bg| bg.resolve(Some(&path))).filter(|_| with_image);
     let (json, image) = phone::prepare(&plan, image);
-    match phone::send(json, name, image) {
+    let last = std::cell::Cell::new(-1i32);
+    let progress = |p: f32| {
+        let pct = (p * 100.0) as i32;
+        if pct / 10 != last.get() / 10 {
+            eprintln!("{pct:>3} %");
+            last.set(pct);
+        }
+    };
+    match phone::send(json, name, image, &progress) {
         Ok(remote) => {
             println!("{remote}");
             0

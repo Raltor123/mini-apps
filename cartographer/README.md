@@ -9,7 +9,7 @@ Pas de GPS ni de coordonnées géographiques : les positions sont en
 « unités de plan » (à terme, les pixels de l'image de la carte).
 
 > État : premier jalon. Éditeur de graphe sur ordinateur, consultation sur
-> Android, envoi par USB. À venir : cartes images très lourdes (tuiles et
+> Android, envoi par Wi-Fi (ou adb). À venir : cartes images très lourdes (tuiles et
 > niveaux de détail), boussole, photos, localisation par les angles des
 > couloirs.
 
@@ -25,7 +25,7 @@ Pas de GPS ni de coordonnées géographiques : les positions sont en
 
 Un plan est un petit fichier JSON `*.cartograph`. Sur le téléphone, l'appli
 lit ceux du dossier `/sdcard/Android/data/org.miniapps.cartographer/files/plans`,
-où `adb` peut écrire sans permission particulière.
+où elle reçoit les envois de l'ordinateur (et où `adb` peut aussi écrire).
 
 ## Appli de bureau
 
@@ -97,9 +97,22 @@ pris en charge pour le découpage (les ré-enregistrer sans entrelacement).
 | Origine                    | Recadrer sur tout le plan               |
 | Molette, clic milieu/droit | Zoomer, déplacer la vue                 |
 
-**Envoyer au téléphone** copie le plan par `adb` sur le téléphone connecté
-(USB ou débogage sans fil) ; l'appli Android l'ouvre aussitôt (elle
-surveille son dossier). La case **« avec la carte »** envoie aussi la carte :
+**Envoyer au téléphone** copie le plan sur le téléphone, qui l'ouvre
+aussitôt :
+
+- **par le Wi-Fi**, sans adb ni mode développeur : il suffit que l'appli
+  soit ouverte sur un téléphone du même réseau. L'ordinateur la cherche
+  parmi ses voisins (même /24, port TCP 38741 : une connexion sortante,
+  rien à ouvrir dans son pare-feu) et retient son adresse dans
+  `~/.config/cartographer/phone` pour la fois suivante. Si elle n'est pas
+  trouvée (réseau plus large, ou isolation des clients Wi-Fi), y écrire
+  l'adresse affichée dans les réglages de l'appli. L'avancement s'affiche
+  dans la barre d'état. Attention : tout appareil du réseau local peut
+  ainsi déposer des plans sur le téléphone tant que l'appli est ouverte (pas
+  sur un Wi-Fi public, donc) ;
+- sinon **par `adb`**, si un téléphone est connecté (USB ou débogage sans
+  fil).
+ La case **« avec la carte »** envoie aussi la carte :
 ses tuiles (ou l'image elle-même si elle est petite et pas encore découpée) ;
 décochée, seul le graphe (quelques Ko) part, sans référence à la carte. Sans interface : `cartographer --send plan.cartograph [--no-image]`.
 
@@ -128,7 +141,10 @@ les décompresser dans `~/Android/Sdk/cmdline-tools/latest`, puis :
 
 ### Téléphone
 
-Activer les options développeur (Paramètres → À propos du téléphone →
+Le mode développeur ne sert qu'à `make phone` et `make logcat` : sans lui,
+l'appli s'installe avec `make serve-apk` et reçoit les plans par le Wi-Fi.
+
+Pour adb : activer les options développeur (Paramètres → À propos du téléphone →
 Informations sur le logiciel → toucher 7 fois « Numéro de version »).
 
 **Sans fil** (Android 11+, même réseau Wi-Fi ; conseillé si la liaison USB
@@ -178,7 +194,8 @@ Sur le téléphone :
 - la liste en haut choisit le plan, « Recadrer » montre tout le plan,
   l'engrenage ouvre les réglages : langue, animations (déplacements et
   rotations, ou immédiats), rotation aimantée ou libre, carte affichée ou
-  non à l'ouverture d'un plan, légende des passages, dossier des plans, état de la boussole ;
+  non à l'ouverture d'un plan, dossier des plans, adresse Wi-Fi du
+  téléphone (réception des envois), légende des passages, état de la boussole ;
 - **ouvrir une carte sans l'ordinateur** : « Ouvrir une image de carte… »
   (en bas de la liste des plans) choisit une image rangée sur le téléphone
   (stockage, carte SD, clé USB). Un PNG est lu en flux, même immense

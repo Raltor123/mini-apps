@@ -141,6 +141,8 @@ pub struct App {
     redo: Vec<Plan>,
     status: String,
     sending: Option<Receiver<Result<String, String>>>,
+    /// Part envoyée au téléphone (bits d'un `f32`, de 0 à 1).
+    send_progress: Arc<AtomicU32>,
     lang_file: Option<PathBuf>,
 }
 
@@ -175,6 +177,7 @@ impl App {
             redo: vec![],
             status: String::new(),
             sending: None,
+            send_progress: Arc::new(AtomicU32::new(0)),
             lang_file,
         };
         if let Some(path) = initial {
@@ -434,16 +437,28 @@ impl App {
         let (json, image) = phone::prepare(&self.plan, image);
         let (tx, rx) = channel();
         let ctx = ctx.clone();
+        let progress = self.send_progress.clone();
+        progress.store(0f32.to_bits(), Ordering::Relaxed);
         std::thread::spawn(move || {
-            let _ = tx.send(phone::send(json, file_name, image));
+            let report = |p: f32| {
+                let before = f32::from_bits(progress.swap(p.to_bits(), Ordering::Relaxed));
+                if (before * 100.0) as i32 != (p * 100.0) as i32 {
+                    ctx.request_repaint();
+                }
+            };
+            let _ = tx.send(phone::send(json, file_name, image, &report));
             ctx.request_repaint();
         });
         self.sending = Some(rx);
-        self.status = tr!("Sending to the phone…", "Envoi au téléphone…").to_owned();
+        self.status = tr!("Looking for the phone…", "Recherche du téléphone…").to_owned();
     }
 
     fn poll_sending(&mut self) {
         let Some(rx) = &self.sending else { return };
+        let part = f32::from_bits(self.send_progress.load(Ordering::Relaxed));
+        if part > 0.0 {
+            self.status = trf!("Sending to the phone… {:.0} %", "Envoi au téléphone… {:.0} %", part * 100.0);
+        }
         if let Ok(result) = rx.try_recv() {
             self.sending = None;
             self.status = match result {
