@@ -962,9 +962,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "grain-app"
+name = "grain"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
+ "clap",
  "eframe",
  "egui",
  "grain-core",
@@ -974,19 +976,6 @@ dependencies = [
  "image",
  "raw-window-handle",
  "rfd",
-]
-
-[[package]]
-name = "grain-cli"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "clap",
- "grain-core",
- "grain-denoise",
- "grain-io",
- "grain-nn",
- "image",
 ]
 
 [[package]]

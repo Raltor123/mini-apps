@@ -5,7 +5,7 @@ photo de nuit : très sombre, bruit de Poisson-Gauss, lissage de type ISP de té
 75 en 4:2:0. Les traitements sont comparés **après éclaircissement** (PSNR / SSIM contre la scène
 propre éclaircie de la même façon), car c'est là que les défauts se voient.
 
-    cargo build --release -p grain-cli
+    cargo build --release -p grain
     pip install numpy opencv-python pillow scikit-image
     python3 tools/eval/compare.py     # entrée brute, NLM d'OpenCV, étapes isolées, préréglages
     python3 tools/eval/sweep.py       # balayage de paramètres

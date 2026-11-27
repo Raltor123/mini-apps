@@ -4,7 +4,6 @@ members = [
     "grain-core",
     "grain-io",
     "grain-denoise",
-    "grain-cli",
     "grain-app",
     "grain-nn",
 ]

@@ -1,11 +1,14 @@
 [package]
-name = "grain-app"
+name = "grain"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+description = "Grain : retouche d'image légère et débruitage de photos sombres"
 
 [dependencies]
+anyhow = "1.0.104"
+clap = { version = "4.6.7", features = ["derive"] }
 egui = "0.32.3"
 eframe = { version = "0.32.3", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
 grain-core = { version = "0.3.0", path = "../grain-core" }

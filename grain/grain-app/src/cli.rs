@@ -1,4 +1,4 @@
-//! `grain` : les opérations de Grain en ligne de commande.
+//! Les opérations de Grain en ligne de commande (`grain <commande>`).
 //!
 //! Sert aussi de banc d'essai pour le moteur de débruitage (`grain denoise`, `grain lift`)
 //! et de test de bout en bout du cœur et des entrées / sorties.
@@ -7,13 +7,18 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use grain_core::{Document, Rect, RgbaImage};
 use grain_denoise::{FloatImage, Hooks, JpegModel, Params, Post, Preset, Stage};
 use grain_io::{LoadedImage, SaveOptions, clipboard::Backend, jpeg::JpegInfo};
 
 #[derive(Parser)]
-#[command(name = "grain", version, about = "Retouche d'image : recadrer, redimensionner, débruiter")]
+#[command(
+    name = "grain",
+    version,
+    about = "Retouche d'image : recadrer, redimensionner, débruiter",
+    after_help = "Sans commande, `grain [FICHIER]` ouvre la fenêtre."
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -494,7 +499,20 @@ fn finish_denoise(a: &DenoiseArgs, l: &LoadedImage, f: &FloatImage, t0: Instant)
     Ok(())
 }
 
-fn main() -> Result<()> {
+/// Le premier argument demande-t-il la ligne de commande plutôt que la fenêtre ?
+/// Oui pour une sous-commande, `help`, et les options globales (`--help`, `--version`…) ;
+/// non pour un nom de fichier. Un fichier qui porterait le nom d'une commande s'ouvre avec `./nom`.
+pub fn is_command_line(first: &std::ffi::OsStr) -> bool {
+    let Some(first) = first.to_str() else { return false };
+    if first.starts_with('-') {
+        return true;
+    }
+    let cmd = Cli::command();
+    first == "help" || cmd.get_subcommands().any(|c| c.get_name() == first || c.get_all_aliases().any(|a| a == first))
+}
+
+/// Lance la ligne de commande : le premier argument est une sous-commande, `--help` ou `--version`.
+pub fn run() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Info { file } => cmd_info(&file),
         Cmd::New { width, height, bg, out } => {
@@ -523,5 +541,21 @@ fn main() -> Result<()> {
             save(&out, &l.image, l.icc)
         }
         Cmd::Copy { file } => Backend::detect().write_image(&load(&file)?.image).map_err(Into::into),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_command_line;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn commands_go_to_the_command_line_and_files_to_the_window() {
+        for arg in ["info", "denoise", "models", "gpu", "help", "--help", "-h", "--version", "-V"] {
+            assert!(is_command_line(OsStr::new(arg)), "{arg}");
+        }
+        for arg in ["photo.jpg", "./info", "/tmp/denoise", "Info"] {
+            assert!(!is_command_line(OsStr::new(arg)), "{arg}");
+        }
     }
 }
