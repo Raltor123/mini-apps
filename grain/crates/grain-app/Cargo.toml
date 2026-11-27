@@ -1,0 +1,19 @@
+[package]
+name = "grain-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+egui = "0.32.3"
+eframe = { version = "0.32.3", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+grain-core = { version = "0.3.0", path = "../grain-core" }
+grain-denoise = { version = "0.3.0", path = "../grain-denoise" }
+grain-io = { version = "0.3.0", path = "../grain-io" }
+grain-nn = { version = "0.3.0", path = "../grain-nn" }
+raw-window-handle = "0.6"
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
+
+[dev-dependencies]
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }

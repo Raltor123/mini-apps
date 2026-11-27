@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Grain
+GenericName=Éditeur d'images
+Comment=Recadrer, redimensionner, travailler par calques et débruiter des photos sombres
+Exec=grain-app %F
+Icon=grain
+Terminal=false
+Categories=Graphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/webp;image/tiff;image/openraster;
+StartupWMClass=grain

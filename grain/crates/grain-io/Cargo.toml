@@ -1,0 +1,13 @@
+[package]
+name = "grain-io"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+grain-core = { version = "0.3.0", path = "../grain-core" }
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg", "webp", "tiff"] }
+quick-xml = "0.41.0"
+thiserror = "2.0.21"
+zip = { version = "7.3.0", default-features = false, features = ["deflate"] }
