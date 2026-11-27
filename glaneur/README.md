@@ -103,9 +103,10 @@ On télécharge d'abord le **fichier entier** ; la coupe et les métadonnées
 se règlent ensuite, dans le panneau du téléchargement (un clic sur une
 ligne des téléchargements le rouvre) :
 
-- **Passage à garder** : une barre avec la tête de lecture et deux poignées
-  (début et fin), les « moments les plus revus » de YouTube en fond et les
-  chapitres. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
+- **Passage à garder** : une barre avec la forme d'onde du son (calculée
+  par ffmpeg une fois le fichier là), la tête de lecture et deux poignées
+  (début et fin), plus, quand YouTube les connaît, les « moments les plus
+  revus » en fond et les chapitres. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
   jusqu'à la fin du passage gardé (`ffplay` : sans fenêtre pour un MP3,
   dans une fenêtre pour une vidéo) ; ⏮ (ou Origine) ramène la tête de
   lecture au début du passage gardé. Un clic sur la barre (ou la glisser hors

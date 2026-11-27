@@ -48,12 +48,13 @@ impl Crop {
     pub fn ui(
         &mut self,
         ui: &mut egui::Ui,
+        waveform: &[f32],
         heatmap: &[(f64, f64, f32)],
         chapters: &[Chapter],
         playhead: f64,
         playing: bool,
     ) -> Option<CropAction> {
-        let mut action = self.bar(ui, heatmap, chapters, playhead);
+        let mut action = self.bar(ui, waveform, heatmap, chapters, playhead);
 
         ui.horizontal(|ui| {
             // Au début : du passage gardé (du fichier s'il n'est pas coupé).
@@ -117,11 +118,12 @@ impl Crop {
     fn bar(
         &mut self,
         ui: &mut egui::Ui,
+        waveform: &[f32],
         heatmap: &[(f64, f64, f32)],
         chapters: &[Chapter],
         playhead: f64,
     ) -> Option<CropAction> {
-        let height = 44.0;
+        let height = 56.0;
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         if self.duration <= 0.0 {
             return None;
@@ -180,11 +182,28 @@ impl Crop {
                 points.push(pos2(to_x((a + b) / 2.0), inner.bottom() - v * (inner.height() - 8.0)));
             }
             points.push(pos2(inner.right(), inner.bottom()));
-            let fill = visuals.text_color().gamma_multiply(0.18);
+            let fill = visuals.text_color().gamma_multiply(0.08);
             // Polygone non convexe : en bandes verticales.
             for w in points.windows(2) {
                 let quad = vec![w[0], w[1], pos2(w[1].x, inner.bottom()), pos2(w[0].x, inner.bottom())];
                 painter.add(Shape::convex_polygon(quad, fill, Stroke::NONE));
+            }
+        }
+        // Forme d'onde, plus marquée dans le passage gardé.
+        if !waveform.is_empty() {
+            let (mid, half) = (inner.center().y, inner.height() / 2.0 - 3.0);
+            let (kept_color, cut_color) =
+                (visuals.text_color().gamma_multiply(0.75), visuals.text_color().gamma_multiply(0.25));
+            let columns = inner.width().max(1.0) as usize;
+            for col in 0..columns {
+                // La plus forte crête des points couverts par cette colonne.
+                let a = col * waveform.len() / columns;
+                let b = ((col + 1) * waveform.len() / columns).max(a + 1).min(waveform.len());
+                let v = waveform[a.min(waveform.len() - 1)..b].iter().copied().fold(0.0f32, f32::max);
+                let x = inner.left() + col as f32 + 0.5;
+                let color = if x >= x0 && x <= x1 { kept_color } else { cut_color };
+                let h = (v * half).max(0.5);
+                painter.line_segment([pos2(x, mid - h), pos2(x, mid + h)], Stroke::new(1.0, color));
             }
         }
         for c in chapters.iter().skip(1) {

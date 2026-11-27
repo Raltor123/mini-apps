@@ -15,6 +15,9 @@ use crate::meta::MetaEditor;
 use crate::platform::{Platform, Playback};
 use crate::tr;
 
+/// Points de la forme d'onde (assez pour une barre large).
+const WAVEFORM_BUCKETS: usize = 1500;
+
 fn stem_of(file: &Path) -> String {
     file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -84,6 +87,10 @@ pub struct Editor {
     pub player: Player,
     /// Les étiquettes du téléchargement ont été reprises.
     adopted: bool,
+    /// Forme d'onde du son (calculée en arrière-plan).
+    waveform: Vec<f32>,
+    waveform_rx: Option<std::sync::mpsc::Receiver<Vec<f32>>>,
+    ctx: egui::Context,
     /// Nom du fichier tapé (`None` : pour un MP3, « Artiste - Titre » ;
     /// sinon le nom actuel).
     name: Option<String>,
@@ -93,7 +100,17 @@ impl Editor {
     pub fn new(ctx: &egui::Context, job: &Job) -> Editor {
         let meta = (job.kind == Kind::Mp3)
             .then(|| MetaEditor::new(ctx, &job.video, None, job.candidates.clone(), job.tags.clone()));
-        Editor { job: job.id, meta, crop: None, player: Player::default(), adopted: job.tags.is_some(), name: None }
+        Editor {
+            job: job.id,
+            meta,
+            crop: None,
+            player: Player::default(),
+            adopted: job.tags.is_some(),
+            name: None,
+            waveform: vec![],
+            waveform_rx: None,
+            ctx: ctx.clone(),
+        }
     }
 
     /// Le fichier entier (celui que l'on écoute et que l'on coupe).
@@ -116,6 +133,20 @@ impl Editor {
         {
             let duration = ffmpeg.duration(&file).or(job.video.duration).unwrap_or(0.0);
             self.crop = Some(Crop::new(duration, job.cut));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (ffmpeg, ctx) = (ffmpeg.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let wave = ffmpeg.waveform(&file, duration, WAVEFORM_BUCKETS).unwrap_or_default();
+                let _ = tx.send(wave);
+                ctx.request_repaint();
+            });
+            self.waveform_rx = Some(rx);
+        }
+        if let Some(rx) = &self.waveform_rx
+            && let Ok(wave) = rx.try_recv()
+        {
+            self.waveform = wave;
+            self.waveform_rx = None;
         }
     }
 
@@ -209,7 +240,7 @@ impl Editor {
     ) {
         let Some(crop) = &mut self.crop else { return };
         let playing = self.player.is_playing();
-        let action = crop.ui(ui, heatmap, chapters, self.player.position(), playing);
+        let action = crop.ui(ui, &self.waveform, heatmap, chapters, self.player.position(), playing);
         if playing {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }

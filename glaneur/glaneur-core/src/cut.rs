@@ -63,6 +63,57 @@ impl Ffmpeg {
         String::from_utf8_lossy(&out.stdout).trim().parse().ok()
     }
 
+    /// Forme d'onde du son : `buckets` crêtes (0 à 1, la plus forte à 1),
+    /// réparties sur `duration` secondes. Le son est décodé en flux, en
+    /// mono à basse fréquence : rapide, même pour une longue vidéo.
+    pub fn waveform(&self, path: &Path, duration: f64, buckets: usize) -> Result<Vec<f32>, String> {
+        use std::io::Read;
+        const RATE: f64 = 4000.0;
+        if buckets == 0 || duration <= 0.0 {
+            return Ok(vec![]);
+        }
+        let mut child = Command::new(&self.ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-i"])
+            .arg(path)
+            .args(["-vn", "-ac", "1", "-ar", &format!("{RATE}"), "-f", "s16le", "-"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{} : {e}", self.ffmpeg.display()))?;
+        let per_bucket = ((duration * RATE / buckets as f64).ceil() as usize).max(1);
+        let mut peaks = vec![0u16; buckets];
+        let mut stdout = child.stdout.take().expect("stdout");
+        let mut buf = vec![0u8; 1 << 16];
+        let (mut index, mut odd) = (0usize, None::<u8>);
+        loop {
+            let n = stdout.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            let mut bytes = &buf[..n];
+            // Un échantillon coupé entre deux lectures.
+            if let Some(lo) = odd.take() {
+                let v = i16::from_le_bytes([lo, bytes[0]]).unsigned_abs();
+                let b = (index / per_bucket).min(buckets - 1);
+                peaks[b] = peaks[b].max(v);
+                index += 1;
+                bytes = &bytes[1..];
+            }
+            let mut pairs = bytes.chunks_exact(2);
+            for pair in &mut pairs {
+                let v = i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs();
+                let b = (index / per_bucket).min(buckets - 1);
+                peaks[b] = peaks[b].max(v);
+                index += 1;
+            }
+            odd = pairs.remainder().first().copied();
+        }
+        let _ = child.wait();
+        let max = peaks.iter().copied().max().unwrap_or(0).max(1) as f32;
+        Ok(peaks.iter().map(|&p| p as f32 / max).collect())
+    }
+
     /// Durée du fichier, en secondes.
     pub fn duration(&self, path: &Path) -> Option<f64> {
         let out = Command::new(&self.ffprobe)
@@ -145,6 +196,12 @@ mod tests {
 
         let mp3 = dir.join("a.mp3");
         make(&["-f", "lavfi", "-i", "sine=frequency=440:duration=20", "-c:a", "libmp3lame"], &mp3);
+        // Forme d'onde : du son partout, la plus forte crête à 1.
+        let wave = f.waveform(&mp3, 20.0, 100).unwrap();
+        assert_eq!(wave.len(), 100);
+        assert!(wave.iter().all(|v| *v > 0.5), "{wave:?}");
+        assert!(wave.contains(&1.0));
+
         let cut = dir.join("b.mp3");
         f.cut(&mp3, &cut, 5.0, 12.5, true).unwrap();
         let d = f.duration(&cut).unwrap();
