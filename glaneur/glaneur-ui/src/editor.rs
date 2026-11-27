@@ -34,6 +34,8 @@ pub struct Player {
     until: f64,
     /// Position à l'arrêt.
     pos: f64,
+    /// Les fondus que l'on entend (voir [`Crop::fade_signature`]).
+    fades: Option<[f64; 4]>,
 }
 
 impl Player {
@@ -228,8 +230,12 @@ impl Editor {
                     from = crop.start;
                 }
                 self.player.play(platform, &file, from, until(from), filter(from));
+                self.player.fades = Some(crop.fade_signature());
             }
-            CropAction::Seek(t) if playing => self.player.play(platform, &file, t, until(t), filter(t)),
+            CropAction::Seek(t) if playing => {
+                self.player.play(platform, &file, t, until(t), filter(t));
+                self.player.fades = Some(crop.fade_signature());
+            }
             CropAction::Seek(t) => {
                 self.player.stop();
                 self.player.pos = t;
@@ -252,6 +258,12 @@ impl Editor {
         if playing {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
+        // Fondus changés en pleine lecture : on reprend au même endroit pour
+        // les entendre (pas plus de 4 fois par seconde).
+        let changed = self.player.fades.is_some_and(|f| f != crop.fade_signature());
+        let settled = self.player.started.is_some_and(|t| t.elapsed().as_secs_f64() >= 0.25);
+        let action =
+            action.or_else(|| (playing && changed && settled).then(|| CropAction::Seek(self.player.position())));
         if let Some(action) = action {
             self.player_action(job, platform, action);
         }

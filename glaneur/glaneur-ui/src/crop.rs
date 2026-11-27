@@ -48,6 +48,28 @@ impl Crop {
         glaneur_core::cut::Render { range: self.range(), fade_in: self.fade_in, fade_out: self.fade_out, exact }
     }
 
+    /// Volume à l'instant `t` avec les fondus (linéaires, comme `afade`) ;
+    /// 1 hors du passage gardé.
+    pub fn gain(&self, t: f64) -> f32 {
+        let mut g: f64 = 1.0;
+        if t >= self.start && t <= self.end {
+            if self.fade_in >= 0.05 {
+                g = g.min((t - self.start) / self.fade_in);
+            }
+            if self.fade_out >= 0.05 {
+                g = g.min((self.end - t) / self.fade_out);
+            }
+        }
+        g.clamp(0.0, 1.0) as f32
+    }
+
+    /// Ce dont dépend ce que l'on entend des fondus.
+    pub fn fade_signature(&self) -> [f64; 4] {
+        let start = if self.fade_in >= 0.05 { self.start } else { 0.0 };
+        let end = if self.fade_out >= 0.05 { self.end } else { 0.0 };
+        [self.fade_in, self.fade_out, start, end]
+    }
+
     pub fn fades(&self) -> (f64, f64) {
         (self.fade_in, self.fade_out)
     }
@@ -256,7 +278,8 @@ impl Crop {
                 let v = waveform[a.min(waveform.len() - 1)..b].iter().copied().fold(0.0f32, f32::max);
                 let x = inner.left() + col as f32 + 0.5;
                 let color = if x >= x0 && x <= x1 { kept_color } else { cut_color };
-                let h = (v * half).max(0.5);
+                // Le fondu s'y voit : l'onde suit le volume.
+                let h = (v * half * self.gain(to_t(x))).max(0.5);
                 painter.line_segment([pos2(x, mid - h), pos2(x, mid + h)], Stroke::new(1.0, color));
             }
         }
@@ -341,5 +364,9 @@ mod tests {
         assert_eq!((c.start, c.end), (80.0, 80.0));
         assert_eq!(c.range(), None);
         assert_eq!(Crop::new(200.0, Some((5.0, 20.0)), (1.0, 0.0)).range(), Some((5.0, 20.0)));
+
+        let c = Crop::new(100.0, Some((10.0, 50.0)), (4.0, 10.0));
+        assert_eq!([c.gain(5.0), c.gain(10.0), c.gain(12.0), c.gain(30.0)], [1.0, 0.0, 0.5, 1.0]);
+        assert_eq!([c.gain(45.0), c.gain(50.0), c.gain(70.0)], [0.5, 0.0, 1.0]);
     }
 }

@@ -127,8 +127,9 @@ ligne des téléchargements le rouvre) :
   chercher autrement, ou s'en tenir à la vidéo, puis tout modifier à la main.
   Une musique reconnue est signalée (« ♫ Reconnue : … »).
 - **Fondus** d'entrée et de sortie : leur durée se glisse ou se tape (0 :
-  aucun), au plus la moitié du passage chacun. Ils se voient en rampes sur
-  la barre et s'entendent à l'écoute dans le passage gardé. Un fondu
+  aucun), au plus la moitié du passage chacun. Ils se voient en direct sur
+  la barre (rampes, forme d'onde atténuée) et s'entendent à l'écoute dans
+  le passage gardé, même modifiés en pleine lecture. Un fondu
   réencode le son (MP3 en VBR ~190 kb/s, AAC pour une vidéo, l'image
   restant copiée).
 - **Enregistrer** coupe le fichier, applique les fondus, réécrit ses
