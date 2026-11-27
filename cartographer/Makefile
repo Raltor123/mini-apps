@@ -1,6 +1,6 @@
 # cartographer — compilation et installation.
 # Appli de bureau : règles communes aux mini-apps, voir ../app.mk (`make help`).
-# Appli Android : cibles apk, phone, logcat, preview ci-dessous.
+# Appli Android : cibles apk, serve-apk, phone, logcat, preview ci-dessous.
 
 NAME := cartographer
 DOCS := README.md
@@ -12,13 +12,17 @@ PACKAGE  := org.miniapps.cartographer
 APK      := $(TARGET_DIR)/apk/cartographer.apk
 ADB      ?= $(firstword $(wildcard $(ANDROID_HOME)/platform-tools/adb $(HOME)/Android/Sdk/platform-tools/adb) adb)
 
-.PHONY: apk phone launch logcat preview lint-android
+.PHONY: apk serve-apk phone launch logcat preview lint-android
 
 ## apk : construit l'APK (ABIS="arm64-v8a x86_64" pour l'émulateur aussi)
 apk:
 	carto-android/build-apk.sh
 
-## phone : construit l'APK, l'installe sur le téléphone branché et la lance
+## serve-apk : construit l'APK et le sert en Wi-Fi, à installer depuis le navigateur du téléphone (PORT=8080)
+serve-apk: apk
+	carto-android/serve-apk.sh
+
+## phone : construit l'APK, l'installe par adb sur le téléphone branché et la lance
 phone: apk
 	$(ADB) install -r $(APK)
 	$(MAKE) --no-print-directory launch

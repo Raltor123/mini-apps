@@ -153,10 +153,25 @@ Dans les deux cas, `adb devices` doit montrer le téléphone en état `device`.
 
 ```sh
 make apk             # → target/apk/cartographer.apk
-make phone           # construit, installe sur le téléphone et lance
-make logcat          # journal de l'appli
+make serve-apk       # construit et sert l'APK en Wi-Fi (installation sans adb)
+make phone           # construit, installe par adb sur le téléphone et lance
+make logcat          # journal de l'appli (adb)
 make preview         # interface du téléphone dans une fenêtre de bureau
 ```
+
+**Installer sans adb ni mode développeur** : `make serve-apk` affiche une
+adresse (`http://<ip du PC>:8080/cartographer.apk`, et un QR code si
+`qrencode` est installé). L'ouvrir dans le navigateur du téléphone, sur le
+même Wi-Fi, télécharger puis ouvrir le fichier ; la première fois, Android
+demande d'autoriser le navigateur à installer des applis (et Play Protect
+peut avertir d'une appli inconnue : « Installer quand même »). Le port doit
+être ouvert dans le pare-feu de l'ordinateur pour le réseau local
+(`PORT=…` pour en choisir un autre). Ctrl+C arrête le serveur.
+
+Une mise à jour s'installe par-dessus l'appli existante en gardant ses
+plans et notes, tant que l'APK est signé avec la même clé
+(`~/.android/debug.keystore`, à sauvegarder) : avec une autre clé, il faut
+désinstaller l'appli, ce qui efface ses fichiers.
 
 Sur le téléphone :
 
