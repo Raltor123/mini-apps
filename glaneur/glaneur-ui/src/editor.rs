@@ -121,6 +121,13 @@ impl Editor {
         self.player_action(job, platform, CropAction::TogglePlay);
     }
 
+    /// Tête de lecture au début du passage gardé (touche Origine).
+    pub fn rewind(&mut self, job: &Job, platform: &dyn Platform) {
+        if let Some(start) = self.crop.as_ref().map(|c| c.start) {
+            self.player_action(job, platform, CropAction::Seek(start));
+        }
+    }
+
     fn player_action(&mut self, job: &Job, platform: &dyn Platform, action: CropAction) {
         let (Some(crop), Some(file)) = (&self.crop, Self::source(job)) else { return };
         let playing = self.player.is_playing();

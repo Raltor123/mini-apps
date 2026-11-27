@@ -407,6 +407,9 @@ impl App {
             {
                 self.open_job(other);
             }
+            if !typing && ui.input(|i| i.key_pressed(Key::Home)) {
+                self.rewind();
+            }
             if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter)) {
                 self.save_and_next();
             }
@@ -444,6 +447,12 @@ impl App {
                 .show(ui, |ui| self.side_panel(ui));
         }
         egui::CentralPanel::default().show(ui, |ui| self.list_ui(ui));
+    }
+
+    fn rewind(&mut self) {
+        let Side::Job(editor) = &mut self.side else { return };
+        let Some(job) = self.jobs.get(editor.job) else { return };
+        editor.rewind(job, self.platform.as_ref());
     }
 
     fn toggle_playback(&mut self) {

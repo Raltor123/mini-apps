@@ -56,6 +56,12 @@ impl Crop {
         let mut action = self.bar(ui, heatmap, chapters, playhead);
 
         ui.horizontal(|ui| {
+            // Au début : du passage gardé (du fichier s'il n'est pas coupé).
+            let rewind = egui::Button::new(egui::RichText::new("⏮").size(18.0)).min_size(vec2(40.0, 30.0));
+            let hint = tr!("Back to the start (Home)", "Revenir au début (Origine)");
+            if ui.add(rewind).on_hover_text(hint).clicked() {
+                action = Some(CropAction::Seek(self.start));
+            }
             let icon = if playing { "⏸" } else { "▶" };
             let hint = if playing { tr!("Pause", "Pause") } else { tr!("Play", "Lecture") };
             let button = egui::Button::new(egui::RichText::new(icon).size(18.0)).min_size(vec2(40.0, 30.0));

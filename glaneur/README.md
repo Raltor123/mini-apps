@@ -106,8 +106,9 @@ ligne des téléchargements le rouvre) :
 - **Passage à garder** : une barre avec la tête de lecture et deux poignées
   (début et fin), les « moments les plus revus » de YouTube en fond et les
   chapitres. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
-  (`ffplay` : sans fenêtre pour un MP3, dans une fenêtre pour une vidéo),
-  jusqu'à la fin du passage gardé. Un clic sur la barre (ou la glisser hors
+  jusqu'à la fin du passage gardé (`ffplay` : sans fenêtre pour un MP3,
+  dans une fenêtre pour une vidéo) ; ⏮ (ou Origine) ramène la tête de
+  lecture au début du passage gardé. Un clic sur la barre (ou la glisser hors
   des poignées) déplace la tête de lecture ; glisser une poignée ne déplace
   qu'elle. Les temps de début et de fin se règlent en les glissant à gauche ou à
   droite (Maj : plus finement), ou se tapent après un clic (`1:23`, `83`,
