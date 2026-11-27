@@ -143,6 +143,9 @@ struct TiledImage {
 
 impl TiledImage {
     fn new(ctx: &egui::Context, set: TileSet, workers: usize, budget: usize) -> Self {
+        // Budget donné en tuiles de 512 px : plus de tuiles si elles sont plus petites.
+        let ts = set.tile_size.max(1) as usize;
+        let budget = (budget * (512 * 512) / (ts * ts)).max(budget);
         let set = Arc::new(set);
         let shared: Shared = Arc::default();
         let (tx, rx) = channel();
@@ -370,7 +373,8 @@ pub struct MapLayer {
 
 impl MapLayer {
     /// `workers` : fils de décodage des tuiles ; `budget` : nombre de tuiles
-    /// gardées en mémoire graphique (512×512 px, 1 Mo chacune).
+    /// de 512×512 px (1 Mo chacune) gardées en mémoire graphique ; des
+    /// tuiles plus petites sont gardées en nombre équivalent.
     pub fn new(workers: usize, budget: usize) -> Self {
         MapLayer { path: None, source: Source::None, workers, budget }
     }
