@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use glaneur_core::ytdlp::Engine;
 use glaneur_ui::i18n::{self, Lang};
 use glaneur_ui::text::{self, NativeInput};
-use glaneur_ui::{App, Fades, Platform, Playback};
+use glaneur_ui::{App, Fades, KeepAlive, Platform, Playback};
 use jni::objects::{JObject, JString};
 use jni::refs::Global;
 use jni::{Env, JValue, jni_sig, jni_str};
@@ -92,6 +92,28 @@ impl NativeInput for Java {
     }
 }
 
+/// Service Android en arrière-plan pendant les téléchargements (avec sa
+/// notification) : Android ne suspend pas l'appli.
+impl KeepAlive for Java {
+    fn set(&self, busy: usize) {
+        let text = match busy {
+            0 => String::new(),
+            1 => glaneur_ui::tr!("1 download", "1 téléchargement").to_string(),
+            n => glaneur_ui::trf!("{} downloads", "{} téléchargements", n),
+        };
+        self.call(|env, activity| {
+            let text = env.new_string(&text)?;
+            env.call_method(
+                activity,
+                jni_str!("keepAlive"),
+                jni_sig!("(ILjava/lang/String;)V"),
+                &[JValue::Int(busy as i32), JValue::from(&text)],
+            )?;
+            Ok(())
+        });
+    }
+}
+
 /// Lecture par le `MediaPlayer` d'Android.
 struct JavaPlayback(Java);
 
@@ -127,7 +149,17 @@ impl Platform for Phone {
     }
 
     fn cache_dir(&self) -> PathBuf {
-        self.paths.cache.join("originals")
+        // Pas dans le cache d'Android, qu'il vide quand il veut : ces
+        // fichiers servent tant que le téléchargement est dans la liste.
+        self.paths.files.join("originals")
+    }
+
+    fn data_dir(&self) -> Option<PathBuf> {
+        Some(self.paths.files.clone())
+    }
+
+    fn keep_alive(&self) -> Option<std::sync::Arc<dyn KeepAlive>> {
+        Some(std::sync::Arc::new(self.java.clone()))
     }
 
     fn lang_file(&self) -> Option<PathBuf> {
@@ -228,13 +260,6 @@ impl Platform for Phone {
     fn leave(&self) {
         self.java.call(|env, activity| {
             env.call_method(activity, jni_str!("moveTaskToBack"), jni_sig!("(Z)Z"), &[JValue::Bool(true)])?;
-            Ok(())
-        });
-    }
-
-    fn keep_screen_on(&self, on: bool) {
-        self.java.call(|env, activity| {
-            env.call_method(activity, jni_str!("keepScreenOn"), jni_sig!("(Z)V"), &[JValue::Bool(on)])?;
             Ok(())
         });
     }

@@ -17,5 +17,6 @@ mod settings;
 pub mod text;
 
 pub use app::App;
+pub use jobs::KeepAlive;
 pub use platform::{Fades, Platform, Playback};
 pub use settings::Settings;

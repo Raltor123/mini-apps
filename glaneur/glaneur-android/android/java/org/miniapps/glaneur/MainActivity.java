@@ -151,13 +151,35 @@ public class MainActivity extends NativeActivity {
         }
     }
 
-    /** Garder l'écran allumé (téléchargements en cours) ou non. */
-    public void keepScreenOn(final boolean on) {
+    private boolean askedNotifications;
+
+    /**
+     * Téléchargements en cours : `busy` > 0 lance (ou met à jour) le service
+     * en arrière-plan et sa notification ; 0 l'arrête.
+     */
+    public void keepAlive(final int busy, final String text) {
         runOnUiThread(() -> {
-            if (on) {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            } else {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            Intent service = new Intent(this, DownloadService.class);
+            if (busy <= 0) {
+                stopService(service);
+                return;
+            }
+            // Android 13+ : la notification demande une permission.
+            if (Build.VERSION.SDK_INT >= 33 && !askedNotifications
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                askedNotifications = true;
+                requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 2);
+            }
+            service.putExtra(DownloadService.EXTRA_TEXT, text);
+            try {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(service);
+                } else {
+                    startService(service);
+                }
+            } catch (Exception e) {
+                android.util.Log.e("glaneur", "service : " + e);
             }
         });
     }

@@ -81,6 +81,16 @@ impl Platform for Desktop {
             .join("glaneur")
     }
 
+    fn data_dir(&self) -> Option<PathBuf> {
+        // $XDG_DATA_HOME/glaneur : la file des téléchargements, leur dossier
+        // de travail.
+        let base = env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".local/share"));
+        Some(base.join("glaneur"))
+    }
+
     fn lang_file(&self) -> Option<PathBuf> {
         Some(config_dir().join("language"))
     }

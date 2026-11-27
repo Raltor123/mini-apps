@@ -303,7 +303,7 @@ fn remove_partial(dir: &Path, stem: &str) {
 }
 
 /// Ce que l'on télécharge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     /// Le son seul (seul le flux audio est téléchargé), converti en MP3.
     Mp3,

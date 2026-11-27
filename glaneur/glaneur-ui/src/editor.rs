@@ -161,7 +161,7 @@ impl Editor {
         let current = job.file.as_deref().map(stem_of);
         let name = self.wanted_name().filter(|w| current.as_deref().is_some_and(|c| !same_name(c, w)));
         let changed = cut != job.cut || fades != job.fades || tags.is_some() || name.is_some();
-        changed.then_some(Edit { tags, cut, fades, name })
+        changed.then_some(Edit { tags, cut, fades, name, save: false })
     }
 
     /// Le nom voulu : celui tapé, sinon « Artiste - Titre » pour un MP3.

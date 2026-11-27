@@ -95,8 +95,16 @@ pub trait Platform {
     }
     /// Bouton retour sur l'écran principal : quitter (mettre en arrière-plan).
     fn leave(&self) {}
-    /// Garder l'écran allumé (téléchargements en cours) ou non.
-    fn keep_screen_on(&self, _on: bool) {}
+    /// Dossier des données : la file des téléchargements et leur dossier de
+    /// travail.
+    fn data_dir(&self) -> Option<PathBuf> {
+        None
+    }
+    /// Garder l'appli en vie pendant les téléchargements (téléphone : service
+    /// en arrière-plan).
+    fn keep_alive(&self) -> Option<std::sync::Arc<dyn crate::jobs::KeepAlive>> {
+        None
+    }
     /// Un fichier téléchargé est prêt ou a changé (coupé, étiqueté) : pour
     /// que les applis de musique le voient.
     fn file_changed(&self, _path: &Path) {}

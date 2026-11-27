@@ -31,9 +31,6 @@ const PAGE: usize = 20;
 /// En dessous, une colonne et des onglets (téléphone).
 const NARROW: f32 = 760.0;
 const THUMB: egui::Vec2 = egui::vec2(160.0, 90.0);
-/// Les fichiers entiers mis de côté plus vieux que ça sont d'une session
-/// passée : effacés au démarrage.
-const ORIGINALS_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
 
 /// Ce que montre la liste.
 enum List {
@@ -111,8 +108,6 @@ pub struct App {
     folder_request: Option<bool>,
     /// Dossier refusé (pas le droit d'y écrire…).
     folder_error: Option<String>,
-    /// L'écran est gardé allumé (téléchargements en cours).
-    screen_kept_on: bool,
     /// Télécharger le MP3 du lien dès qu'il est lu (`glaneur --mp3 <lien>`).
     mp3_when_loaded: bool,
     ctx: egui::Context,
@@ -131,7 +126,10 @@ impl App {
             ..Default::default()
         };
         let settings = Settings::load(platform.settings_file().as_deref(), defaults);
-        clean_originals(&platform.cache_dir());
+        // La file enregistrée, et son dossier de travail.
+        let data = platform.data_dir().unwrap_or_else(|| platform.cache_dir());
+        let jobs = Jobs::new(platform.data_dir().map(|d| d.join("downloads.json")), data.join("staging"));
+        clean_originals(&platform.cache_dir(), &jobs.list);
         let engine = platform.engine();
         let ffmpeg = engine.as_ref().map(Engine::ffmpeg).unwrap_or_default();
         let mut app = App {
@@ -152,11 +150,10 @@ impl App {
             side: Side::None,
             details_cache: HashMap::new(),
             details_rx: HashMap::new(),
-            jobs: Jobs::default(),
+            jobs,
             tab: Tab::List,
             show_settings: false,
             mp3_when_loaded: false,
-            screen_kept_on: false,
             folder_request: None,
             folder_error: None,
             notified: HashMap::new(),
@@ -167,6 +164,16 @@ impl App {
         app.apply_engine_settings();
         app.ask_version();
         app
+    }
+
+    /// Réglages de la file des téléchargements.
+    fn configure_jobs(&self) {
+        let config = crate::jobs::Config {
+            engine: self.engine().cloned(),
+            parallel: self.settings.parallel,
+            auto_save: self.settings.auto_save,
+        };
+        self.jobs.configure(config, &self.ctx, self.platform.keep_alive());
     }
 
     fn ask_version(&mut self) {
@@ -237,6 +244,7 @@ impl App {
         if let Ok(engine) = &mut self.engine {
             engine.remote_components = self.settings.remote_components;
         }
+        self.configure_jobs();
     }
 
     fn engine(&self) -> Option<&Engine> {
@@ -392,11 +400,10 @@ impl App {
                 self.details_cache.insert(id, d);
             }
         }
-        let engine = self.engine.as_ref().ok();
-        self.jobs.poll(engine, &self.settings, &self.ctx);
-        // Fichiers prêts ou modifiés : on le dit à la plateforme.
+        self.jobs.refresh();
+        // Fichiers rangés ou modifiés : on le dit à la plateforme.
         for job in &self.jobs.list {
-            let Some(file) = job.file.as_ref().filter(|_| job.state == State::Done) else { continue };
+            let Some(file) = job.file.as_ref().filter(|_| job.state == State::Done && job.saved) else { continue };
             if job.editing {
                 self.editing.insert(job.id);
                 continue;
@@ -458,14 +465,16 @@ impl App {
 
     /// Télécharge le son d'une vidéo, tout de suite.
     fn download_mp3(&mut self, video: Video, open: bool) {
-        let id = self.jobs.add(video, Kind::Mp3, self.meta_plan());
+        let dir = self.settings.music_dir.clone();
+        let id = self.jobs.add(video, Kind::Mp3, self.meta_plan(), dir);
         if open {
             self.open_job(id);
         }
     }
 
     fn download_video(&mut self, video: Video, height: Option<u32>, open: bool) {
-        let id = self.jobs.add(video, Kind::Video { max_height: height }, MetaPlan::FromVideo);
+        let dir = self.settings.video_dir.clone();
+        let id = self.jobs.add(video, Kind::Video { max_height: height }, MetaPlan::FromVideo, dir);
         if open {
             self.open_job(id);
         }
@@ -484,11 +493,6 @@ impl App {
         text::poll(ui.ctx());
         if let Some(shared) = self.platform.shared_text() {
             self.open_text(&shared);
-        }
-        let busy = self.jobs.busy() > 0;
-        if busy != self.screen_kept_on {
-            self.platform.keep_screen_on(busy);
-            self.screen_kept_on = busy;
         }
         // Barres système (téléphone) : on réserve leur place.
         if let Some([_, top, _, bottom]) = self.platform.content_rect().filter(|r| r[3] > r[1]) {
@@ -927,11 +931,20 @@ impl App {
         let Side::Job(editor) = &self.side else { return };
         let Some(job) = self.jobs.get(editor.job) else { return };
         let (id, edit, done) = (job.id, editor.edit(job), job.state == State::Done);
-        match edit {
-            Some(edit) if done && !job.editing => self.apply(id, edit),
-            Some(_) => return,
-            None if done => self.jobs.mark_reviewed(id),
-            None => {}
+        if job.to_validate() {
+            // Valider : ranger le fichier (avec ce qui a changé).
+            if job.editing {
+                return;
+            }
+            let edit = edit.unwrap_or_else(|| unchanged(job));
+            self.apply(id, crate::jobs::Edit { save: true, ..edit });
+        } else {
+            match edit {
+                Some(edit) if done && !job.editing => self.apply(id, edit),
+                Some(_) => return,
+                None if done => self.jobs.mark_reviewed(id),
+                None => {}
+            }
         }
         if let Some(next) = self.jobs.neighbour(id, 1) {
             self.open_job(next);
@@ -944,7 +957,7 @@ impl App {
         }
         let cache = self.platform.cache_dir();
         let exact = self.settings.precise_cut;
-        self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact, &self.ctx);
+        self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact);
     }
 
     /// Le bouton qui enregistre coupe et métadonnées, en bas du panneau
@@ -955,19 +968,27 @@ impl App {
         let edit = editor.edit(job);
         let ready = job.state == State::Done && !job.editing;
         let has_next = self.jobs.neighbour(job.id, 1).is_some();
+        let validate = job.to_validate();
         let (mut save, mut next) = (false, false);
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
-            let button =
-                egui::Button::new(RichText::new(tr!("Save", "Enregistrer")).strong()).min_size(vec2(120.0, 34.0));
-            save = ui.add_enabled(ready && edit.is_some(), button).clicked();
+            let label = if validate { tr!("Validate", "Valider") } else { tr!("Save", "Enregistrer") };
+            let button = egui::Button::new(RichText::new(label).strong()).min_size(vec2(120.0, 34.0));
+            let hint = tr!(
+                "Saves the changes and puts the file in its folder",
+                "Enregistre les modifications et range le fichier dans son dossier"
+            );
+            let button = ui.add_enabled(ready && (validate || edit.is_some()), button);
+            save = if validate { button.on_hover_text(hint) } else { button }.clicked();
             if has_next {
-                let label = if edit.is_some() {
+                let label = if validate {
+                    tr!("Validate and next ▶", "Valider et suivant ▶")
+                } else if edit.is_some() {
                     tr!("Save and next ▶", "Enregistrer et suivant ▶")
                 } else {
                     tr!("Next ▶", "Suivant ▶")
                 };
-                let enabled = edit.is_none() || ready;
+                let enabled = if validate { ready } else { edit.is_none() || ready };
                 let button = egui::Button::new(RichText::new(label).strong()).min_size(vec2(120.0, 34.0));
                 next = ui.add_enabled(enabled, button).on_hover_text(tr!("Ctrl+Enter", "Ctrl+Entrée")).clicked();
             }
@@ -978,15 +999,27 @@ impl App {
         if job.state != State::Done && edit.is_some() {
             ui.weak(tr!("Saved once downloaded.", "À enregistrer une fois le fichier téléchargé."));
         }
+        if validate {
+            ui.weak(trf!(
+                "Not filed yet: “Validate” puts it in {}.",
+                "Pas encore rangé : « Valider » le met dans {}.",
+                crate::folders::short(&job.dest_dir, self.platform.storage_root().as_ref())
+            ));
+        }
         if let Some(e) = &job.edit_error {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.add_space(4.0);
         let id = job.id;
+        let unchanged_edit = unchanged(job);
         if next {
             self.save_and_next();
-        } else if save && let Some(edit) = edit {
-            self.apply(id, edit);
+        } else if save {
+            match (validate, edit) {
+                (true, edit) => self.apply(id, crate::jobs::Edit { save: true, ..edit.unwrap_or(unchanged_edit) }),
+                (false, Some(edit)) => self.apply(id, edit),
+                (false, None) => {}
+            }
         }
     }
 
@@ -1036,7 +1069,22 @@ impl App {
             {
                 self.open_job(id);
             }
-            if self.jobs.list.iter().any(|j| j.state == State::Done || j.state == State::Cancelled)
+            let to_validate: Vec<Job> =
+                self.jobs.list.iter().filter(|j| j.to_validate() && !j.editing).cloned().collect();
+            if !to_validate.is_empty()
+                && ui
+                    .button(trf!("Validate all ({})", "Tout valider ({})", to_validate.len()))
+                    .on_hover_text(tr!(
+                        "Puts the downloaded files in their folders, as they are",
+                        "Range les fichiers téléchargés dans leurs dossiers, tels quels"
+                    ))
+                    .clicked()
+            {
+                for job in &to_validate {
+                    self.apply(job.id, crate::jobs::Edit { save: true, ..unchanged(job) });
+                }
+            }
+            if self.jobs.list.iter().any(|j| (j.state == State::Done && j.saved) || j.state == State::Cancelled)
                 && ui.small_button(tr!("Clear finished", "Retirer les terminés")).clicked()
             {
                 self.jobs.clear_finished();
@@ -1073,12 +1121,14 @@ impl App {
                     row.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(64.0, 36.0)).corner_radius(3.0));
                 }
                 row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let remove_hint = if job.to_validate() {
+                        tr!("Delete this download (not filed yet)", "Supprimer ce téléchargement (pas encore rangé)")
+                    } else {
+                        tr!("Remove from the list (the file stays)", "Retirer de la liste (le fichier reste)")
+                    };
                     if job.state.is_finished()
                         && !job.editing
-                        && ui
-                            .small_button("✕")
-                            .on_hover_text(tr!("Remove from the list", "Retirer de la liste"))
-                            .clicked()
+                        && ui.small_button("✕").on_hover_text(remove_hint).clicked()
                     {
                         action = Some(JobAction::Remove(job.id));
                     }
@@ -1095,6 +1145,13 @@ impl App {
                             let cut = job.cut.map(|(a, b)| format!(" · ✂ {}–{}", time::format(a), time::format(b)));
                             ui.weak(format!("{}{}", kind_label(job.kind), cut.unwrap_or_default()));
                             job_status(ui, job);
+                            if job.to_validate() {
+                                ui.colored_label(ui.visuals().hyperlink_color, tr!("to validate", "à valider"))
+                                    .on_hover_text(tr!(
+                                        "Downloaded, not filed yet: open it, then “Validate”",
+                                        "Téléchargé, pas encore rangé : ouvrez-le, puis « Valider »"
+                                    ));
+                            }
                             if job.needs_review() {
                                 ui.colored_label(Color32::from_rgb(220, 150, 40), tr!("⚠ to check", "⚠ à vérifier"))
                                     .on_hover_text(tr!(
@@ -1236,6 +1293,13 @@ impl App {
                 "MP3 rapides (playlists…) : métadonnées Deezer du morceau le plus probable"
             ),
         );
+        ui.checkbox(
+            &mut self.settings.auto_save,
+            tr!(
+                "File downloads right away, without validating them",
+                "Ranger les téléchargements tout de suite, sans les valider"
+            ),
+        );
         // Le yt-dlp embarqué (téléphone) a déjà son solveur.
         let own_engine = self.engine().is_some_and(|e| e.updatable);
         if !own_engine {
@@ -1322,7 +1386,9 @@ fn job_buttons(ui: &mut egui::Ui, job: &Job, can_open_folder: bool) -> Option<Jo
     let mut action = None;
     match &job.state {
         State::Done => {
-            if let Some(file) = &job.file {
+            // Pas encore rangé : sur le téléphone, le dossier de travail est
+            // privé, les autres applis ne peuvent pas l'ouvrir.
+            if let Some(file) = job.file.as_ref().filter(|_| job.saved || can_open_folder) {
                 if ui.small_button(tr!("Open", "Ouvrir")).clicked() {
                     action = Some(JobAction::Open(file.display().to_string()));
                 }
@@ -1397,15 +1463,21 @@ fn add_fonts(ctx: &egui::Context, fonts: Vec<(String, Vec<u8>)>) {
     ctx.set_fonts(defs);
 }
 
-/// Efface les fichiers entiers mis de côté lors d'une session passée.
-fn clean_originals(dir: &std::path::Path) {
+/// Efface les fichiers entiers mis de côté qu'aucun téléchargement n'utilise
+/// plus.
+fn clean_originals(dir: &std::path::Path, jobs: &[Job]) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
-        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        if old.is_some_and(|age| age > ORIGINALS_MAX_AGE) {
-            let _ = std::fs::remove_file(entry.path());
+        let path = entry.path();
+        if !jobs.iter().any(|j| j.original.as_deref() == Some(path.as_path())) {
+            let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// Une modification qui ne change rien (pour seulement valider).
+fn unchanged(job: &Job) -> crate::jobs::Edit {
+    crate::jobs::Edit { cut: job.cut, fades: job.fades, ..Default::default() }
 }
 
 fn job_status(ui: &mut egui::Ui, job: &Job) {

@@ -18,6 +18,9 @@ pub struct Settings {
     /// MP3 sans passer par la fiche (playlists…) : métadonnées Deezer du
     /// morceau le plus probable, s'il l'est assez.
     pub auto_metadata: bool,
+    /// Ranger les fichiers dès qu'ils sont téléchargés, sans attendre qu'on
+    /// les valide.
+    pub auto_save: bool,
     /// Téléchargements simultanés.
     pub parallel: usize,
     /// Laisse yt-dlp récupérer sur GitHub le script qui résout les défis
@@ -33,6 +36,7 @@ impl Default for Settings {
             video_height: Some(1080),
             precise_cut: true,
             auto_metadata: true,
+            auto_save: false,
             parallel: 2,
             remote_components: false,
         }

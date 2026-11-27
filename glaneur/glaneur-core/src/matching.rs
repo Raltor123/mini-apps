@@ -231,7 +231,7 @@ fn featured(title: &str) -> Option<String> {
 }
 
 /// Un morceau Deezer et sa note (0 à 1).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Candidate {
     pub track: Track,
     pub score: f32,

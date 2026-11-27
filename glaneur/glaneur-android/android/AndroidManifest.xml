@@ -14,6 +14,11 @@
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Téléchargements en arrière-plan : service au premier plan, avec sa
+         notification (Android 13+ demande la permission de l'afficher). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 9 et 10 : écrire dans Musique / Films. Depuis Android 11,
          une appli range ses fichiers de son et de vidéo dans ces dossiers
          sans permission. -->
@@ -47,5 +52,9 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

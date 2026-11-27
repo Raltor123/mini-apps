@@ -254,6 +254,22 @@ pub fn rename_to(path: &Path, stem: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Déplace `path` dans `dir` (sans écraser) ; rend le nouveau chemin. D'un
+/// disque à l'autre, le fichier est copié puis effacé.
+pub fn move_to(path: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let err = |e: std::io::Error| format!("{} : {e}", path.display());
+    std::fs::create_dir_all(dir).map_err(|e| format!("{} : {e}", dir.display()))?;
+    let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = unique_stem(dir, &stem, &ext);
+    let target = dir.join(if ext.is_empty() { stem } else { format!("{stem}.{ext}") });
+    if std::fs::rename(path, &target).is_err() {
+        std::fs::copy(path, &target).map_err(err)?;
+        std::fs::remove_file(path).map_err(err)?;
+    }
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -295,6 +311,15 @@ mod tests {
         assert_eq!(tag.pictures().count(), 1);
 
         let renamed = rename_to(&path, &tags.file_stem()).unwrap();
+        // Déplacé ailleurs, sans écraser ce qui y est.
+        let other = dir.join("autre");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("Stromae - Alors on danse.mp3"), b"x").unwrap();
+        let copy = dir.join("copie.mp3");
+        std::fs::copy(&renamed, &copy).unwrap();
+        let moved = move_to(&copy, &other).unwrap();
+        assert_eq!(moved, other.join("copie.mp3"));
+        assert!(!copy.exists());
         assert_eq!(renamed, dir.join("Stromae - Alors on danse.mp3"));
         assert_eq!(unique_stem(&dir, "Stromae - Alors on danse", "mp3"), "Stromae - Alors on danse (2)");
         assert!(same_name("A (2)", "A") && same_name("A", "A"));

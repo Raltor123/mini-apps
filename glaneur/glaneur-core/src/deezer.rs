@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const API: &str = "https://api.deezer.com";
@@ -58,7 +58,7 @@ fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, String> {
 }
 
 /// Un morceau trouvé par la recherche.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: u64,
     pub title: String,
@@ -74,14 +74,14 @@ pub struct Track {
     pub album: Album,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Artist {
     #[serde(default)]
     pub id: u64,
     pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Album {
     #[serde(default)]
     pub id: u64,
