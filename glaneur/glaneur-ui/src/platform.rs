@@ -31,8 +31,16 @@ pub trait Platform {
     /// Ouvre un fichier, un dossier ou un lien avec l'application par défaut.
     fn open(&self, _target: &str) {}
     /// Joue `secs` secondes d'un fichier téléchargé à partir de `start`
-    /// (`video` : avec l'image).
-    fn play(&self, _file: &Path, _start: f64, _secs: f64, _video: bool) -> Option<Box<dyn Playback>> {
+    /// (`video` : avec l'image ; `filter` : filtre audio de ffmpeg, les
+    /// fondus, en temps du fichier).
+    fn play(
+        &self,
+        _file: &Path,
+        _start: f64,
+        _secs: f64,
+        _video: bool,
+        _filter: Option<&str>,
+    ) -> Option<Box<dyn Playback>> {
         None
     }
     fn can_play(&self) -> bool {

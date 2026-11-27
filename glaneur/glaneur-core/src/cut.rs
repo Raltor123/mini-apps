@@ -17,6 +17,46 @@ pub fn is_audio(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| AUDIO.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+fn is_mp3(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp3"))
+}
+
+/// Ce que l'on fait d'un fichier : le couper, l'ouvrir et le fermer en
+/// fondu.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Render {
+    /// Passage gardé (`None` : tout le fichier).
+    pub range: Option<(f64, f64)>,
+    /// Durées des fondus d'entrée et de sortie, en secondes (0 : aucun).
+    pub fade_in: f64,
+    pub fade_out: f64,
+    /// Coupe de vidéo exacte (réencodée).
+    pub exact: bool,
+}
+
+impl Render {
+    /// Rien à faire : tout le fichier, sans fondu.
+    pub fn is_identity(&self) -> bool {
+        self.range.is_none() && self.fade_in < 0.05 && self.fade_out < 0.05
+    }
+
+    /// Les fondus en filtre ffmpeg (`afade`), pour un fichier de `total`
+    /// secondes dont les temps partent de `origin` (le début du passage
+    /// après `-ss` ; 0 pour ffplay, qui garde les temps du fichier).
+    pub fn fade_filter(&self, origin: f64, total: f64) -> Option<String> {
+        let (start, end) = self.range.unwrap_or((0.0, total));
+        let mut parts = vec![];
+        if self.fade_in >= 0.05 {
+            parts.push(format!("afade=t=in:st={:.3}:d={:.3}", (start - origin).max(0.0), self.fade_in));
+        }
+        if self.fade_out >= 0.05 {
+            let st = (end - self.fade_out - origin).max(0.0);
+            parts.push(format!("afade=t=out:st={st:.3}:d={:.3}", self.fade_out));
+        }
+        (!parts.is_empty()).then(|| parts.join(","))
+    }
+}
+
 /// Comment lancer ffmpeg (et ffprobe, à côté).
 #[derive(Clone, Debug)]
 pub struct Ffmpeg {
@@ -125,22 +165,40 @@ impl Ffmpeg {
         String::from_utf8_lossy(&out.stdout).trim().parse().ok()
     }
 
-    /// Écrit dans `output` le passage `start`–`end` (secondes) de `input`.
-    /// `exact` ne change rien pour le son seul, toujours précis.
-    pub fn cut(&self, input: &Path, output: &Path, start: f64, end: f64, exact: bool) -> Result<(), String> {
+    /// Écrit dans `output` le fichier `input` (de `total` secondes) coupé
+    /// et fondu selon `render`.
+    pub fn render(&self, input: &Path, output: &Path, total: f64, render: &Render) -> Result<(), String> {
+        let (start, end) = render.range.unwrap_or((0.0, total));
         if end <= start {
             return Err("passage vide".to_string());
         }
         let mut cmd = Command::new(&self.ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y"]);
-        cmd.args(["-ss", &format!("{start:.3}")]).arg("-i").arg(input);
-        cmd.args(["-t", &format!("{:.3}", end - start)]);
+        if render.range.is_some() {
+            cmd.args(["-ss", &format!("{start:.3}")]);
+        }
+        cmd.arg("-i").arg(input);
+        if render.range.is_some() {
+            cmd.args(["-t", &format!("{:.3}", end - start)]);
+        }
+        // Après `-ss`, les temps repartent de 0.
+        let fades = render.fade_filter(start, total);
+        let audio_codec: &[&str] = match (&fades, is_mp3(output)) {
+            (None, _) => &["-c:a", "copy"],
+            (Some(_), true) => &["-c:a", "libmp3lame", "-q:a", "2"],
+            (Some(_), false) => &["-c:a", "aac", "-b:a", "192k"],
+        };
+        if let Some(f) = &fades {
+            cmd.args(["-af", f]);
+        }
         if is_audio(input) {
-            cmd.args(["-map", "0:a", "-c", "copy"]);
+            cmd.args(["-map", "0:a"]).args(audio_codec);
         } else {
-            match self.h264_encoder().filter(|_| exact) {
+            let encoder = self.h264_encoder().filter(|_| render.exact && render.range.is_some());
+            cmd.args(["-map", "0:v:0", "-map", "0:a?"]).args(audio_codec);
+            match encoder {
                 Some(encoder) => {
-                    cmd.args(["-map", "0:v:0", "-map", "0:a?", "-c:a", "copy", "-c:v", encoder]);
+                    cmd.args(["-c:v", encoder]);
                     if encoder == "libx264" {
                         cmd.args(["-preset", "veryfast", "-crf", "18"]);
                     } else {
@@ -148,12 +206,13 @@ impl Ffmpeg {
                         let rate = self.bit_rate(input).unwrap_or(4e6).clamp(5e5, 4e7);
                         cmd.args(["-b:v", &format!("{:.0}", rate * 1.2)]);
                     }
-                    cmd.args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
+                    cmd.args(["-pix_fmt", "yuv420p"]);
                 }
                 None => {
-                    cmd.args(["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]);
+                    cmd.args(["-c:v", "copy", "-avoid_negative_ts", "make_zero"]);
                 }
             }
+            cmd.args(["-movflags", "+faststart"]);
         }
         cmd.arg(output);
         let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("{} : {e}", self.ffmpeg.display()))?;
@@ -163,6 +222,13 @@ impl Ffmpeg {
             return Err(format!("ffmpeg : {}", err.lines().last().unwrap_or("erreur")));
         }
         Ok(())
+    }
+
+    /// Écrit dans `output` le passage `start`–`end` (secondes) de `input`.
+    /// `exact` ne change rien pour le son seul, toujours précis.
+    pub fn cut(&self, input: &Path, output: &Path, start: f64, end: f64, exact: bool) -> Result<(), String> {
+        let render = Render { range: Some((start, end)), exact, ..Default::default() };
+        self.render(input, output, end, &render)
     }
 }
 
@@ -206,6 +272,18 @@ mod tests {
         f.cut(&mp3, &cut, 5.0, 12.5, true).unwrap();
         let d = f.duration(&cut).unwrap();
         assert!((d - 7.5).abs() < 0.1, "{d}");
+
+        // Fondus : le début est silencieux, le milieu non.
+        let faded = dir.join("c.mp3");
+        let render = Render { range: Some((2.0, 12.0)), fade_in: 3.0, fade_out: 3.0, exact: true };
+        f.render(&mp3, &faded, 20.0, &render).unwrap();
+        assert!((f.duration(&faded).unwrap() - 10.0).abs() < 0.1);
+        let wave = f.waveform(&faded, 10.0, 20).unwrap();
+        assert!(wave[0] < 0.2 && wave[19] < 0.2 && wave[10] > 0.9, "{wave:?}");
+        assert_eq!(
+            Render { fade_in: 2.0, fade_out: 1.0, ..Default::default() }.fade_filter(0.0, 30.0).as_deref(),
+            Some("afade=t=in:st=0.000:d=2.000,afade=t=out:st=29.000:d=1.000")
+        );
 
         let mp4 = dir.join("a.mp4");
         make(

@@ -10,6 +10,9 @@ use crate::tr;
 pub struct Crop {
     pub start: f64,
     pub end: f64,
+    /// Fondus d'entrée et de sortie, en secondes (0 : aucun).
+    pub fade_in: f64,
+    pub fade_out: f64,
     pub duration: f64,
     /// Ce que l'on glisse : 0 début, 1 fin, 2 tête de lecture.
     dragging: Option<u8>,
@@ -25,10 +28,11 @@ pub enum CropAction {
 
 impl Crop {
     /// `cut` : le passage déjà gardé, s'il y en a un.
-    pub fn new(duration: f64, cut: Option<(f64, f64)>) -> Crop {
+    pub fn new(duration: f64, cut: Option<(f64, f64)>, fades: (f64, f64)) -> Crop {
         let duration = duration.max(0.0);
         let (start, end) = cut.unwrap_or((0.0, duration));
-        let mut c = Crop { start: 0.0, end: duration, duration, dragging: None };
+        let (fade_in, fade_out) = fades;
+        let mut c = Crop { start: 0.0, end: duration, fade_in, fade_out, duration, dragging: None };
         c.set(start, end);
         c
     }
@@ -39,9 +43,21 @@ impl Crop {
         (!whole && self.end > self.start).then_some((self.start, self.end))
     }
 
+    /// Coupe et fondus, comme ffmpeg les applique.
+    pub fn render(&self, exact: bool) -> glaneur_core::cut::Render {
+        glaneur_core::cut::Render { range: self.range(), fade_in: self.fade_in, fade_out: self.fade_out, exact }
+    }
+
+    pub fn fades(&self) -> (f64, f64) {
+        (self.fade_in, self.fade_out)
+    }
+
     pub fn set(&mut self, start: f64, end: f64) {
         self.start = start.clamp(0.0, self.duration);
         self.end = end.clamp(self.start, self.duration);
+        let max = (self.end - self.start) / 2.0;
+        self.fade_in = self.fade_in.min(max);
+        self.fade_out = self.fade_out.min(max);
     }
 
     /// `playhead` : position de lecture ; `playing` : la lecture est en cours.
@@ -108,6 +124,22 @@ impl Crop {
             {
                 self.set(self.start.min(playhead), playhead);
             }
+        });
+        ui.horizontal_wrapped(|ui| {
+            // Fondus : au plus la moitié du passage chacun.
+            let max = ((self.end - self.start) / 2.0).clamp(0.0, 30.0);
+            let fade = |ui: &mut egui::Ui, value: &mut f64| {
+                ui.add(egui::DragValue::new(value).range(0.0..=max).speed(0.05).fixed_decimals(1).suffix(" s"))
+                    .on_hover_text(tr!(
+                        "Drag left / right, or click to type (0: none)",
+                        "Glisser à gauche / droite, ou cliquer pour taper (0 : aucun)"
+                    ))
+            };
+            ui.label(tr!("Fade in", "Fondu d'entrée"));
+            fade(ui, &mut self.fade_in);
+            ui.add_space(10.0);
+            ui.label(tr!("Fade out", "Fondu de sortie"));
+            fade(ui, &mut self.fade_out);
         });
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!("{} {}", tr!("Kept:", "Gardé :"), time::format(self.end - self.start)));
@@ -228,6 +260,16 @@ impl Crop {
                 painter.line_segment([pos2(x, mid - h), pos2(x, mid + h)], Stroke::new(1.0, color));
             }
         }
+        // Fondus : une rampe au début et à la fin du passage gardé.
+        let ramp = Stroke::new(2.0, accent);
+        if self.fade_in >= 0.05 {
+            let xf = to_x((self.start + self.fade_in).min(self.end));
+            painter.line_segment([pos2(x0, inner.bottom() - 2.0), pos2(xf, inner.top() + 2.0)], ramp);
+        }
+        if self.fade_out >= 0.05 {
+            let xf = to_x((self.end - self.fade_out).max(self.start));
+            painter.line_segment([pos2(xf, inner.top() + 2.0), pos2(x1, inner.bottom() - 2.0)], ramp);
+        }
         for c in chapters.iter().skip(1) {
             let x = to_x(c.start);
             painter.line_segment(
@@ -291,13 +333,13 @@ mod tests {
 
     #[test]
     fn range_only_when_cut() {
-        let mut c = Crop::new(200.0, None);
+        let mut c = Crop::new(200.0, None, (0.0, 0.0));
         assert_eq!(c.range(), None, "tout le fichier : pas de coupe");
         c.set(10.0, 50.0);
         assert_eq!(c.range(), Some((10.0, 50.0)));
         c.set(80.0, 50.0);
         assert_eq!((c.start, c.end), (80.0, 80.0));
         assert_eq!(c.range(), None);
-        assert_eq!(Crop::new(200.0, Some((5.0, 20.0))).range(), Some((5.0, 20.0)));
+        assert_eq!(Crop::new(200.0, Some((5.0, 20.0)), (1.0, 0.0)).range(), Some((5.0, 20.0)));
     }
 }

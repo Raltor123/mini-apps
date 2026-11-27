@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use glaneur_core::cut::Ffmpeg;
+use glaneur_core::cut::{Ffmpeg, Render};
 use glaneur_core::matching::{self, Candidate, Target};
 use glaneur_core::tags::{self, sanitize_file_name};
 use glaneur_core::ytdlp::{self, Engine, Kind, Progress, Request};
@@ -77,6 +77,8 @@ pub struct Job {
     pub reviewed: bool,
     /// Le passage gardé, si le fichier a été coupé.
     pub cut: Option<(f64, f64)>,
+    /// Fondus d'entrée et de sortie appliqués (secondes).
+    pub fades: (f64, f64),
     /// Le fichier entier, mis de côté à la première coupe.
     pub original: Option<PathBuf>,
     /// Coupe ou étiquettes en cours d'écriture.
@@ -103,6 +105,8 @@ pub struct Edit {
     pub tags: Option<Tags>,
     /// Passage à garder (`None` : tout le fichier).
     pub cut: Option<(f64, f64)>,
+    /// Fondus d'entrée et de sortie (secondes, 0 : aucun).
+    pub fades: (f64, f64),
     /// Nouveau nom du fichier, sans extension.
     pub name: Option<String>,
 }
@@ -111,6 +115,7 @@ struct Edited {
     file: PathBuf,
     tags: Option<Tags>,
     cut: Option<(f64, f64)>,
+    fades: (f64, f64),
     original: Option<PathBuf>,
 }
 
@@ -148,6 +153,7 @@ impl Jobs {
             match_score: None,
             reviewed: false,
             cut: None,
+            fades: (0.0, 0.0),
             original: None,
             editing: false,
             edit_error: None,
@@ -197,6 +203,7 @@ impl Jobs {
                                 job.file = Some(e.file);
                                 job.tags = e.tags.or(job.tags.take());
                                 job.cut = e.cut;
+                                job.fades = e.fades;
                                 job.original = e.original;
                                 job.edit_error = None;
                                 job.reviewed = true;
@@ -319,14 +326,22 @@ impl Jobs {
         }
         job.editing = true;
         job.edit_error = None;
-        let (current_cut, original) = (job.cut, job.original.clone());
+        let current = Current { cut: job.cut, fades: job.fades, tags: job.tags.clone() };
+        let original = job.original.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = apply_edit(&file, original, current_cut, edit, &ffmpeg, &cache, id, exact);
+            let result = apply_edit(&file, original, current, edit, &ffmpeg, &cache, id, exact);
             let _ = tx.send((id, Event::Edited(result)));
             ctx.request_repaint();
         });
     }
+}
+
+/// Ce qu'est le fichier avant une modification.
+struct Current {
+    cut: Option<(f64, f64)>,
+    fades: (f64, f64),
+    tags: Option<Tags>,
 }
 
 /// Le travail de [`Jobs::apply`], dans un fil.
@@ -334,7 +349,7 @@ impl Jobs {
 fn apply_edit(
     file: &Path,
     original: Option<PathBuf>,
-    current_cut: Option<(f64, f64)>,
+    current: Current,
     edit: Edit,
     ffmpeg: &Ffmpeg,
     cache: &Path,
@@ -343,42 +358,44 @@ fn apply_edit(
 ) -> Result<Edited, String> {
     let err = |e: std::io::Error| format!("{} : {e}", file.display());
     let mut original = original;
-    if edit.cut != current_cut {
-        match edit.cut {
-            Some((start, end)) => {
-                // Le fichier entier, mis de côté une fois pour toutes.
-                let source = match &original {
-                    Some(o) => o.clone(),
-                    None => {
-                        std::fs::create_dir_all(cache).map_err(err)?;
-                        let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-                        let stored = cache.join(format!("{}-{id}.{ext}", std::process::id()));
-                        std::fs::copy(file, &stored).map_err(err)?;
-                        original = Some(stored.clone());
-                        stored
-                    }
-                };
-                let tmp = temp_name(file);
-                ffmpeg.cut(&source, &tmp, start, end, exact)?;
-                std::fs::rename(&tmp, file).map_err(err)?;
+    let rendered = edit.cut != current.cut || edit.fades != current.fades;
+    if rendered {
+        let render = Render { range: edit.cut, fade_in: edit.fades.0, fade_out: edit.fades.1, exact };
+        if render.is_identity() {
+            // Retour au fichier entier.
+            if let Some(o) = &original {
+                std::fs::copy(o, file).map_err(err)?;
             }
-            None => {
-                // Retour au fichier entier.
-                if let Some(o) = &original {
-                    std::fs::copy(o, file).map_err(err)?;
+        } else {
+            // Le fichier entier, mis de côté une fois pour toutes.
+            let source = match &original {
+                Some(o) => o.clone(),
+                None => {
+                    std::fs::create_dir_all(cache).map_err(err)?;
+                    let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+                    let stored = cache.join(format!("{}-{id}.{ext}", std::process::id()));
+                    std::fs::copy(file, &stored).map_err(err)?;
+                    original = Some(stored.clone());
+                    stored
                 }
-            }
+            };
+            let total = ffmpeg.duration(&source).ok_or_else(|| format!("{} : durée inconnue", source.display()))?;
+            let tmp = temp_name(file);
+            ffmpeg.render(&source, &tmp, total, &render)?;
+            std::fs::rename(&tmp, file).map_err(err)?;
         }
     }
     let mut file = file.to_path_buf();
     let is_mp3 = file.extension().is_some_and(|e| e == "mp3");
-    if is_mp3 && let Some(tags) = &edit.tags {
+    // Recouper un MP3 perd sa pochette : on réécrit aussi les étiquettes.
+    let tags = edit.tags.as_ref().or(current.tags.as_ref().filter(|_| rendered));
+    if is_mp3 && let Some(tags) = tags {
         write_tags(&file, tags)?;
     }
     if let Some(name) = &edit.name {
         file = tags::rename_to(&file, &sanitize_file_name(name))?;
     }
-    Ok(Edited { file, tags: edit.tags, cut: edit.cut, original })
+    Ok(Edited { file, tags: edit.tags, cut: edit.cut, fades: edit.fades, original })
 }
 
 /// `.nom.glaneur.ext`, à côté du fichier.
@@ -553,8 +570,10 @@ mod tests {
         assert_eq!(job.state, State::Done, "{:?}", job.state);
         let file = job.file.clone().unwrap();
         assert_eq!(file.file_name().unwrap(), "Stromae - Alors On Danse.mp3");
-        let tags = Tags::read_mp3(&file).unwrap();
-        assert_eq!(tags.artist, "Stromae");
+        assert_eq!(Tags::read_mp3(&file).unwrap().artist, "Stromae");
+        // Celles du téléchargement, avec l'adresse de la pochette.
+        let tags = job.tags.clone().unwrap();
+        assert!(tags.cover_url.is_some());
         assert!(job.candidates.as_ref().is_some_and(|c| c.len() > 1));
         let ffmpeg = Ffmpeg::default();
         let full = ffmpeg.duration(&file).unwrap();
@@ -564,7 +583,7 @@ mod tests {
         let ctx = egui::Context::default();
         let other = Tags { title: "Autre titre".into(), ..tags.clone() };
         let name = Some(other.file_stem());
-        let edit = Edit { tags: Some(other), cut: Some((20.0, 32.0)), name };
+        let edit = Edit { tags: Some(other), cut: Some((20.0, 32.0)), fades: (0.0, 0.0), name };
         jobs.apply(id, edit, ffmpeg.clone(), cache.clone(), true, &ctx);
         wait(&mut jobs, &engine, &settings, |j| !j.editing);
         let job = &jobs.list[0];
@@ -579,7 +598,7 @@ mod tests {
         // Autre coupe, depuis le fichier entier ; puis plus de coupe.
         jobs.apply(
             id,
-            Edit { tags: None, cut: Some((0.0, 5.0)), name: None },
+            Edit { tags: None, cut: Some((0.0, 5.0)), fades: (1.0, 1.0), name: None },
             ffmpeg.clone(),
             cache.clone(),
             true,
@@ -587,9 +606,17 @@ mod tests {
         );
         wait(&mut jobs, &engine, &settings, |j| !j.editing);
         assert!((ffmpeg.duration(&renamed).unwrap() - 5.0).abs() < 0.2);
+        // Étiquettes et pochette gardées malgré la nouvelle coupe et les fondus.
+        assert_eq!(Tags::read_mp3(&renamed).unwrap().title, "Autre titre");
+        let probe = std::process::Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0"])
+            .arg(&renamed)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&probe.stdout).contains("video"), "pochette perdue");
         jobs.apply(
             id,
-            Edit { name: Some(tags.file_stem()), tags: Some(tags), cut: None },
+            Edit { name: Some(tags.file_stem()), tags: Some(tags), cut: None, fades: (0.0, 0.0) },
             ffmpeg.clone(),
             cache.clone(),
             true,

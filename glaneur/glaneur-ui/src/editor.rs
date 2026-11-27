@@ -49,13 +49,14 @@ impl Player {
     }
 
     /// Joue `file` de `from` à `until`.
-    pub fn play(&mut self, platform: &dyn Platform, file: &Path, from: f64, until: f64) {
+    /// `filter` : filtre audio de ffmpeg (fondus), en temps du fichier.
+    pub fn play(&mut self, platform: &dyn Platform, file: &Path, from: f64, until: f64, filter: Option<String>) {
         self.stop();
         self.pos = from;
         if until - from < 0.2 {
             return;
         }
-        self.playback = platform.play(file, from, until - from, !is_audio(file));
+        self.playback = platform.play(file, from, until - from, !is_audio(file), filter.as_deref());
         self.from = from;
         self.until = until;
         self.started = Some(Instant::now());
@@ -132,7 +133,7 @@ impl Editor {
             && let Some(file) = Self::source(job)
         {
             let duration = ffmpeg.duration(&file).or(job.video.duration).unwrap_or(0.0);
-            self.crop = Some(Crop::new(duration, job.cut));
+            self.crop = Some(Crop::new(duration, job.cut, job.fades));
             let (tx, rx) = std::sync::mpsc::channel();
             let (ffmpeg, ctx) = (ffmpeg.clone(), self.ctx.clone());
             std::thread::spawn(move || {
@@ -153,10 +154,12 @@ impl Editor {
     /// Ce qui a changé par rapport au fichier.
     pub fn edit(&self, job: &Job) -> Option<Edit> {
         let cut = self.crop.as_ref().map_or(job.cut, Crop::range);
+        let fades = self.crop.as_ref().map_or(job.fades, Crop::fades);
         let tags = self.meta.as_ref().map(|m| m.tags.clone()).filter(|t| Some(t) != job.tags.as_ref());
         let current = job.file.as_deref().map(stem_of);
         let name = self.wanted_name().filter(|w| current.as_deref().is_some_and(|c| !same_name(c, w)));
-        (cut != job.cut || tags.is_some() || name.is_some()).then_some(Edit { tags, cut, name })
+        let changed = cut != job.cut || fades != job.fades || tags.is_some() || name.is_some();
+        changed.then_some(Edit { tags, cut, fades, name })
     }
 
     /// Le nom voulu : celui tapé, sinon « Artiste - Titre » pour un MP3.
@@ -212,6 +215,11 @@ impl Editor {
         let playing = self.player.is_playing();
         // On écoute jusqu'à la fin du passage gardé, si l'on part d'avant.
         let until = |from: f64| if from < crop.end - 0.2 { crop.end } else { crop.duration };
+        // Les fondus s'entendent si l'on part dans le passage gardé.
+        let filter = |from: f64| {
+            let inside = from >= crop.start - 0.05 && from < crop.end;
+            inside.then(|| crop.render(false).fade_filter(0.0, crop.duration)).flatten()
+        };
         match action {
             CropAction::TogglePlay if playing => self.player.stop(),
             CropAction::TogglePlay => {
@@ -219,9 +227,9 @@ impl Editor {
                 if from >= until(from) - 0.2 {
                     from = crop.start;
                 }
-                self.player.play(platform, &file, from, until(from));
+                self.player.play(platform, &file, from, until(from), filter(from));
             }
-            CropAction::Seek(t) if playing => self.player.play(platform, &file, t, until(t)),
+            CropAction::Seek(t) if playing => self.player.play(platform, &file, t, until(t), filter(t)),
             CropAction::Seek(t) => {
                 self.player.stop();
                 self.player.pos = t;

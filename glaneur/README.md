@@ -126,7 +126,13 @@ ligne des téléchargements le rouvre) :
   assez sûr (sinon le titre de la vidéo) ; on peut en prendre un autre,
   chercher autrement, ou s'en tenir à la vidéo, puis tout modifier à la main.
   Une musique reconnue est signalée (« ♫ Reconnue : … »).
-- **Enregistrer** coupe le fichier, réécrit ses étiquettes et le renomme.
+- **Fondus** d'entrée et de sortie : leur durée se glisse ou se tape (0 :
+  aucun), au plus la moitié du passage chacun. Ils se voient en rampes sur
+  la barre et s'entendent à l'écoute dans le passage gardé. Un fondu
+  réencode le son (MP3 en VBR ~190 kb/s, AAC pour une vidéo, l'image
+  restant copiée).
+- **Enregistrer** coupe le fichier, applique les fondus, réécrit ses
+  étiquettes et le renomme.
   Un MP3 se coupe sans être réencodé (aucune perte, à 26 ms près) ; une vidéo est réencodée en H.264
   pour une coupe exacte (plus lent ; un réglage permet de couper sans
   réencoder, sur l'image clé précédente). Le fichier entier est gardé de

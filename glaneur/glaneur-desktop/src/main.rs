@@ -119,9 +119,12 @@ impl Platform for Desktop {
             .spawn();
     }
 
-    fn play(&self, file: &Path, start: f64, secs: f64, video: bool) -> Option<Box<dyn Playback>> {
+    fn play(&self, file: &Path, start: f64, secs: f64, video: bool, filter: Option<&str>) -> Option<Box<dyn Playback>> {
         let mut cmd = Command::new("ffplay");
         cmd.args(["-autoexit", "-loglevel", "quiet", "-ss", &format!("{start:.2}"), "-t", &format!("{secs:.2}")]);
+        if let Some(f) = filter {
+            cmd.args(["-af", f]);
+        }
         if video {
             cmd.args(["-window_title", "Glaneur", "-x", "640"]);
         } else {
