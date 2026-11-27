@@ -16,7 +16,7 @@ use glaneur_core::ytdlp::{Engine, Kind};
 use glaneur_core::{Details, Playlist, Video, time};
 
 use crate::editor::Editor;
-use crate::i18n::{self, Lang};
+use crate::i18n;
 use crate::jobs::{Job, Jobs, MetaPlan, State, speed_text};
 use crate::platform::Platform;
 use crate::settings::{self, Settings};
@@ -764,6 +764,9 @@ impl App {
         if matches!(self.side, Side::Job(_)) {
             egui::Panel::bottom("save").show(ui, |ui| self.save_bar(ui));
         }
+        // Barre de défilement à part, pas par-dessus le contenu : elle
+        // cachait le bout de la barre de coupe.
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(6.0);
             self.side_ui(ui);
@@ -862,7 +865,10 @@ impl App {
         }
         let mut open = true;
         let before = self.settings.clone();
-        egui::Window::new(tr!("Settings", "Réglages")).open(&mut open).collapsible(false).default_width(460.0).show(
+        egui::Window::new(tr!("Settings", "Réglages"))
+            // Même fenêtre (même place) quelle que soit la langue du titre.
+            .id(egui::Id::unique("settings-window"))
+            .open(&mut open).collapsible(false).default_width(460.0).show(
             ctx,
             |ui| {
                 egui::Grid::new("settings").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
@@ -925,14 +931,6 @@ impl App {
                         ui.colored_label(ui.visuals().error_fg_color, e);
                     }
                 }
-                ui.horizontal(|ui| {
-                    ui.label(tr!("Language", "Langue"));
-                    for lang in Lang::ALL {
-                        if ui.selectable_label(i18n::current() == lang, lang.native_name()).clicked() {
-                            i18n::choose(lang, self.platform.lang_file().as_deref());
-                        }
-                    }
-                });
             },
         );
         if self.settings != before {

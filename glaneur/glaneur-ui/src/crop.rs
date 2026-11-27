@@ -25,9 +25,6 @@ pub enum CropAction {
     Seek(f64),
 }
 
-/// En lâchant la poignée de fin, on écoute ces dernières secondes.
-const BEFORE_END: f64 = 4.0;
-
 impl Crop {
     /// `cut` : le passage déjà gardé, s'il y en a un.
     pub fn new(duration: f64, cut: Option<(f64, f64)>) -> Crop {
@@ -139,20 +136,54 @@ impl Crop {
         chapters: &[Chapter],
         playhead: f64,
     ) -> Option<CropAction> {
-        let mut action = None;
         let height = 44.0;
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
         if self.duration <= 0.0 {
             return None;
         }
-        let inner = rect.shrink2(vec2(8.0, 0.0));
+        // Marges : les poignées restent saisissables aux deux bouts.
+        let inner = rect.shrink2(vec2(10.0, 0.0));
         let duration = self.duration;
         let to_x = |t: f64| inner.left() + (t / duration) as f32 * inner.width();
         let to_t = |x: f32| (((x - inner.left()) / inner.width()) as f64 * duration).clamp(0.0, duration);
+        let pointer_t = resp.interact_pointer_pos().or(resp.hover_pos()).map(|p| to_t(p.x));
+
+        // Glisser une poignée ne fait que la déplacer ; ailleurs, on glisse la
+        // tête de lecture. Un clic place la tête de lecture.
+        let mut action = None;
+        if resp.drag_started()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            let (d0, d1) = ((p.x - to_x(self.start)).abs(), (p.x - to_x(self.end)).abs());
+            self.dragging = Some(if d0.min(d1) > 10.0 {
+                2
+            } else if d0 <= d1 {
+                0
+            } else {
+                1
+            });
+        }
+        if let (Some(which), Some(t)) = (self.dragging, pointer_t) {
+            match which {
+                0 => self.set(t.min(self.end), self.end),
+                1 => self.set(self.start, t.max(self.start)),
+                _ => {}
+            }
+        }
+        let head = match (self.dragging, pointer_t) {
+            (Some(2), Some(t)) => t,
+            _ => playhead,
+        };
+        if resp.drag_stopped() && self.dragging.take() == Some(2) {
+            action = pointer_t.map(CropAction::Seek);
+        }
+        if resp.clicked() {
+            action = pointer_t.map(CropAction::Seek);
+        }
+
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
         let accent = visuals.selection.bg_fill;
-
         painter.rect_filled(inner, 4.0, visuals.extreme_bg_color);
         let (x0, x1) = (to_x(self.start), to_x(self.end));
         let kept = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
@@ -182,47 +213,12 @@ impl Crop {
             let handle = Rect::from_center_size(pos2(x, inner.center().y), vec2(7.0, height - 4.0));
             painter.rect_filled(handle, 3.0, accent);
         }
-        let xp = to_x(playhead);
-        let head = visuals.strong_text_color();
-        painter.line_segment([pos2(xp, rect.top()), pos2(xp, rect.bottom())], Stroke::new(2.0, head));
-        painter.circle_filled(pos2(xp, rect.top() + 3.0), 4.0, head);
+        let xp = to_x(head);
+        let color = visuals.strong_text_color();
+        painter.line_segment([pos2(xp, rect.top()), pos2(xp, rect.bottom())], Stroke::new(2.0, color));
+        painter.circle_filled(pos2(xp, rect.top() + 3.0), 4.0, color);
 
-        // Glisser une poignée si l'on part près d'elle, sinon la tête de lecture.
-        if resp.drag_started()
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            let (d0, d1) = ((p.x - x0).abs(), (p.x - x1).abs());
-            self.dragging = Some(if d0.min(d1) > 10.0 {
-                2
-            } else if d0 <= d1 {
-                0
-            } else {
-                1
-            });
-        }
-        if let (Some(which), Some(p)) = (self.dragging, resp.interact_pointer_pos()) {
-            let t = to_t(p.x);
-            match which {
-                0 => self.set(t.min(self.end), self.end),
-                1 => self.set(self.start, t.max(self.start)),
-                _ => {}
-            }
-        }
-        if resp.drag_stopped() {
-            // Lâcher une poignée fait écouter la coupe.
-            action = match self.dragging.take() {
-                Some(0) => Some(CropAction::Seek(self.start)),
-                Some(1) => Some(CropAction::Seek((self.end - BEFORE_END).max(self.start))),
-                _ => resp.interact_pointer_pos().map(|p| CropAction::Seek(to_t(p.x))),
-            };
-        }
-        if resp.clicked()
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            action = Some(CropAction::Seek(to_t(p.x)));
-        }
-        if let Some(p) = resp.hover_pos() {
-            let t = to_t(p.x);
+        if let Some(t) = resp.hover_pos().map(|p| to_t(p.x)) {
             let chapter = chapters.iter().find(|c| t >= c.start && t < c.end).map(|c| format!(" · {}", c.title));
             resp.on_hover_text_at_pointer(format!("{}{}", time::format(t), chapter.unwrap_or_default()));
         }

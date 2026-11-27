@@ -106,10 +106,10 @@ ligne des téléchargements le rouvre) :
   (début et fin), les « moments les plus revus » de YouTube en fond et les
   chapitres. Un seul bouton ▶ / ⏸ (ou la barre d'espace) joue le fichier
   (`ffplay` : sans fenêtre pour un MP3, dans une fenêtre pour une vidéo),
-  jusqu'à la fin du passage gardé. Un clic sur la barre déplace la tête de
-  lecture ; lâcher une poignée fait écouter la coupe. Les temps se tapent
-  aussi (`1:23`, `83`, `1:02:03.5`), ⇤ / ⇥ mettent le début ou la fin à la
-  tête de lecture, et un chapitre se prend d'un coup.
+  jusqu'à la fin du passage gardé. Un clic sur la barre (ou la glisser hors
+  des poignées) déplace la tête de lecture ; glisser une poignée ne déplace
+  qu'elle. Les temps se tapent aussi (`1:23`, `83`, `1:02:03.5`), ⇤ / ⇥
+  mettent le début ou la fin à la tête de lecture, et un chapitre se prend d'un coup.
 - **Métadonnées** (MP3) : Glaneur devine l'artiste et le titre (d'après le
   titre de la vidéo, sans les « (Official Video) », « [Clip officiel] »…,
   et la chaîne), interroge Deezer de plusieurs façons et classe les morceaux
@@ -136,7 +136,8 @@ réessayer, ouvrir le fichier ou son dossier.
 
 **Réglages** (⚙) : dossiers des MP3 et des vidéos (par défaut ceux de
 `~/.config/user-dirs.dirs`, sinon `~/Music` et `~/Videos`), qualité vidéo, téléchargements simultanés, coupes exactes, métadonnées
-automatiques, solveur de yt-dlp, langue. Ils sont dans
+automatiques, solveur de yt-dlp. La langue se change par le bouton EN /
+FR en haut à droite. Ils sont dans
 `~/.config/glaneur/settings.json`.
 
 Sur un écran étroit (fenêtre réduite, puis téléphone), l'interface passe en
