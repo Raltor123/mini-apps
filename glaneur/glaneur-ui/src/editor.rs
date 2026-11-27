@@ -7,10 +7,17 @@ use std::time::Instant;
 use glaneur_core::cut::{Ffmpeg, is_audio};
 use glaneur_core::ytdlp::Kind;
 
+use glaneur_core::tags::{same_name, sanitize_file_name};
+
 use crate::crop::{Crop, CropAction};
 use crate::jobs::{Edit, Job, State};
 use crate::meta::MetaEditor;
 use crate::platform::{Platform, Playback};
+use crate::tr;
+
+fn stem_of(file: &Path) -> String {
+    file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
 
 /// Lecture d'un fichier ; la position avance avec l'horloge.
 #[derive(Default)]
@@ -77,13 +84,16 @@ pub struct Editor {
     pub player: Player,
     /// Les étiquettes du téléchargement ont été reprises.
     adopted: bool,
+    /// Nom du fichier tapé (`None` : pour un MP3, « Artiste - Titre » ;
+    /// sinon le nom actuel).
+    name: Option<String>,
 }
 
 impl Editor {
     pub fn new(ctx: &egui::Context, job: &Job) -> Editor {
         let meta = (job.kind == Kind::Mp3)
             .then(|| MetaEditor::new(ctx, &job.video, None, job.candidates.clone(), job.tags.clone()));
-        Editor { job: job.id, meta, crop: None, player: Player::default(), adopted: job.tags.is_some() }
+        Editor { job: job.id, meta, crop: None, player: Player::default(), adopted: job.tags.is_some(), name: None }
     }
 
     /// Le fichier entier (celui que l'on écoute et que l'on coupe).
@@ -113,7 +123,45 @@ impl Editor {
     pub fn edit(&self, job: &Job) -> Option<Edit> {
         let cut = self.crop.as_ref().map_or(job.cut, Crop::range);
         let tags = self.meta.as_ref().map(|m| m.tags.clone()).filter(|t| Some(t) != job.tags.as_ref());
-        (cut != job.cut || tags.is_some()).then_some(Edit { tags, cut })
+        let current = job.file.as_deref().map(stem_of);
+        let name = self.wanted_name().filter(|w| current.as_deref().is_some_and(|c| !same_name(c, w)));
+        (cut != job.cut || tags.is_some() || name.is_some()).then_some(Edit { tags, cut, name })
+    }
+
+    /// Le nom voulu : celui tapé, sinon « Artiste - Titre » pour un MP3.
+    fn wanted_name(&self) -> Option<String> {
+        match &self.name {
+            Some(n) if !n.trim().is_empty() => Some(sanitize_file_name(n)),
+            Some(_) => None,
+            None => self.meta.as_ref().map(|m| m.tags.file_stem()),
+        }
+    }
+
+    /// Le nom du fichier, modifiable.
+    pub fn name_ui(&mut self, ui: &mut egui::Ui, job: &Job) {
+        let Some(file) = &job.file else { return };
+        let ext = file.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut text = match &self.name {
+            Some(n) => n.clone(),
+            None => self.wanted_name().unwrap_or_else(|| stem_of(file)),
+        };
+        ui.horizontal(|ui| {
+            ui.label(tr!("File name", "Nom du fichier"));
+            let width = (ui.available_width() - 70.0).max(80.0);
+            if ui.add(egui::TextEdit::singleline(&mut text).desired_width(width)).changed() {
+                self.name = Some(text);
+            }
+            ui.weak(format!(".{ext}"));
+            if self.name.is_some()
+                && self.meta.is_some()
+                && ui
+                    .small_button("↺")
+                    .on_hover_text(tr!("Name from artist and title", "Nom d'après l'artiste et le titre"))
+                    .clicked()
+            {
+                self.name = None;
+            }
+        });
     }
 
     /// Lecture / pause (bouton ou barre d'espace).

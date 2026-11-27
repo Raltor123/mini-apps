@@ -742,9 +742,10 @@ impl App {
             job_status(ui, job);
             action = job_buttons(ui, job);
         });
-        if let Some(file) = &job.file {
-            ui.weak(file.display().to_string());
+        if let Some(dir) = job.file.as_deref().and_then(std::path::Path::parent) {
+            ui.weak(dir.display().to_string());
         }
+        editor.name_ui(ui, job);
         if job.needs_review() {
             ui.colored_label(
                 Color32::from_rgb(220, 150, 40),

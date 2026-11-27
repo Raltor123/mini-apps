@@ -103,6 +103,8 @@ pub struct Edit {
     pub tags: Option<Tags>,
     /// Passage à garder (`None` : tout le fichier).
     pub cut: Option<(f64, f64)>,
+    /// Nouveau nom du fichier, sans extension.
+    pub name: Option<String>,
 }
 
 struct Edited {
@@ -372,7 +374,9 @@ fn apply_edit(
     let is_mp3 = file.extension().is_some_and(|e| e == "mp3");
     if is_mp3 && let Some(tags) = &edit.tags {
         write_tags(&file, tags)?;
-        file = tags::rename_to(&file, &tags.file_stem())?;
+    }
+    if let Some(name) = &edit.name {
+        file = tags::rename_to(&file, &sanitize_file_name(name))?;
     }
     Ok(Edited { file, tags: edit.tags, cut: edit.cut, original })
 }
@@ -559,7 +563,8 @@ mod tests {
         // Couper et changer le titre : fichier coupé, renommé, étiqueté.
         let ctx = egui::Context::default();
         let other = Tags { title: "Autre titre".into(), ..tags.clone() };
-        let edit = Edit { tags: Some(other), cut: Some((20.0, 32.0)) };
+        let name = Some(other.file_stem());
+        let edit = Edit { tags: Some(other), cut: Some((20.0, 32.0)), name };
         jobs.apply(id, edit, ffmpeg.clone(), cache.clone(), true, &ctx);
         wait(&mut jobs, &engine, &settings, |j| !j.editing);
         let job = &jobs.list[0];
@@ -572,10 +577,24 @@ mod tests {
         assert_eq!(Tags::read_mp3(&renamed).unwrap().title, "Autre titre");
 
         // Autre coupe, depuis le fichier entier ; puis plus de coupe.
-        jobs.apply(id, Edit { tags: None, cut: Some((0.0, 5.0)) }, ffmpeg.clone(), cache.clone(), true, &ctx);
+        jobs.apply(
+            id,
+            Edit { tags: None, cut: Some((0.0, 5.0)), name: None },
+            ffmpeg.clone(),
+            cache.clone(),
+            true,
+            &ctx,
+        );
         wait(&mut jobs, &engine, &settings, |j| !j.editing);
         assert!((ffmpeg.duration(&renamed).unwrap() - 5.0).abs() < 0.2);
-        jobs.apply(id, Edit { tags: Some(tags), cut: None }, ffmpeg.clone(), cache.clone(), true, &ctx);
+        jobs.apply(
+            id,
+            Edit { name: Some(tags.file_stem()), tags: Some(tags), cut: None },
+            ffmpeg.clone(),
+            cache.clone(),
+            true,
+            &ctx,
+        );
         wait(&mut jobs, &engine, &settings, |j| !j.editing);
         let back = jobs.list[0].file.clone().unwrap();
         assert!((ffmpeg.duration(&back).unwrap() - full).abs() < 0.5);

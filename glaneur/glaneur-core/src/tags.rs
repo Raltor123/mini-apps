@@ -228,13 +228,24 @@ pub fn unique_stem(dir: &Path, stem: &str, ext: &str) -> String {
     (2..).map(|i| format!("{stem} ({i})")).find(|s| !taken(s)).unwrap()
 }
 
+/// `current` est `wanted`, ou `wanted (2)`, `wanted (3)`… (le nom voulu,
+/// rendu unique).
+pub fn same_name(current: &str, wanted: &str) -> bool {
+    current == wanted
+        || current
+            .strip_prefix(wanted)
+            .and_then(|rest| rest.strip_prefix(" ("))
+            .and_then(|rest| rest.strip_suffix(')'))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Renomme `path` en `stem.ext` dans le même dossier (sans écraser) ; rend
 /// le nouveau chemin.
 pub fn rename_to(path: &Path, stem: &str) -> Result<PathBuf, String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let current = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    if current == stem {
+    if same_name(&current, stem) {
         return Ok(path.to_path_buf());
     }
     let stem = unique_stem(dir, stem, &ext);
@@ -286,6 +297,8 @@ mod tests {
         let renamed = rename_to(&path, &tags.file_stem()).unwrap();
         assert_eq!(renamed, dir.join("Stromae - Alors on danse.mp3"));
         assert_eq!(unique_stem(&dir, "Stromae - Alors on danse", "mp3"), "Stromae - Alors on danse (2)");
+        assert!(same_name("A (2)", "A") && same_name("A", "A"));
+        assert!(!same_name("A (b)", "A") && !same_name("AB", "A"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

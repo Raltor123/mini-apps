@@ -123,13 +123,16 @@ ligne des téléchargements le rouvre) :
   assez sûr (sinon le titre de la vidéo) ; on peut en prendre un autre,
   chercher autrement, ou s'en tenir à la vidéo, puis tout modifier à la main.
   Une musique reconnue est signalée (« ♫ Reconnue : … »).
-- **Enregistrer les modifications** coupe le fichier et réécrit ses
-  étiquettes (le MP3 est renommé d'après elles). Un MP3 se coupe sans être
+- **Enregistrer** coupe le fichier, réécrit ses étiquettes et le renomme. Un MP3 se coupe sans être
   réencodé (aucune perte, à 26 ms près) ; une vidéo est réencodée en H.264
   pour une coupe exacte (plus lent ; un réglage permet de couper sans
   réencoder, sur l'image clé précédente). Le fichier entier est gardé de
   côté (dans `~/.cache/glaneur`) tant que le téléchargement est dans la
   liste : on peut recouper autrement, ou tout garder à nouveau.
+
+**Nom du fichier** : modifiable dans le panneau (enregistré avec le reste).
+Pour un MP3, il suit « Artiste - Titre » tant qu'on ne le change pas ; ↺
+l'y ramène.
 
 Le MP3 est nommé `Artiste - Titre.mp3` (sans écraser un fichier existant)
 et étiqueté en ID3v2.3 avec la pochette (1000 × 1000 de Deezer, sinon la
