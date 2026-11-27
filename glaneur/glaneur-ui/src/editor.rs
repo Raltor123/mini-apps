@@ -12,7 +12,7 @@ use glaneur_core::tags::{same_name, sanitize_file_name};
 use crate::crop::{Crop, CropAction};
 use crate::jobs::{Edit, Job, State};
 use crate::meta::MetaEditor;
-use crate::platform::{Platform, Playback};
+use crate::platform::{Fades, Platform, Playback};
 use crate::{text, tr};
 
 /// Points de la forme d'onde (assez pour une barre large).
@@ -51,14 +51,14 @@ impl Player {
     }
 
     /// Joue `file` de `from` à `until`.
-    /// `filter` : filtre audio de ffmpeg (fondus), en temps du fichier.
-    pub fn play(&mut self, platform: &dyn Platform, file: &Path, from: f64, until: f64, filter: Option<String>) {
+    /// `fades` : fondus à faire entendre.
+    pub fn play(&mut self, platform: &dyn Platform, file: &Path, from: f64, until: f64, fades: Option<Fades>) {
         self.stop();
         self.pos = from;
         if until - from < 0.2 {
             return;
         }
-        self.playback = platform.play(file, from, until - from, !is_audio(file), filter.as_deref());
+        self.playback = platform.play(file, from, until - from, !is_audio(file), fades);
         self.from = from;
         self.until = until;
         self.started = Some(Instant::now());
@@ -220,7 +220,13 @@ impl Editor {
         // Les fondus s'entendent si l'on part dans le passage gardé.
         let filter = |from: f64| {
             let inside = from >= crop.start - 0.05 && from < crop.end;
-            inside.then(|| crop.render(false).fade_filter(0.0, crop.duration)).flatten()
+            let any = crop.fade_in >= 0.05 || crop.fade_out >= 0.05;
+            (inside && any).then_some(Fades {
+                start: crop.start,
+                end: crop.end,
+                fade_in: crop.fade_in,
+                fade_out: crop.fade_out,
+            })
         };
         match action {
             CropAction::TogglePlay if playing => self.player.stop(),

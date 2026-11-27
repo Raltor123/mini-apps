@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 use eframe::egui;
 use glaneur_core::ytdlp::{Engine, which};
 use glaneur_ui::i18n::{self, Lang};
-use glaneur_ui::{App, Platform, Playback, tr};
+use glaneur_ui::{App, Fades, Platform, Playback, tr};
 
 fn home() -> PathBuf {
     env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
@@ -119,11 +119,11 @@ impl Platform for Desktop {
             .spawn();
     }
 
-    fn play(&self, file: &Path, start: f64, secs: f64, video: bool, filter: Option<&str>) -> Option<Box<dyn Playback>> {
+    fn play(&self, file: &Path, start: f64, secs: f64, video: bool, fades: Option<Fades>) -> Option<Box<dyn Playback>> {
         let mut cmd = Command::new("ffplay");
         cmd.args(["-autoexit", "-loglevel", "quiet", "-ss", &format!("{start:.2}"), "-t", &format!("{secs:.2}")]);
-        if let Some(f) = filter {
-            cmd.args(["-af", f]);
+        if let Some(f) = fades.and_then(|f| f.ffmpeg_filter()) {
+            cmd.arg("-af").arg(f);
         }
         if video {
             cmd.args(["-window_title", "Glaneur", "-x", "640"]);
@@ -170,7 +170,7 @@ impl DesktopApp {
 }
 
 impl eframe::App for DesktopApp {
-    fn on_exit(&mut self) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.app.shutdown();
     }
 

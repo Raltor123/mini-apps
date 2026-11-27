@@ -41,6 +41,9 @@ pub struct Engine {
     /// du fichier final. Sur Android, le dossier Musique n'accepte que des
     /// fichiers de son.
     pub temp_dir: Option<PathBuf>,
+    /// yt-dlp peut se mettre à jour lui-même (`-U`) : il est à nous, pas à
+    /// la distribution.
+    pub updatable: bool,
 }
 
 /// Cherche `name` dans le `PATH`.
@@ -83,6 +86,7 @@ impl Engine {
             js_runtimes,
             remote_components: false,
             temp_dir: None,
+            updatable: false,
         })
     }
 
@@ -122,6 +126,16 @@ impl Engine {
     pub fn version(&self) -> Result<String, String> {
         let output = self.command().arg("--version").output().map_err(|e| spawn_error(&self.program, e))?;
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    /// Met yt-dlp à jour (dernière version publiée) ; rend sa dernière ligne.
+    pub fn update(&self) -> Result<String, String> {
+        let output = self.command().arg("-U").output().map_err(|e| spawn_error(&self.program, e))?;
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        if !output.status.success() {
+            return Err(error_from(&format!("{text}\n{}", String::from_utf8_lossy(&output.stderr))));
+        }
+        Ok(text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string())
     }
 
     /// Les `count` premiers résultats de la recherche YouTube.
@@ -220,6 +234,28 @@ impl Engine {
         }
         file.filter(|f| f.exists()).ok_or_else(|| error_from(&stderr))
     }
+}
+
+/// Âge en jours d'une version de yt-dlp (`2025.11.12`, `2026.10.21.1`), à
+/// la date `today` (jours depuis 1970).
+pub fn version_age(version: &str, today: i64) -> Option<i64> {
+    let mut parts = version.trim().split('.').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Jours depuis 1970 (calendrier grégorien).
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(today - (era * 146097 + doe - 719468))
+}
+
+/// Jours depuis 1970, aujourd'hui.
+pub fn today() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64 / 86400)
 }
 
 /// Message d'erreur d'un téléchargement annulé.
@@ -372,6 +408,15 @@ mod tests {
         assert_eq!(parse_progress("GLANEUR_PROGRESS 50 NA 100 NA NA"), Some((Some(0.5), None, None)));
         assert_eq!(parse_progress("GLANEUR_PROGRESS 50 NA NA NA NA"), Some((None, None, None)));
         assert_eq!(parse_progress("[download] 5%"), None);
+    }
+
+    #[test]
+    fn ages() {
+        // 2026-11-27 = jour 20784 depuis 1970.
+        assert_eq!(version_age("2026.11.27", 20784), Some(0));
+        assert_eq!(version_age("2025.11.12", 20784), Some(380));
+        assert_eq!(version_age("2026.10.21.1", 20784), Some(37));
+        assert_eq!(version_age("abc", 20784), None);
     }
 
     #[test]

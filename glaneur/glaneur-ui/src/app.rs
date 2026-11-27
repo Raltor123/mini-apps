@@ -23,6 +23,9 @@ use crate::settings::{self, Settings};
 use crate::text;
 use crate::{tr, trf};
 
+/// Au-delà (jours), yt-dlp est signalé comme ancien.
+const OLD_YT_DLP_DAYS: i64 = 60;
+
 /// Résultats demandés à chaque recherche (et en plus, à chaque « Plus »).
 const PAGE: usize = 20;
 /// En dessous, une colonne et des onglets (téléphone).
@@ -81,6 +84,9 @@ pub struct App {
     engine: Result<Engine, String>,
     ffmpeg: Ffmpeg,
     yt_dlp_version: Option<Receiver<String>>,
+    /// Mise à jour de yt-dlp en cours, et son dernier message.
+    updating: Option<Receiver<Result<String, String>>>,
+    update_message: Option<String>,
     version: String,
     query: String,
     loading: Option<Receiver<Result<Loaded, String>>>,
@@ -97,6 +103,10 @@ pub struct App {
     show_settings: bool,
     /// Faire défiler la liste des téléchargements jusqu'à celui ouvert.
     scroll_to_job: bool,
+    /// Dernier fichier signalé à la plateforme, par téléchargement.
+    notified: HashMap<u64, std::path::PathBuf>,
+    /// Téléchargements en cours de modification.
+    editing: HashSet<u64>,
     /// L'écran est gardé allumé (téléchargements en cours).
     screen_kept_on: bool,
     /// Télécharger le MP3 du lien dès qu'il est lu (`glaneur --mp3 <lien>`).
@@ -107,6 +117,7 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, platform: Box<dyn Platform>) -> App {
         egui_extras::install_image_loaders(ctx);
+        add_fonts(ctx, platform.extra_fonts());
         let defaults = Settings {
             music_dir: platform.default_music_dir(),
             video_dir: platform.default_video_dir(),
@@ -122,6 +133,8 @@ impl App {
             platform,
             settings,
             yt_dlp_version: None,
+            updating: None,
+            update_message: None,
             version: String::new(),
             query: String::new(),
             loading: None,
@@ -137,19 +150,72 @@ impl App {
             show_settings: false,
             mp3_when_loaded: false,
             screen_kept_on: false,
+            notified: HashMap::new(),
+            editing: HashSet::new(),
             scroll_to_job: false,
             ctx: ctx.clone(),
         };
         app.apply_engine_settings();
-        if let Ok(engine) = &app.engine {
-            let (tx, rx) = channel();
-            let engine = engine.clone();
-            std::thread::spawn(move || {
-                let _ = tx.send(engine.version().unwrap_or_default());
-            });
-            app.yt_dlp_version = Some(rx);
-        }
+        app.ask_version();
         app
+    }
+
+    fn ask_version(&mut self) {
+        let Some(engine) = self.engine().cloned() else { return };
+        let (tx, rx) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(engine.version().unwrap_or_default());
+            ctx.request_repaint();
+        });
+        self.yt_dlp_version = Some(rx);
+    }
+
+    /// Met yt-dlp à jour (s'il est à nous).
+    fn update_engine(&mut self) {
+        let Some(engine) = self.engine().cloned().filter(|e| e.updatable) else { return };
+        let (tx, rx) = channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(engine.update());
+            ctx.request_repaint();
+        });
+        self.updating = Some(rx);
+        self.update_message = None;
+    }
+
+    /// yt-dlp à jour, ou de quand il date ; bouton de mise à jour.
+    fn update_ui(&mut self, ui: &mut egui::Ui, banner: bool) {
+        let Some(engine) = self.engine() else { return };
+        if !engine.updatable {
+            return;
+        }
+        let age = glaneur_core::ytdlp::version_age(&self.version, glaneur_core::ytdlp::today());
+        let old = age.is_some_and(|a| a > OLD_YT_DLP_DAYS);
+        if banner && !old && self.updating.is_none() && self.update_message.is_none() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if let Some(a) = age.filter(|_| old) {
+                ui.colored_label(
+                    Color32::from_rgb(220, 150, 40),
+                    trf!(
+                        "yt-dlp is {} days old: YouTube may refuse it.",
+                        "yt-dlp date de {} jours : YouTube risque de le refuser.",
+                        a
+                    ),
+                );
+            }
+            if self.updating.is_some() {
+                ui.spinner();
+                ui.weak(tr!("Updating yt-dlp…", "Mise à jour de yt-dlp…"));
+            } else if ui.button(tr!("Update yt-dlp", "Mettre à jour yt-dlp")).clicked() {
+                self.update_engine();
+            }
+            if let Some(m) = &self.update_message {
+                ui.weak(m);
+            }
+        });
     }
 
     /// À la fermeture de l'application.
@@ -246,6 +312,16 @@ impl App {
             self.version = v;
             self.yt_dlp_version = None;
         }
+        if let Some(rx) = &self.updating
+            && let Ok(result) = rx.try_recv()
+        {
+            self.updating = None;
+            self.update_message = Some(match result {
+                Ok(line) => line,
+                Err(e) => e,
+            });
+            self.ask_version();
+        }
         if let Some(rx) = &self.loading
             && let Ok(result) = rx.try_recv()
         {
@@ -309,6 +385,19 @@ impl App {
         }
         let engine = self.engine.as_ref().ok();
         self.jobs.poll(engine, &self.settings, &self.ctx);
+        // Fichiers prêts ou modifiés : on le dit à la plateforme.
+        for job in &self.jobs.list {
+            let Some(file) = job.file.as_ref().filter(|_| job.state == State::Done) else { continue };
+            if job.editing {
+                self.editing.insert(job.id);
+                continue;
+            }
+            let edited = self.editing.remove(&job.id);
+            if edited || self.notified.get(&job.id) != Some(file) {
+                self.platform.file_changed(file);
+                self.notified.insert(job.id, file.clone());
+            }
+        }
         if self.jobs.busy() > 0 {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
@@ -603,6 +692,7 @@ impl App {
                 }
             }
         }
+        self.update_ui(ui, true);
         self.batch_bar(ui, &videos);
         ui.separator();
 
@@ -1091,6 +1181,7 @@ impl App {
                         ui.colored_label(ui.visuals().error_fg_color, e);
                     }
                 }
+                self.update_ui(ui, false);
             },
         );
         if self.settings != before {
@@ -1204,6 +1295,21 @@ fn video_header(ui: &mut egui::Ui, video: &Video, max_width: f32, platform: &dyn
     });
 }
 
+/// Ajoute des polices de secours, après celles d'egui.
+fn add_fonts(ctx: &egui::Context, fonts: Vec<(String, Vec<u8>)>) {
+    if fonts.is_empty() {
+        return;
+    }
+    let mut defs = egui::FontDefinitions::default();
+    for (name, bytes) in fonts {
+        defs.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            defs.families.entry(family).or_default().push(name.clone());
+        }
+    }
+    ctx.set_fonts(defs);
+}
+
 /// Efface les fichiers entiers mis de côté lors d'une session passée.
 fn clean_originals(dir: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -1284,7 +1390,10 @@ enum RowAction {
 
 fn video_row(ui: &mut egui::Ui, video: &Video, selected: bool, checked: &mut bool) -> RowAction {
     let mut action = RowAction::None;
-    let height = THUMB.y + 8.0;
+    // Écran étroit (téléphone) : miniature plus petite, boutons sous le titre.
+    let compact = ui.available_width() < 560.0;
+    let thumb = if compact { vec2(128.0, 72.0) } else { THUMB };
+    let height = thumb.y + 8.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), egui::Sense::click());
     let visuals = ui.style().interact_selectable(&resp, selected);
     if selected || resp.hovered() {
@@ -1294,7 +1403,7 @@ fn video_row(ui: &mut egui::Ui, video: &Video, selected: bool, checked: &mut boo
         ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(4.0)).layout(Layout::left_to_right(Align::Center)));
     child.checkbox(checked, "");
     if let Some(url) = &video.thumbnail {
-        let image = child.add(egui::Image::new(url.as_str()).fit_to_exact_size(THUMB).corner_radius(4.0));
+        let image = child.add(egui::Image::new(url.as_str()).fit_to_exact_size(thumb).corner_radius(4.0));
         // La durée sur la miniature, comme sur YouTube.
         let text = if video.live { Some("LIVE".to_string()) } else { video.duration.map(time::format) };
         if let Some(text) = text {
@@ -1307,38 +1416,48 @@ fn video_row(ui: &mut egui::Ui, video: &Video, selected: bool, checked: &mut boo
         }
     }
     child.add_space(6.0);
-    let buttons = 120.0;
-    child.allocate_ui(vec2((child.available_width() - buttons).max(60.0), THUMB.y), |ui| {
+    let mut buttons = |ui: &mut egui::Ui| {
+        let video_hint = tr!("Choose the quality and download", "Choisir la qualité et télécharger");
+        let mp3_hint =
+            tr!("Download the sound now, with metadata", "Télécharger le son tout de suite, avec ses métadonnées");
+        if ui.button("MP3").on_hover_text(mp3_hint).clicked() {
+            action = RowAction::Mp3;
+        }
+        if ui.button(tr!("Video", "Vidéo")).on_hover_text(video_hint).clicked() {
+            action = RowAction::Video;
+        }
+    };
+    let text_width = if compact { child.available_width() } else { (child.available_width() - 120.0).max(60.0) };
+    child.allocate_ui(vec2(text_width, thumb.y), |ui| {
         ui.vertical(|ui| {
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(&video.title).strong()).wrap_mode(egui::TextWrapMode::Truncate));
-            if let Some(c) = &video.channel {
-                ui.add(egui::Label::new(c).truncate());
-            }
-            if let Some(v) = video.views {
-                ui.weak(views_text(v));
+            if compact {
+                // Le titre sur deux lignes au plus, puis la chaîne et les boutons.
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let title = egui::Label::new(RichText::new(&video.title).strong()).wrap_mode(egui::TextWrapMode::Wrap);
+                ui.allocate_ui(vec2(ui.available_width(), 34.0), |ui| ui.add(title));
+                let mut meta = video.channel.clone().unwrap_or_default();
+                if let Some(v) = video.views {
+                    meta = if meta.is_empty() { views_text(v) } else { format!("{meta} · {}", views_text(v)) };
+                }
+                ui.add(egui::Label::new(RichText::new(meta).weak().small()).truncate());
+                ui.horizontal(|ui| buttons(ui));
+            } else {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(&video.title).strong()).truncate());
+                if let Some(c) = &video.channel {
+                    ui.add(egui::Label::new(c).truncate());
+                }
+                if let Some(v) = video.views {
+                    ui.weak(views_text(v));
+                }
             }
         });
     });
-    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if ui
-            .button(tr!("Video", "Vidéo"))
-            .on_hover_text(tr!("Choose the quality and download", "Choisir la qualité et télécharger"))
-            .clicked()
-        {
-            action = RowAction::Video;
-        }
-        if ui
-            .button("MP3")
-            .on_hover_text(tr!(
-                "Download the sound now, with metadata",
-                "Télécharger le son tout de suite, avec ses métadonnées"
-            ))
-            .clicked()
-        {
-            action = RowAction::Mp3;
-        }
-    });
+    if !compact {
+        child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.horizontal(|ui| buttons(ui));
+        });
+    }
     if resp.clicked() && matches!(action, RowAction::None) {
         action = RowAction::Open;
     }

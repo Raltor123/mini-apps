@@ -43,11 +43,6 @@ impl Crop {
         (!whole && self.end > self.start).then_some((self.start, self.end))
     }
 
-    /// Coupe et fondus, comme ffmpeg les applique.
-    pub fn render(&self, exact: bool) -> glaneur_core::cut::Render {
-        glaneur_core::cut::Render { range: self.range(), fade_in: self.fade_in, fade_out: self.fade_out, exact }
-    }
-
     /// Volume à l'instant `t` avec les fondus (linéaires, comme `afade`) ;
     /// 1 hors du passage gardé.
     pub fn gain(&self, t: f64) -> f32 {
@@ -96,15 +91,13 @@ impl Crop {
 
         ui.horizontal(|ui| {
             // Au début : du passage gardé (du fichier s'il n'est pas coupé).
-            let rewind = egui::Button::new(egui::RichText::new("⏮").size(18.0)).min_size(vec2(40.0, 30.0));
             let hint = tr!("Back to the start (Home)", "Revenir au début (Origine)");
-            if ui.add(rewind).on_hover_text(hint).clicked() {
+            if icon_button(ui, Icon::Rewind).on_hover_text(hint).clicked() {
                 action = Some(CropAction::Seek(self.start));
             }
-            let icon = if playing { "⏸" } else { "▶" };
+            let icon = if playing { Icon::Pause } else { Icon::Play };
             let hint = if playing { tr!("Pause", "Pause") } else { tr!("Play", "Lecture") };
-            let button = egui::Button::new(egui::RichText::new(icon).size(18.0)).min_size(vec2(40.0, 30.0));
-            if ui.add(button).on_hover_text(hint).clicked() {
+            if icon_button(ui, icon).on_hover_text(hint).clicked() {
                 action = Some(CropAction::TogglePlay);
             }
             ui.monospace(format!("{} / {}", time::format(playhead), time::format(self.duration)));
@@ -206,11 +199,14 @@ impl Crop {
         // Glisser une poignée ne fait que la déplacer ; ailleurs, on glisse la
         // tête de lecture. Un clic place la tête de lecture.
         let mut action = None;
+        // Là où le doigt (ou la souris) s'est posé, pas là où le glissé est
+        // reconnu, quelques points plus loin.
         if resp.drag_started()
-            && let Some(p) = resp.interact_pointer_pos()
+            && let Some(p) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
+            let grab = if ui.input(|i| i.has_touch_screen()) { 24.0 } else { 10.0 };
             let (d0, d1) = ((p.x - to_x(self.start)).abs(), (p.x - to_x(self.end)).abs());
-            self.dragging = Some(if d0.min(d1) > 10.0 {
+            self.dragging = Some(if d0.min(d1) > grab {
                 2
             } else if d0 <= d1 {
                 0
@@ -315,6 +311,37 @@ impl Crop {
         }
         action
     }
+}
+
+#[derive(Clone, Copy)]
+enum Icon {
+    Rewind,
+    Play,
+    Pause,
+}
+
+/// Bouton du lecteur, icône dessinée (toutes les polices n'ont pas ⏮ ⏸).
+fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
+    let resp = ui.add(egui::Button::new("").min_size(vec2(40.0, 30.0)));
+    let c = resp.rect.center();
+    let color = ui.style().interact(&resp).fg_stroke.color;
+    let painter = ui.painter();
+    let triangle = |points: Vec<egui::Pos2>| Shape::convex_polygon(points, color, Stroke::NONE);
+    match icon {
+        Icon::Play => {
+            painter.add(triangle(vec![c + vec2(-5.0, -7.0), c + vec2(8.0, 0.0), c + vec2(-5.0, 7.0)]));
+        }
+        Icon::Pause => {
+            for x in [-5.0, 2.0] {
+                painter.rect_filled(Rect::from_min_size(c + vec2(x, -7.0), vec2(4.0, 14.0)), 1.0, color);
+            }
+        }
+        Icon::Rewind => {
+            painter.rect_filled(Rect::from_min_size(c + vec2(-8.0, -7.0), vec2(3.0, 14.0)), 0.5, color);
+            painter.add(triangle(vec![c + vec2(-4.0, 0.0), c + vec2(7.0, -7.0), c + vec2(7.0, 7.0)]));
+        }
+    }
+    resp
 }
 
 /// Mémoire (de la session) du choix « plus revus » devant.

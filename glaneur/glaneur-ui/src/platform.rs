@@ -4,6 +4,30 @@ use std::path::{Path, PathBuf};
 
 use glaneur_core::ytdlp::Engine;
 
+/// Fondus à faire entendre pendant une lecture, en temps du fichier.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fades {
+    /// Début et fin du passage gardé.
+    pub start: f64,
+    pub end: f64,
+    /// Durées des fondus (0 : aucun).
+    pub fade_in: f64,
+    pub fade_out: f64,
+}
+
+impl Fades {
+    /// En filtre ffmpeg (`afade`), pour ffplay.
+    pub fn ffmpeg_filter(&self) -> Option<String> {
+        let render = glaneur_core::cut::Render {
+            range: Some((self.start, self.end)),
+            fade_in: self.fade_in,
+            fade_out: self.fade_out,
+            exact: false,
+        };
+        render.fade_filter(0.0, self.end)
+    }
+}
+
 /// Une lecture en cours (pour choisir où couper).
 pub trait Playback {
     fn is_playing(&mut self) -> bool;
@@ -31,15 +55,14 @@ pub trait Platform {
     /// Ouvre un fichier, un dossier ou un lien avec l'application par défaut.
     fn open(&self, _target: &str) {}
     /// Joue `secs` secondes d'un fichier téléchargé à partir de `start`
-    /// (`video` : avec l'image ; `filter` : filtre audio de ffmpeg, les
-    /// fondus, en temps du fichier).
+    /// (`video` : avec l'image si possible ; `fades` : fondus à entendre).
     fn play(
         &self,
         _file: &Path,
         _start: f64,
         _secs: f64,
         _video: bool,
-        _filter: Option<&str>,
+        _fades: Option<Fades>,
     ) -> Option<Box<dyn Playback>> {
         None
     }
@@ -55,6 +78,14 @@ pub trait Platform {
     fn leave(&self) {}
     /// Garder l'écran allumé (téléchargements en cours) ou non.
     fn keep_screen_on(&self, _on: bool) {}
+    /// Un fichier téléchargé est prêt ou a changé (coupé, étiqueté) : pour
+    /// que les applis de musique le voient.
+    fn file_changed(&self, _path: &Path) {}
+    /// Polices de secours (symboles absents des polices d'egui) : nom et
+    /// contenu d'un fichier TTF/OTF.
+    fn extra_fonts(&self) -> Vec<(String, Vec<u8>)> {
+        vec![]
+    }
     /// Texte partagé avec l'appli depuis une autre (lien YouTube…).
     fn shared_text(&self) -> Option<String> {
         None

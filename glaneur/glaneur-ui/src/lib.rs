@@ -16,5 +16,5 @@ mod settings;
 pub mod text;
 
 pub use app::App;
-pub use platform::{Platform, Playback};
+pub use platform::{Fades, Platform, Playback};
 pub use settings::Settings;

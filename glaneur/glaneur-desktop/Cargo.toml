@@ -7,7 +7,7 @@ description = "Glaneur : chercher et télécharger des vidéos YouTube, ou leur 
 [dependencies]
 glaneur-core.workspace = true
 glaneur-ui.workspace = true
-eframe = { workspace = true, features = ["default"] }
+eframe = { workspace = true, features = ["default", "glow"] }
 rfd = "0.18.0"
 # Captures d'écran (GLANEUR_SCREENSHOT).
 image = { version = "0.25", default-features = false, features = ["png"] }
