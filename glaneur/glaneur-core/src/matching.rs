@@ -262,6 +262,7 @@ pub fn score(target: &Target, track: &Track) -> f32 {
     let full = normalize(&format!("{} {}", target.title, target.channel.as_deref().unwrap_or("")));
     let clean = normalize(&clean_title(&target.title));
     let g_title = normalize(&g.title);
+    let g_bare = normalize(&strip_brackets(&g.title));
     let short = normalize(if track.title_short.is_empty() { &track.title } else { &track.title_short });
     let long = normalize(&track.title);
     let artist = normalize(&track.artist.name);
@@ -271,7 +272,7 @@ pub fn score(target: &Target, track: &Track) -> f32 {
         // en couvre une grande partie.
         0.85 + 0.15 * dice(&g_title, &short).max(dice(&clean, &short))
     } else {
-        dice(&g_title, &short).max(dice(&g_title, &long))
+        dice(&g_title, &short).max(dice(&g_title, &long)).max(dice(&g_bare, &short))
     };
     let artist_score = if contains_words(&full, &artist) {
         1.0
@@ -306,14 +307,37 @@ pub fn score(target: &Target, track: &Track) -> f32 {
     score.clamp(0.0, 1.0)
 }
 
+/// Le texte sans ce qui est entre parenthèses ou crochets.
+fn strip_brackets(s: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0usize;
+    for c in s.chars() {
+        match c {
+            '(' | '[' | '【' => depth += 1,
+            ')' | ']' | '】' => depth = depth.saturating_sub(1),
+            c if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Recherches à faire chez Deezer, de la plus précise à la plus large.
 pub fn queries(target: &Target) -> Vec<String> {
     let g = guess(&target.title, target.channel.as_deref());
     let mut out = Vec::new();
     let quote = |s: &str| s.replace('"', " ");
+    // « Formidable (ceci n'est pas une leçon) » : Deezer connaît « Formidable ».
+    let bare = strip_brackets(&g.title);
     if let Some(artist) = &g.artist {
         out.push(format!("artist:\"{}\" track:\"{}\"", quote(artist), quote(&g.title)));
+        if !bare.is_empty() && bare != g.title {
+            out.push(format!("artist:\"{}\" track:\"{}\"", quote(artist), quote(&bare)));
+        }
         out.push(format!("{} {}", artist, g.title));
+        if !bare.is_empty() && bare != g.title {
+            out.push(format!("{artist} {bare}"));
+        }
     }
     out.push(g.title.clone());
     let clean = clean_title(&target.title);
@@ -351,7 +375,7 @@ pub fn find(target: &Target) -> Result<Vec<Candidate>, String> {
             Err(e) => error = Some(e),
         }
         // La recherche précise a suffi : inutile d'élargir.
-        if i == 0 && rank(target, tracks.clone()).first().is_some_and(|c| c.score >= 0.9) {
+        if i <= 1 && rank(target, tracks.clone()).first().is_some_and(|c| c.score >= 0.9) {
             break;
         }
     }
@@ -428,6 +452,25 @@ mod tests {
         assert_eq!(order[0], 2, "{ranked:#?}");
         assert!(ranked[0].score >= CONFIDENT, "{ranked:#?}");
         assert_eq!(order[1], 3, "le live après l'original : {ranked:#?}");
+    }
+
+    #[test]
+    fn brackets_in_the_song_title() {
+        let target = Target {
+            title: "Stromae - Formidable (ceci n'est pas une leçon)".into(),
+            channel: Some("Stromae".into()),
+            durations: vec![294.0],
+        };
+        assert_eq!(queries(&target)[1], "artist:\"Stromae\" track:\"Formidable\"");
+        let ranked = rank(
+            &target,
+            vec![
+                track(1, "Formidable", "Formidable", "Stromae", 214, 800000),
+                track(2, "Formidable (ceci n'est pas une chanson triste)", "Formidable", "Souldia", 210, 1000),
+            ],
+        );
+        assert_eq!(ranked[0].track.id, 1);
+        assert!(ranked[0].score >= CONFIDENT, "{ranked:#?}");
     }
 
     #[test]

@@ -27,12 +27,27 @@ pub fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     resp.body_mut().with_config().limit(20 << 20).read_to_vec().map_err(|e| format!("{url}: {e}"))
 }
 
-fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, String> {
-    let mut req = agent().get(url);
-    for (k, v) in query {
-        req = req.query(*k, *v);
+/// Encode une valeur de requête, les espaces en `%20` : Deezer comprend
+/// mal les `+` (la recherche `artist:"…" track:"…"` ne rend alors rien).
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
     }
-    let mut resp = req.call().map_err(|e| format!("Deezer : {e}"))?;
+    out
+}
+
+fn get_json(url: &str, query: &[(&str, &str)]) -> Result<Value, String> {
+    let mut url = url.to_string();
+    for (i, (k, v)) in query.iter().enumerate() {
+        url.push(if i == 0 { '?' } else { '&' });
+        url.push_str(&format!("{}={}", encode(k), encode(v)));
+    }
+    let mut resp = agent().get(&url).call().map_err(|e| format!("Deezer : {e}"))?;
     let text = resp.body_mut().read_to_string().map_err(|e| format!("Deezer : {e}"))?;
     let json: Value = serde_json::from_str(&text).map_err(|e| format!("Deezer : {e}"))?;
     if let Some(err) = json.get("error") {
@@ -137,6 +152,11 @@ pub fn details(track: &Track) -> Result<TrackDetails, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_queries() {
+        assert_eq!(encode(r#"artist:"Né" a+b"#), "artist%3A%22N%C3%A9%22%20a%2Bb");
+    }
 
     #[test]
     fn parses_search() {

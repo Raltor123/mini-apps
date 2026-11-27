@@ -5,6 +5,7 @@
 //! cargo run -p glaneur-core --example probe -- resolve <lien>
 //! cargo run -p glaneur-core --example probe -- meta <lien>
 //! cargo run -p glaneur-core --example probe -- mp3 <lien> <dossier> [début fin]
+//! cargo run -p glaneur-core --example probe -- deezer 'artist:"Stromae" track:"Formidable"'
 //! ```
 
 use std::sync::atomic::AtomicBool;
@@ -78,6 +79,11 @@ fn main() -> Result<(), String> {
             let cover = tags.cover_url.as_deref().and_then(|u| glaneur_core::deezer::fetch_bytes(u).ok());
             tags.write_mp3(&path, cover.as_deref())?;
             println!("{} {tags:#?}", path.display());
+        }
+        "deezer" => {
+            for t in glaneur_core::deezer::search(&arg(1)?, 10)? {
+                println!("{} — {} [{}] {}s", t.artist.name, t.title, t.album.title, t.duration);
+            }
         }
         other => return Err(format!("commande inconnue : {other}")),
     }

@@ -151,14 +151,13 @@ impl Engine {
     ) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&req.out_dir).map_err(|e| format!("{}: {e}", req.out_dir.display()))?;
         let mut cmd = self.command();
-        cmd.args(req.args());
+        // Avant les arguments de la requête, qui finissent par `-- lien`.
         if let Some(temp) = &self.temp_dir {
-            cmd.arg("-P").arg({
-                let mut a = OsString::from("temp:");
-                a.push(temp);
-                a
-            });
+            let mut arg = OsString::from("temp:");
+            arg.push(temp);
+            cmd.arg("-P").arg(arg);
         }
+        cmd.args(req.args());
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(|e| spawn_error(&self.program, e))?;
 
