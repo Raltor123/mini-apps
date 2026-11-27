@@ -15,7 +15,8 @@ use carto_ui::{Item, LayerStatus, MapLayer, PlanView, View, i18n, tr, trf};
 use eframe::egui;
 
 use crate::heading::{Heading, HeadingSource};
-use crate::native::{NativeResult, NativeUi, Outcome};
+use crate::import::{self, Import};
+use crate::native::{NativeResult, NativeUi, Outcome, opened_file};
 use crate::photos::{FULL_SIDE, PhotoCache, THUMB_SIDE};
 use crate::search_ui::{SearchAction, SearchState};
 
@@ -188,6 +189,9 @@ pub struct PhoneApp {
     search: SearchState,
     /// Réponses attendues de Java (saisie, photo).
     pending_native: usize,
+    /// Carte ouverte sur le téléphone, en cours de découpage.
+    import: Option<Import>,
+    ctx: egui::Context,
 }
 
 fn modified(path: &Path) -> Option<SystemTime> {
@@ -213,6 +217,7 @@ impl PhoneApp {
             log::warn!("{}: {e}", dir.display());
         }
         log::info!("plans: {}", dir.display());
+        import::remove_leftovers(&dir);
         let settings_file = lang_file.as_deref().and_then(Path::parent).map(|d| d.join("settings"));
         let settings = settings_file.as_deref().map(Settings::load).unwrap_or_default();
         PhoneApp {
@@ -242,6 +247,8 @@ impl PhoneApp {
             confirm_delete: false,
             search: SearchState::default(),
             pending_native: 0,
+            import: None,
+            ctx: cc.egui_ctx.clone(),
         }
     }
 
@@ -376,6 +383,10 @@ impl PhoneApp {
                 Ok(deg) => self.search.add_bearing(deg),
                 Err(_) => self.toast(tr!("Not a number.", "Ce n'est pas un nombre.")),
             },
+            "map" => match opened_file(&value) {
+                Ok((file, bytes, name)) => self.start_import(file, &name, bytes),
+                Err(e) => self.toast(&trf!("Failed: {e}", "Échec : {e}")),
+            },
             "note-text" | "photo" => {
                 let (Ok(id), Some(o)) = (arg.parse::<u32>(), self.opened.as_mut()) else { return };
                 let Some(note) = o.notes.get_mut(id) else { return };
@@ -389,6 +400,104 @@ impl PhoneApp {
                 }
             }
             _ => {}
+        }
+    }
+
+    // --- Carte ouverte sur le téléphone ------------------------------------
+
+    /// Demande à Android de choisir une image de carte.
+    fn ask_map(&mut self) {
+        if let Some(native) = &self.platform.native {
+            native.open_map("map");
+            self.pending_native += 1;
+        }
+    }
+
+    fn start_import(&mut self, file: fs::File, name: &str, bytes: u64) {
+        if self.import.is_some() {
+            self.toast(tr!("A map is already being prepared.", "Une carte est déjà en préparation."));
+            return;
+        }
+        let ctx = self.ctx.clone();
+        self.import = Some(Import::start(file, name, bytes, &self.dir, move || ctx.request_repaint()));
+        if let Some(native) = &self.platform.native {
+            native.keep_screen_on(true);
+        }
+        self.screen = Screen::Map;
+    }
+
+    /// Aperçu : ouvre une image du disque comme si elle avait été choisie.
+    #[doc(hidden)]
+    pub fn demo_import(&mut self, path: &Path) {
+        match fs::File::open(path) {
+            Ok(f) => {
+                let bytes = f.metadata().map_or(0, |m| m.len());
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.start_import(f, &name, bytes);
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", path.display())),
+        }
+    }
+
+    fn poll_import(&mut self) {
+        let Some(job) = &self.import else { return };
+        let Some(result) = job.poll() else {
+            self.ctx.request_repaint_after(Duration::from_millis(300));
+            return;
+        };
+        let cancelled = job.is_cancelled();
+        self.import = None;
+        if let Some(native) = &self.platform.native {
+            native.keep_screen_on(false);
+        }
+        match result {
+            Ok(path) => {
+                self.scan();
+                self.open(&path);
+                self.toast(tr!("Map ready", "Carte prête"));
+            }
+            Err(_) if cancelled => self.toast(tr!("Map preparation cancelled", "Préparation de la carte annulée")),
+            Err(e) => self.error = Some(trf!("Could not open the map: {e}", "Impossible d'ouvrir la carte : {e}")),
+        }
+    }
+
+    /// Bandeau de la carte en préparation : avancement, temps restant, annuler.
+    fn import_panel(&mut self, ui: &mut egui::Ui) {
+        let Some(job) = &self.import else { return };
+        ui.add_space(4.0);
+        let size = match job.bytes {
+            0 => String::new(),
+            b if b >= 1 << 30 => format!(" ({:.1} Go)", b as f64 / (1u64 << 30) as f64),
+            b => format!(" ({} Mo)", b >> 20),
+        };
+        ui.label(egui::RichText::new(trf!("Preparing “{}”{size}", "Préparation de « {} »{size}", job.name)).strong());
+        let p = job.progress();
+        let text = match job.remaining() {
+            Some(d) if d.as_secs() >= 90 => {
+                trf!(
+                    "{:.0} % — about {} min left",
+                    "{:.0} % — encore {} min environ",
+                    p * 100.0,
+                    d.as_secs().div_ceil(60)
+                )
+            }
+            Some(d) => {
+                trf!("{:.0} % — about {} s left", "{:.0} % — encore {} s environ", p * 100.0, d.as_secs().max(1))
+            }
+            None => format!("{:.0} %", p * 100.0),
+        };
+        let mut cancel = false;
+        ui.horizontal(|ui| {
+            let bar = egui::ProgressBar::new(p).text(text).desired_width(ui.available_width() - 90.0);
+            ui.add(bar);
+            cancel = ui.add_enabled(!job.is_cancelled(), egui::Button::new(tr!("Cancel", "Annuler"))).clicked();
+        });
+        ui.weak(tr!(
+            "Keep the app open: the map is cut into tiles once, then opens instantly.",
+            "Gardez l'appli ouverte : la carte est découpée une fois pour toutes, elle s'ouvrira ensuite tout de suite."
+        ));
+        if cancel {
+            job.cancel();
         }
     }
 
@@ -585,6 +694,7 @@ impl PhoneApp {
         ui.horizontal(|ui| {
             let current = self.opened.as_ref().map(|o| o.plan.name.clone());
             let mut choice = None;
+            let mut open_map = false;
             egui::ComboBox::from_id_salt("plan")
                 .selected_text(current.unwrap_or_else(|| tr!("No plan", "Aucun plan").to_owned()))
                 .width(ui.available_width() - 160.0)
@@ -598,9 +708,19 @@ impl PhoneApp {
                     if self.files.is_empty() {
                         ui.weak(tr!("No plan received yet.", "Aucun plan reçu pour l'instant."));
                     }
+                    if self.platform.native.is_some() && self.import.is_none() {
+                        ui.separator();
+                        if ui.selectable_label(false, tr!("Open a map image…", "Ouvrir une image de carte…")).clicked()
+                        {
+                            open_map = true;
+                        }
+                    }
                 });
             if let Some(path) = choice {
                 self.open(&path);
+            }
+            if open_map {
+                self.ask_map();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, Icon::Gear, false).clicked() {
@@ -909,6 +1029,17 @@ impl PhoneApp {
             ui.add_space(8.0);
             ui.weak(self.dir.display().to_string());
             ui.add_space(16.0);
+            if self.platform.native.is_some() && self.import.is_none() {
+                ui.label(tr!(
+                    "Or open a map image stored on the phone (PNG, even a huge one): an empty plan is created on it.",
+                    "Ou ouvrez une image de carte rangée sur le téléphone (PNG, même immense) : un plan vide est créé dessus."
+                ));
+                ui.add_space(8.0);
+                if ui.button(tr!("Open a map image…", "Ouvrir une image de carte…")).clicked() {
+                    self.ask_map();
+                }
+                ui.add_space(8.0);
+            }
             if ui.button(tr!("Show the sample plan", "Voir le plan d'exemple")).clicked() {
                 self.opened = Some(Opened::new(PathBuf::new(), SystemTime::UNIX_EPOCH, Plan::sample()));
             }
@@ -919,6 +1050,7 @@ impl PhoneApp {
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             self.top_bar(ui);
+            self.import_panel(ui);
             if let Some(e) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
@@ -1299,6 +1431,7 @@ impl eframe::App for PhoneApp {
         }
         ctx.request_repaint_after(SCAN_EVERY);
         self.poll_native(&ctx);
+        self.poll_import();
 
         // L'appli dessine sur toute la fenêtre, barres système comprises :
         // on réserve leur place en haut et en bas.

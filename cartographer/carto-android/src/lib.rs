@@ -2,6 +2,7 @@
 //! `NativeActivity` (point d'entrée [`android_main`]).
 
 pub mod heading;
+mod import;
 pub mod native;
 pub mod phone_app;
 mod photos;

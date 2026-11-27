@@ -164,6 +164,19 @@ Sur le téléphone :
   l'engrenage ouvre les réglages : langue, animations (déplacements et
   rotations, ou immédiats), rotation aimantée ou libre, carte affichée ou
   non à l'ouverture d'un plan, légende des passages, dossier des plans, état de la boussole ;
+- **ouvrir une carte sans l'ordinateur** : « Ouvrir une image de carte… »
+  (en bas de la liste des plans) choisit une image rangée sur le téléphone
+  (stockage, carte SD, clé USB). Un PNG est lu en flux, même immense
+  (50 000 × 50 000 px) : il est découpé en tuiles une fois pour toutes dans
+  le dossier des plans, puis un plan vide est créé avec cette carte en fond
+  (on peut y poser des notes). La mémoire utilisée est bornée selon celle
+  du téléphone (1/32, entre 48 et 192 Mo : les tuiles sont plus petites
+  s'il le faut) et un cœur reste libre pour l'interface. Un bandeau montre
+  l'avancement et le temps restant, avec « Annuler » ; l'écran reste
+  allumé pendant le découpage. Si l'appli est fermée en cours de route, le
+  fichier entamé est supprimé au lancement suivant. Les autres formats
+  (JPEG...) sont décodés en entier : ils sont refusés au-delà de ce que la
+  mémoire permet (convertir en PNG) ;
 - un doigt déplace la carte, deux doigts zooment et la **tournent** (avec
   des crans : le nord s'aimante sur les huit directions, tous les 45° ;
   désactivable dans les réglages) ;

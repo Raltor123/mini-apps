@@ -13,6 +13,8 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 carto-core.workspace = true
 carto-ui.workspace = true
+# Découpage en tuiles des cartes ouvertes sur le téléphone.
+carto-tiles = { workspace = true, features = ["writer"] }
 eframe = { workspace = true, features = ["default_fonts", "glow"] }
 log = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

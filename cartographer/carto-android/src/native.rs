@@ -41,8 +41,26 @@ pub trait NativeUi: Send + Sync {
     fn pick_photo(&self, tag: &str, dir: &Path);
     /// Photo prise avec l'appareil photo, copiée dans `dir`.
     fn take_photo(&self, tag: &str, dir: &Path);
+    /// Choix d'une image de carte ; la réponse est « descripteur \t taille
+    /// \t nom » (voir [`opened_file`]).
+    fn open_map(&self, tag: &str);
+    /// Garder l'écran allumé (long travail en cours) ou non.
+    fn keep_screen_on(&self, on: bool);
     /// Prochaine réponse arrivée, s'il y en a une.
     fn poll(&self) -> Option<NativeResult>;
+}
+
+/// Fichier choisi par [`NativeUi::open_map`] : le fichier (ouvert, à nous de
+/// le fermer), sa taille en octets (0 si inconnue) et son nom.
+pub fn opened_file(value: &str) -> Result<(std::fs::File, u64, String), String> {
+    let mut parts = value.splitn(3, '\t');
+    let fd: i32 = parts.next().and_then(|v| v.parse().ok()).filter(|fd| *fd >= 0).ok_or("bad descriptor")?;
+    let size = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let name = parts.next().unwrap_or("").to_owned();
+    // SAFETY : descripteur détaché par Java (ParcelFileDescriptor.detachFd) :
+    // il nous appartient, et n'est repris par personne d'autre.
+    let file = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd) };
+    Ok((file, size, name))
 }
 
 #[cfg(target_os = "android")]
@@ -120,6 +138,26 @@ mod android {
             self.photo("takePhoto", tag, dir);
         }
 
+        fn open_map(&self, tag: &str) {
+            self.with_activity(|env, activity| {
+                let tag = env.new_string(tag)?;
+                env.call_method(
+                    activity,
+                    jni_str!("openMap"),
+                    jni_sig!("(Ljava/lang/String;)V"),
+                    &[JValue::from(&tag)],
+                )?;
+                Ok(())
+            });
+        }
+
+        fn keep_screen_on(&self, on: bool) {
+            self.with_activity(|env, activity| {
+                env.call_method(activity, jni_str!("keepScreenOn"), jni_sig!("(Z)V"), &[JValue::Bool(on)])?;
+                Ok(())
+            });
+        }
+
         fn poll(&self) -> Option<NativeResult> {
             self.with_activity(|env, activity| {
                 let obj =
@@ -165,5 +203,21 @@ mod tests {
         assert_eq!(NativeResult::parse("a\tcancel\t").unwrap().outcome, Outcome::Cancel);
         assert_eq!(NativeResult::parse("a\terror\tboum").unwrap().outcome, Outcome::Error("boum".into()));
         assert_eq!(NativeResult::parse("seul"), None);
+    }
+
+    #[test]
+    fn opened_file_from_descriptor() {
+        use std::io::Read;
+        use std::os::fd::IntoRawFd;
+        let path = std::env::temp_dir().join(format!("carto-fd-{}", std::process::id()));
+        std::fs::write(&path, "carte").unwrap();
+        let fd = std::fs::File::open(&path).unwrap().into_raw_fd();
+        let (mut file, size, name) = opened_file(&format!("{fd}\t5\tCarte\tgéante.png")).unwrap();
+        let mut text = String::new();
+        file.read_to_string(&mut text).unwrap();
+        assert_eq!((text.as_str(), size, name.as_str()), ("carte", 5, "Carte\tgéante.png"));
+        assert!(opened_file("x\t1\ta").is_err());
+        assert!(opened_file("-1\t1\ta").is_err());
+        std::fs::remove_file(&path).unwrap();
     }
 }

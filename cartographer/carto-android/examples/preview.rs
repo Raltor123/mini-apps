@@ -7,7 +7,9 @@
 //! Boussole simulée : ← / → tournent le « téléphone » de 5° (Maj : 30°).
 //! Variables d'environnement : `PREVIEW_HEADING` (cap de départ, en degrés),
 //! `PREVIEW_FOLLOW=1` (démarrer avec la carte orientée selon la boussole),
-//! `PREVIEW_SEARCH="340/70,250"` (recherche : carrefours séparés par `/`).
+//! `PREVIEW_SEARCH="340/70,250"` (recherche : carrefours séparés par `/`),
+//! `PREVIEW_IMPORT=carte.png` (ouvre l'image comme une carte choisie sur le
+//! téléphone : découpage puis plan vide).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -86,6 +88,10 @@ fn main() -> eframe::Result {
                 let crossings: Vec<Vec<f32>> =
                     v.split('/').map(|c| c.split(',').filter_map(|a| a.trim().parse().ok()).collect()).collect();
                 app.demo_search(&crossings);
+            }
+            // PREVIEW_IMPORT=carte.png : ouvre cette image comme une carte choisie sur le téléphone.
+            if let Some(v) = env("PREVIEW_IMPORT") {
+                app.demo_import(std::path::Path::new(&v));
             }
             Ok(Box::new(Preview { app, compass }))
         }),

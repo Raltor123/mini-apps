@@ -5,10 +5,13 @@ import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
 import android.provider.MediaStore;
 import android.text.InputType;
 import android.view.WindowManager;
@@ -23,7 +26,8 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 /**
  * Activité de Cartographer : la NativeActivity (l'interface est en Rust),
  * plus ce qui demande Java : boîtes de saisie de texte (clavier Android,
- * accents, dictée) et photos (appareil photo, galerie).
+ * accents, dictée), photos (appareil photo, galerie), choix d'une image de
+ * carte, écran maintenu allumé.
  *
  * Rust appelle les méthodes publiques depuis son fil ; les résultats sont
  * déposés dans une file que Rust relève avec takeResult(), sous la forme
@@ -32,6 +36,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 public class MainActivity extends NativeActivity {
     private static final int REQ_PICK = 1;
     private static final int REQ_CAMERA = 2;
+    private static final int REQ_MAP = 3;
     /** Côté le plus long des photos enregistrées, en pixels. */
     private static final int MAX_PHOTO_SIDE = 3000;
 
@@ -120,10 +125,73 @@ public class MainActivity extends NativeActivity {
         });
     }
 
+    /**
+     * Choisir une image de carte (n'importe où : stockage, carte SD, clé
+     * USB...). Elle n'est pas copiée : la réponse est « descripteur \t taille
+     * \t nom », Rust lit le fichier par son descripteur et le ferme.
+     */
+    public void openMap(final String tag) {
+        pendingTag = tag;
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            try {
+                startActivityForResult(intent, REQ_MAP);
+            } catch (Exception e) {
+                post(tag, "error", e.toString());
+            }
+        });
+    }
+
+    /** Garder l'écran allumé (long travail en cours) ou non. */
+    public void keepScreenOn(final boolean on) {
+        runOnUiThread(() -> {
+            if (on) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
+    }
+
+    private void mapChosen(String tag, Intent data) {
+        Uri uri = data != null ? data.getData() : null;
+        if (uri == null) {
+            post(tag, "cancel", null);
+            return;
+        }
+        try {
+            String name = "";
+            long size = 0;
+            String[] columns = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+            try (Cursor c = getContentResolver().query(uri, columns, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    if (!c.isNull(0)) name = c.getString(0);
+                    if (!c.isNull(1)) size = c.getLong(1);
+                }
+            }
+            ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+            if (pfd == null) throw new Exception("no file");
+            int fd = pfd.detachFd();
+            post(tag, "ok", fd + "\t" + size + "\t" + name.replace('\t', ' '));
+        } catch (Exception e) {
+            post(tag, "error", e.toString());
+        }
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         final String tag = pendingTag;
+        if (request == REQ_MAP) {
+            if (result == Activity.RESULT_OK) {
+                mapChosen(tag, data);
+            } else {
+                post(tag, "cancel", null);
+            }
+            return;
+        }
         if (request != REQ_PICK && request != REQ_CAMERA) return;
         if (result != Activity.RESULT_OK) {
             if (request == REQ_CAMERA && cameraUri != null) {
