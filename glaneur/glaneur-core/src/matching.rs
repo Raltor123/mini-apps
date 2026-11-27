@@ -74,6 +74,8 @@ const NOISE: &[&str] = &[
     "subtitulado",
     "letra",
     "legendado",
+    "oficial",
+    "clipe",
 ];
 
 /// Versions différentes d'un même morceau : à ne pas confondre.
@@ -391,6 +393,7 @@ mod tests {
         assert_eq!(clean_title("Daft Punk - Get Lucky (Radio Edit)"), "Daft Punk - Get Lucky (Radio Edit)");
         assert_eq!(clean_title("Song (Official Music Video 4K) | Some Label"), "Song");
         assert_eq!(clean_title("Artist - Song Official Video"), "Artist - Song");
+        assert_eq!(clean_title("BELLAKEO (Video Oficial) - Peso Pluma"), "BELLAKEO - Peso Pluma");
     }
 
     #[test]
