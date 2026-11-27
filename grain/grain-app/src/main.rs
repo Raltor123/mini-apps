@@ -40,6 +40,10 @@ fn window(file: Option<PathBuf>) -> eframe::Result {
             .with_title("Grain")
             // Sway retrouve la fenêtre et son icône par cet identifiant (voir grain.desktop).
             .with_app_id("grain"),
+        // Grain lit et écrit le presse-papiers lui-même (wl-paste / xclip, images comprises) :
+        // Ctrl+C / Ctrl+V / Maj+Inser doivent lui arriver comme des touches, et non être
+        // convertis par egui en événements texte (avalés quand le presse-papiers ne contient qu'une image).
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     eframe::run_native("Grain", options, Box::new(move |_cc| Ok(Box::new(ui::GrainApp::with_file(file.as_deref())))))

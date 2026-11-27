@@ -9,14 +9,14 @@ description = "Grain : retouche d'image légère et débruitage de photos sombre
 [dependencies]
 anyhow = "1.0.104"
 clap = { version = "4.6.7", features = ["derive"] }
-egui = "0.32.3"
-eframe = { version = "0.32.3", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
+egui = "0.37.0"
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
 grain-core = { version = "0.3.0", path = "../grain-core" }
 grain-denoise = { version = "0.3.0", path = "../grain-denoise" }
 grain-io = { version = "0.3.0", path = "../grain-io" }
 grain-nn = { version = "0.3.0", path = "../grain-nn" }
 raw-window-handle = "0.6"
-rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal", "wayland"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal", "wayland"] }
 
 [dev-dependencies]
 image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }

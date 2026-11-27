@@ -233,7 +233,8 @@ impl GrainApp {
 
     // ------------------------------------------------------------ une image
 
-    pub fn ui(&mut self, ctx: &Context) {
+    pub fn ui(&mut self, root: &mut egui::Ui) {
+        let ctx = &root.ctx().clone();
         if self.st.poll_job() {
             ctx.request_repaint();
         }
@@ -245,10 +246,10 @@ impl GrainApp {
         self.handle_shortcuts(ctx);
 
         let mut cmds = Vec::new();
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+        egui::Panel::top("menu").show(root, |ui| {
             egui::MenuBar::new().ui(ui, |ui| self.menus(ui, &mut cmds));
         });
-        egui::TopBottomPanel::top("tools").show(ctx, |ui| {
+        egui::Panel::top("tools").show(root, |ui| {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.st.tool, Tool::Move, "Déplacer");
                 ui.selectable_value(&mut self.st.tool, Tool::Crop, "Recadrer");
@@ -261,9 +262,9 @@ impl GrainApp {
                 }
             });
         });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_bar(ui));
-        egui::SidePanel::right("layers").default_width(260.0).show(ctx, |ui| self.side_panel(ui, &mut cmds));
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| self.canvas(ctx, ui, &mut cmds));
+        egui::Panel::bottom("status").show(root, |ui| self.status_bar(ui));
+        egui::Panel::right("layers").default_size(260.0).show(root, |ui| self.side_panel(ui, &mut cmds));
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| self.canvas(ctx, ui, &mut cmds));
 
         for c in cmds {
             self.run(ctx, c);
@@ -286,13 +287,13 @@ impl GrainApp {
 
     fn handle_drops(&mut self, ctx: &Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        if let Some(path) = dropped.into_iter().find_map(|f| f.path) {
+        if let Some(path) = dropped.into_iter().next().map(|f| f.path().to_path_buf()) {
             self.st.open_path(&path);
         }
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
-        if ctx.wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() {
             return;
         }
         let cmds: Vec<Cmd> = ctx.input(|i| {
@@ -309,8 +310,8 @@ impl GrainApp {
             on(cmd && !shift && i.key_pressed(Key::S), Cmd::Save);
             on(cmd && shift && i.key_pressed(Key::S), Cmd::SaveAs);
             on(cmd && !shift && i.key_pressed(Key::N), Cmd::NewDialog);
-            // egui transforme Ctrl+C / Ctrl+V en événements Copy / Paste, et (avec notre egui-winit
-            // corrigé) laisse passer la touche V quand le presse-papiers n'a pas de texte.
+            // La fenêtre désactive la conversion de Ctrl+C / Ctrl+V par egui (voir main.rs) : ce sont
+            // des touches. Les événements Copy / Paste restent acceptés, d'où qu'ils viennent.
             let has = |f: fn(&egui::Event) -> bool| i.events.iter().any(f);
             let paste = has(|e| matches!(e, egui::Event::Paste(_)))
                 || (cmd && i.key_pressed(Key::V))
@@ -585,7 +586,7 @@ impl GrainApp {
         self.refresh_texture(ctx);
         let checker = self.checker_texture(ctx);
 
-        let resp = ui.interact(viewport, ui.id().with("canvas"), Sense::click_and_drag());
+        let resp = ui.interact(viewport, ui.scope_id().with("canvas"), Sense::click_and_drag());
         self.handle_canvas_input(ctx, &resp, viewport);
 
         let painter = ui.painter_at(viewport);
@@ -1024,11 +1025,11 @@ impl Default for GrainApp {
 }
 
 impl eframe::App for GrainApp {
-    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if self.parent.is_none() {
             self.parent = files::Parent::from_frame(frame);
         }
-        self.ui(ctx);
+        GrainApp::ui(self, ui);
     }
 }
 
@@ -1048,17 +1049,18 @@ mod tests {
             Self { ctx: Context::default(), app: GrainApp::new(), t: 0.0 }
         }
 
-        fn frame(&mut self, events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
+        fn frame(&mut self, mut events: Vec<Event>, modifiers: Modifiers) -> egui::FullOutput {
             self.t += 0.016;
+            // egui 0.37 suit les modificateurs par événement, et non plus par image.
+            events.insert(0, Event::ModifiersChanged(modifiers));
             let raw = RawInput {
                 screen_rect: Some(ERect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0))),
                 time: Some(self.t),
                 events,
-                modifiers,
                 ..Default::default()
             };
             let app = &mut self.app;
-            self.ctx.run(raw, |ctx| app.ui(ctx))
+            self.ctx.run_ui(raw, |ui| app.ui(ui))
         }
 
         fn idle(&mut self, n: usize) {
@@ -1219,6 +1221,8 @@ mod tests {
             vec![Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: vec2(0.0, 120.0),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             }],
             Modifiers::NONE,
@@ -1297,7 +1301,7 @@ mod tests {
         };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
         let app = &mut h.app;
-        let out = h.ctx.run(raw, |ctx| app.ui(ctx));
+        let out = h.ctx.run_ui(raw, |ui| app.ui(ui));
         assert!(h.app.dlg.confirm_quit, "la confirmation doit s'afficher");
         let cancelled = out
             .viewport_output
