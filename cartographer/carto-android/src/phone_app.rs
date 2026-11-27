@@ -171,6 +171,8 @@ pub struct PhoneApp {
     map: MapLayer,
     /// Afficher l'image de fond du plan (si elle est sur le téléphone).
     show_background: bool,
+    /// Afficher le graphe (nœuds, passages, salles).
+    show_graph: bool,
     /// Afficher les textes (noms des nœuds et des passages).
     show_labels: bool,
     /// Afficher les annotations (notes).
@@ -233,6 +235,7 @@ impl PhoneApp {
             // 2 fils de décodage, 96 tuiles (~96 Mo) en mémoire graphique.
             map: MapLayer::new(2, 96),
             show_background: settings.map_on_open,
+            show_graph: true,
             show_labels: true,
             show_notes: true,
             pin: None,
@@ -965,12 +968,14 @@ impl PhoneApp {
                 .highlights(&highlights)
                 .badges(&badges)
                 .pin(self.pin)
+                .graph(self.show_graph)
                 .labels(self.show_labels)
                 .notes(self.show_notes)
                 .map(self.show_background.then_some(&mut self.map))
                 .show(ui);
             // Boutons posés sur la carte : ils prennent le toucher avant elle.
-            // En haut à gauche : carte (si le plan en a une), textes, annotations.
+            // En haut à gauche : carte (si le plan en a une), graphe, textes,
+            // annotations.
             let size = egui::vec2(40.0, 34.0);
             let mut at = resp.rect.min + egui::vec2(10.0, 10.0);
             let mut next = || {
@@ -986,6 +991,17 @@ impl PhoneApp {
                     tr!("Map image shown", "Image de la carte affichée")
                 } else {
                     tr!("Map image hidden", "Image de la carte masquée")
+                });
+            }
+            if overlay_button(ui, next(), self.show_graph, false, Overlay::Graph).clicked() {
+                self.show_graph = !self.show_graph;
+                if !self.show_graph && matches!(self.selected, Some(Item::Node(_) | Item::Edge(..))) {
+                    self.selected = None;
+                }
+                self.toast(if self.show_graph {
+                    tr!("Graph shown", "Graphe affiché")
+                } else {
+                    tr!("Graph hidden", "Graphe masqué")
                 });
             }
             if overlay_button(ui, next(), self.show_labels, false, Overlay::Text).clicked() {
@@ -1146,6 +1162,8 @@ fn round_plus_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool) -> egui::Res
 enum Overlay {
     /// Image de la carte : un cadre avec une montagne et un soleil.
     Map,
+    /// Graphe : trois nœuds reliés.
+    Graph,
     /// Textes : un « T ».
     Text,
     /// Annotations : une bulle de dialogue.
@@ -1178,6 +1196,19 @@ fn overlay_button(ui: &mut egui::Ui, rect: egui::Rect, on: bool, loading: bool, 
                 stroke,
             ));
             painter.circle_filled(egui::pos2(l + w * 0.75, frame.top() + fh * 0.28), fh * 0.11, color);
+        }
+        Overlay::Graph => {
+            let r = h * 0.09;
+            let p = [
+                c + egui::vec2(-h * 0.3, h * 0.17),
+                c + egui::vec2(-h * 0.02, -h * 0.2),
+                c + egui::vec2(h * 0.3, h * 0.12),
+            ];
+            painter.line_segment([p[0], p[1]], stroke);
+            painter.line_segment([p[1], p[2]], stroke);
+            for q in p {
+                painter.circle_filled(q, r, color);
+            }
         }
         Overlay::Text => {
             // Un T dessiné : barre du haut et jambage.

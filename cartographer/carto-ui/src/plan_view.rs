@@ -297,6 +297,7 @@ pub struct PlanView<'a> {
     highlights: &'a [Highlight],
     badges: &'a [NodeId],
     pin: Option<[f32; 2]>,
+    show_graph: bool,
     show_labels: bool,
     show_notes: bool,
     map: Option<&'a mut crate::MapLayer>,
@@ -332,6 +333,7 @@ impl<'a> PlanView<'a> {
             highlights: &[],
             badges: &[],
             pin: None,
+            show_graph: true,
             show_labels: true,
             show_notes: true,
             map: None,
@@ -394,6 +396,14 @@ impl<'a> PlanView<'a> {
     /// Nœuds portant une pastille « note » (notes de terrain rattachées).
     pub fn badges(mut self, nodes: &'a [NodeId]) -> Self {
         self.badges = nodes;
+        self
+    }
+
+    /// Afficher le graphe : salles, passages et nœuds (avec leurs noms).
+    /// Masqué, il ne se touche plus ; les surlignages et repères d'une
+    /// recherche restent visibles.
+    pub fn graph(mut self, show: bool) -> Self {
+        self.show_graph = show;
         self
     }
 
@@ -507,8 +517,9 @@ impl<'a> PlanView<'a> {
             _ => None,
         };
 
+        let graph = self.show_graph;
         // Salles, sous les passages.
-        for n in &plan.nodes {
+        for n in plan.nodes.iter().filter(|_| graph) {
             let Some(area) = &n.area else { continue };
             let sel = node_selected(n.id);
             let stroke = Stroke::new(if sel { 3.0 } else { 1.5 }, if sel { style.accent } else { style.room_stroke });
@@ -539,7 +550,7 @@ impl<'a> PlanView<'a> {
             }
         }
 
-        for e in &plan.edges {
+        for e in plan.edges.iter().filter(|_| graph) {
             let (Some(a), Some(b)) = (plan.end_pos(e, e.a), plan.end_pos(e, e.b)) else { continue };
             let (a, b) = (screen(a), screen(b));
             let sel = is_selected(Item::Edge(e.a, e.b)) || is_selected(Item::Edge(e.b, e.a));
@@ -565,7 +576,7 @@ impl<'a> PlanView<'a> {
         }
 
         // Caps des sorties du nœud sélectionné, à mi-chemin du rayon d'affichage.
-        if let Some(id) = selected_node {
+        if let Some(id) = selected_node.filter(|_| graph) {
             for e in plan.edges.iter().filter(|e| e.touches(id)) {
                 let Some(other) = e.other(id) else { continue };
                 let (Some(from), Some(to), Some(bearing)) =
@@ -587,7 +598,7 @@ impl<'a> PlanView<'a> {
             }
         }
 
-        for n in &plan.nodes {
+        for n in plan.nodes.iter().filter(|_| graph) {
             let p = screen(n.pos);
             let sel = node_selected(n.id);
             let hl = self.highlight == Some(n.id);
@@ -650,7 +661,7 @@ impl<'a> PlanView<'a> {
         }
 
         // Pastille « note » : petit carré en bas à gauche du nœud.
-        for id in self.badges.iter().filter(|_| self.show_notes) {
+        for id in self.badges.iter().filter(|_| self.show_notes && graph) {
             let Some(n) = plan.node(*id) else { continue };
             let p = screen(n.pos) + vec2(-style.node_radius * 1.6, style.node_radius * 1.2);
             let r = Rect::from_center_size(p, Vec2::splat(style.node_radius * 1.4));
@@ -698,8 +709,9 @@ impl<'a> PlanView<'a> {
         let compass_long_pressed = on_compass && response.long_touched();
         let hovered = pointer.filter(|_| !on_compass).and_then(|p| {
             hit_test(plan, view, rect, p, style.hit_radius)
+                .filter(|_| graph)
                 .or_else(|| note_rects.iter().rev().find(|(_, r)| r.contains(p)).map(|(id, _)| Item::Note(*id)))
-                .or_else(|| plan.room_at(view.to_plan(rect, p)).map(Item::Node))
+                .or_else(|| plan.room_at(view.to_plan(rect, p)).filter(|_| graph).map(Item::Node))
         });
         let pointer_plan = pointer.map(|p| view.to_plan(rect, p));
 

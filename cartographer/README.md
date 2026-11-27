@@ -169,8 +169,10 @@ Sur le téléphone :
   désactivable dans les réglages) ;
 - toucher un nœud (ou l'intérieur d'une salle) affiche sa description et le
   cap de chaque sortie ;
-- en haut à gauche de la carte, trois petits boutons affichent ou masquent :
-  la carte (si le plan a été envoyé avec son image), les textes (« T » :
+- en haut à gauche de la carte, des petits boutons affichent ou masquent :
+  la carte (si le plan a son image), le graphe (nœuds, passages et salles ;
+  masqué, il ne se touche plus, mais les résultats d'une recherche restent
+  surlignés), les textes (« T » :
   noms des nœuds et des passages) et les annotations (bulle : notes et
   leurs pastilles ; masquées, elles ne se touchent plus) ;
 - la **rose des vents** (en haut à droite) suit la boussole du téléphone :
