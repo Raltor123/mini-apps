@@ -171,12 +171,12 @@ plus rapide, mais je ne l'ai pas mesuré. L'annulation prend effet entre deux tu
 
 ## Organisation du code
 
-    crates/grain-core      modèle de document (calques, recadrage, historique, composition) — sans interface ni GPU
-    crates/grain-io        formats (PNG, JPEG, WebP, TIFF, OpenRaster), tables JPEG, presse-papiers
-    crates/grain-denoise   le moteur classique
-    crates/grain-nn        réseaux de neurones : ONNX Runtime chargé à l'exécution, tuiles, relevé d'exposition
-    crates/grain-cli       binaire `grain`
-    crates/grain-app       fenêtre (egui / eframe, Wayland et X11)
+    grain-core      modèle de document (calques, recadrage, historique, composition) — sans interface ni GPU
+    grain-io        formats (PNG, JPEG, WebP, TIFF, OpenRaster), tables JPEG, presse-papiers
+    grain-denoise   le moteur classique
+    grain-nn        réseaux de neurones : ONNX Runtime chargé à l'exécution, tuiles, relevé d'exposition
+    grain-cli       binaire `grain`
+    grain-app       fenêtre (egui / eframe, Wayland et X11)
     tools/eval             banc d'essai synthétique (Python)
     tools/models           export des modèles en ONNX (embarqué dans `grain models install`)
     tools/gpu              sonde du GPU (Python, ONNX Runtime + plugin WebGPU), sans image
