@@ -107,6 +107,10 @@ pub struct App {
     notified: HashMap<u64, std::path::PathBuf>,
     /// Téléchargements en cours de modification.
     editing: HashSet<u64>,
+    /// Choix de dossier du système en cours (téléphone) : pour les vidéos ?
+    folder_request: Option<bool>,
+    /// Dossier refusé (pas le droit d'y écrire…).
+    folder_error: Option<String>,
     /// L'écran est gardé allumé (téléchargements en cours).
     screen_kept_on: bool,
     /// Télécharger le MP3 du lien dès qu'il est lu (`glaneur --mp3 <lien>`).
@@ -117,6 +121,9 @@ pub struct App {
 impl App {
     pub fn new(ctx: &egui::Context, platform: Box<dyn Platform>) -> App {
         egui_extras::install_image_loaders(ctx);
+        // Les libellés ne se sélectionnent pas : un clic sur le titre d'une
+        // ligne l'ouvre, comme ailleurs sur la ligne.
+        ctx.global_style_mut(|s| s.interaction.selectable_labels = false);
         add_fonts(ctx, platform.extra_fonts());
         let defaults = Settings {
             music_dir: platform.default_music_dir(),
@@ -150,6 +157,8 @@ impl App {
             show_settings: false,
             mp3_when_loaded: false,
             screen_kept_on: false,
+            folder_request: None,
+            folder_error: None,
             notified: HashMap::new(),
             editing: HashSet::new(),
             scroll_to_job: false,
@@ -532,6 +541,7 @@ impl App {
             }
         }
         self.settings_window(ui.ctx());
+        self.poll_folder();
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
@@ -594,7 +604,7 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui, narrow: bool) {
         ui.horizontal(|ui| {
-            let right = if narrow { 190.0 } else { 260.0 };
+            let right = if narrow { 150.0 } else { 220.0 };
             let hint = tr!(
                 "Search YouTube, or paste a link (video, playlist)",
                 "Chercher sur YouTube, ou coller un lien (vidéo, playlist)"
@@ -610,11 +620,6 @@ impl App {
                 ui.spinner();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let current = i18n::current();
-                let other = current.other();
-                if ui.small_button(other.code().to_uppercase()).on_hover_text(other.native_name()).clicked() {
-                    i18n::choose(other, self.platform.lang_file().as_deref());
-                }
                 if ui.button("⚙").on_hover_text(tr!("Settings", "Réglages")).clicked() {
                     self.show_settings = !self.show_settings;
                 }
@@ -870,7 +875,7 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.strong(kind_label(job.kind));
             job_status(ui, job);
-            action = job_buttons(ui, job);
+            action = job_buttons(ui, job, platform.can_open_folder());
         });
         if let Some(dir) = job.file.as_deref().and_then(std::path::Path::parent) {
             ui.weak(dir.display().to_string());
@@ -1052,21 +1057,40 @@ impl App {
         };
         let mut action = None;
         egui::ScrollArea::vertical().id_salt("jobs").auto_shrink([false, false]).show(ui, |ui| {
+            let can_open_folder = self.platform.can_open_folder();
             for job in &self.jobs.list {
-                let row = ui.horizontal(|ui| {
-                    if let Some(url) = &job.video.thumbnail {
-                        ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(64.0, 36.0)).corner_radius(3.0));
+                // Toute la ligne s'ouvre d'un clic ; ses boutons restent à part.
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), egui::Sense::click());
+                let selected = shown == Some(job.id);
+                let visuals = ui.style().interact_selectable(&resp, selected);
+                if selected || resp.hovered() {
+                    ui.painter().rect_filled(rect, 4.0, visuals.weak_bg_fill);
+                }
+                let mut row = ui.new_child(
+                    egui::UiBuilder::new().max_rect(rect.shrink(3.0)).layout(Layout::left_to_right(Align::Center)),
+                );
+                if let Some(url) = &job.video.thumbnail {
+                    row.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(64.0, 36.0)).corner_radius(3.0));
+                }
+                row.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if job.state.is_finished()
+                        && !job.editing
+                        && ui
+                            .small_button("✕")
+                            .on_hover_text(tr!("Remove from the list", "Retirer de la liste"))
+                            .clicked()
+                    {
+                        action = Some(JobAction::Remove(job.id));
                     }
-                    ui.vertical(|ui| {
+                    if let Some(a) = job_buttons(ui, job, can_open_folder) {
+                        action = Some(a);
+                    }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
                         let name = match (&job.tags, job.kind) {
                             (Some(t), Kind::Mp3) => t.file_stem(),
                             _ => job.video.title.clone(),
                         };
-                        let selected = shown == Some(job.id);
-                        let title = ui.add(egui::Button::selectable(selected, RichText::new(name).strong()).truncate());
-                        if title.clicked() {
-                            action = Some(JobAction::Show(job.id));
-                        }
+                        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                         ui.horizontal(|ui| {
                             let cut = job.cut.map(|(a, b)| format!(" · ✂ {}–{}", time::format(a), time::format(b)));
                             ui.weak(format!("{}{}", kind_label(job.kind), cut.unwrap_or_default()));
@@ -1080,25 +1104,11 @@ impl App {
                             }
                         });
                     });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if job.state.is_finished()
-                            && !job.editing
-                            && ui
-                                .small_button("✕")
-                                .on_hover_text(tr!("Remove from the list", "Retirer de la liste"))
-                                .clicked()
-                        {
-                            action = Some(JobAction::Remove(job.id));
-                        }
-                        if let Some(a) = job_buttons(ui, job) {
-                            action = Some(a);
-                        }
-                    });
                 });
-                if shown == Some(job.id) && std::mem::take(&mut self.scroll_to_job) {
-                    row.response.scroll_to_me(Some(Align::Center));
+                if selected && std::mem::take(&mut self.scroll_to_job) {
+                    resp.scroll_to_me(Some(Align::Center));
                 }
-                if row.response.interact(egui::Sense::click()).clicked() {
+                if resp.clicked() && action.is_none() {
                     action = Some(JobAction::Show(job.id));
                 }
                 ui.add_space(2.0);
@@ -1109,85 +1119,162 @@ impl App {
         }
     }
 
+    /// Réponse du sélecteur de dossier du système (téléphone).
+    fn poll_folder(&mut self) {
+        let Some(for_videos) = self.folder_request else { return };
+        let Some(answer) = self.platform.picked_folder() else { return };
+        self.folder_request = None;
+        match answer {
+            Ok(dir) => {
+                let ext = if for_videos { "mp4" } else { "mp3" };
+                match crate::folders::check_writable(&dir, ext) {
+                    Ok(()) => {
+                        if for_videos {
+                            self.settings.video_dir = dir;
+                        } else {
+                            self.settings.music_dir = dir;
+                        }
+                        self.folder_error = None;
+                        self.save_settings();
+                    }
+                    Err(e) => {
+                        self.folder_error = Some(trf!(
+                            "The app may not write there ({}). Choose Music, Download, Movies… or one of their sub-folders.",
+                            "L'appli n'a pas le droit d'écrire là ({}). Choisissez Music, Download, Movies… ou l'un de leurs sous-dossiers.",
+                            e
+                        ))
+                    }
+                }
+            }
+            Err(e) if e.is_empty() => {}
+            Err(e) => self.folder_error = Some(e),
+        }
+    }
+
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
         }
         let mut open = true;
         let before = self.settings.clone();
+        // À la largeur d'un écran étroit (téléphone).
+        let width = (ctx.content_rect().width() - 16.0).min(460.0);
         egui::Window::new(tr!("Settings", "Réglages"))
             // Même fenêtre (même place) quelle que soit la langue du titre.
             .id(egui::Id::unique("settings-window"))
-            .open(&mut open).collapsible(false).default_width(460.0).show(
-            ctx,
-            |ui| {
-                egui::Grid::new("settings").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                    for (label, mp3) in [(tr!("MP3 folder", "Dossier des MP3"), true), (tr!("Video folder", "Dossier des vidéos"), false)] {
-                        ui.label(label);
-                        ui.horizontal(|ui| {
-                            let dir = if mp3 { &mut self.settings.music_dir } else { &mut self.settings.video_dir };
-                            let mut text = dir.display().to_string();
-                            if text::field(ui, ("dir", mp3), &mut text, label, "", 260.0).changed {
-                                *dir = text.into();
-                            }
-                            if self.platform.can_pick_folder()
-                                && ui.button("…").clicked()
-                                && let Some(d) = self.platform.pick_folder(dir)
-                            {
-                                *dir = d;
-                            }
-                        });
-                        ui.end_row();
-                    }
-                    ui.label(tr!("Video quality", "Qualité vidéo"));
-                    egui::ComboBox::from_id_salt("set-height").selected_text(settings::height_label(self.settings.video_height)).show_ui(ui, |ui| {
-                        for h in settings::HEIGHTS {
-                            ui.selectable_value(&mut self.settings.video_height, h, settings::height_label(h));
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(tr!("Simultaneous downloads", "Téléchargements simultanés"));
-                    ui.add(egui::Slider::new(&mut self.settings.parallel, 1..=4));
-                    ui.end_row();
-                });
-                ui.add_space(4.0);
-                ui.checkbox(&mut self.settings.precise_cut, tr!("Exact video cuts (re-encodes: slower)", "Coupes de vidéo exactes (réencodage : plus lent)"));
-                ui.checkbox(
-                    &mut self.settings.auto_metadata,
-                    tr!(
-                        "Quick MP3 downloads (playlists…): Deezer metadata of the most likely song",
-                        "MP3 rapides (playlists…) : métadonnées Deezer du morceau le plus probable"
-                    ),
-                );
-                ui.checkbox(
-                    &mut self.settings.remote_components,
-                    tr!(
-                        "Let yt-dlp fetch its YouTube challenge solver from GitHub (if it is not installed)",
-                        "Laisser yt-dlp récupérer sur GitHub son solveur des défis de YouTube (s'il n'est pas installé)"
-                    ),
-                )
-                .on_hover_text(tr!(
-                    "YouTube hides some streams behind JavaScript challenges. yt-dlp solves them with a script (yt-dlp-ejs) and a JavaScript runtime (deno, node…). Without them, some formats may be missing.",
-                    "YouTube cache certains flux derrière des défis en JavaScript. yt-dlp les résout avec un script (yt-dlp-ejs) et un moteur JavaScript (deno, node…). Sans eux, certains formats peuvent manquer."
-                ));
-                ui.separator();
-                match &self.engine {
-                    Ok(e) => {
-                        ui.weak(format!("yt-dlp {} — {}", self.version, e.program.display()));
-                        let js = if e.js_runtimes.is_empty() { "deno".to_string() } else { e.js_runtimes.join(", ") };
-                        ui.weak(trf!("JavaScript: {}", "JavaScript : {}", js));
-                    }
-                    Err(e) => {
-                        ui.colored_label(ui.visuals().error_fg_color, e);
-                    }
-                }
-                self.update_ui(ui, false);
-            },
-        );
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(width)
+            .max_width(width)
+            // Sous la barre d'état et la barre de recherche du téléphone.
+            .pivot(egui::Align2::CENTER_TOP)
+            .default_pos(egui::pos2(ctx.content_rect().center().x, 70.0))
+            .show(ctx, |ui| self.settings_ui(ui));
         if self.settings != before {
             self.save_settings();
         }
         self.show_settings = open;
+    }
+
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+        let folders =
+            [(tr!("MP3 folder", "Dossier des MP3"), true), (tr!("Video folder", "Dossier des vidéos"), false)];
+        for (label, mp3) in folders {
+            ui.strong(label);
+            ui.horizontal_wrapped(|ui| {
+                let dir = if mp3 { &mut self.settings.music_dir } else { &mut self.settings.video_dir };
+                match self.platform.can_pick_folder() {
+                    // Téléphone : choisi avec le sélecteur d'Android, pas tapé.
+                    false => {
+                        ui.label(crate::folders::short(dir, self.platform.storage_root().as_ref()));
+                        let waiting = self.folder_request == Some(!mp3);
+                        if ui.add_enabled(!waiting, egui::Button::new(tr!("Choose…", "Choisir…"))).clicked()
+                            && self.platform.request_folder()
+                        {
+                            self.folder_request = Some(!mp3);
+                            self.folder_error = None;
+                        }
+                    }
+                    // Ordinateur : tapé, ou choisi avec le sélecteur du système.
+                    _ => {
+                        let mut text = dir.display().to_string();
+                        let width = (ui.available_width() - 40.0).max(120.0);
+                        if text::field(ui, ("dir", mp3), &mut text, label, "", width).changed {
+                            *dir = text.into();
+                        }
+                        if self.platform.can_pick_folder()
+                            && ui.button("…").on_hover_text(tr!("Choose…", "Choisir…")).clicked()
+                            && let Some(d) = self.platform.pick_folder(dir)
+                        {
+                            *dir = d;
+                        }
+                    }
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if let Some(e) = &self.folder_error {
+            ui.colored_label(ui.visuals().error_fg_color, e);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("Video quality", "Qualité vidéo"));
+            height_combo(ui, "set-height", &mut self.settings.video_height);
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!("Simultaneous downloads", "Téléchargements simultanés"));
+            ui.add(egui::Slider::new(&mut self.settings.parallel, 1..=4));
+        });
+        ui.add_space(4.0);
+        ui.checkbox(
+            &mut self.settings.precise_cut,
+            tr!("Exact video cuts (re-encodes: slower)", "Coupes de vidéo exactes (réencodage : plus lent)"),
+        );
+        ui.checkbox(
+            &mut self.settings.auto_metadata,
+            tr!(
+                "Quick MP3 downloads (playlists…): Deezer metadata of the most likely song",
+                "MP3 rapides (playlists…) : métadonnées Deezer du morceau le plus probable"
+            ),
+        );
+        // Le yt-dlp embarqué (téléphone) a déjà son solveur.
+        let own_engine = self.engine().is_some_and(|e| e.updatable);
+        if !own_engine {
+            ui.checkbox(
+                &mut self.settings.remote_components,
+                tr!(
+                    "Let yt-dlp fetch its YouTube challenge solver from GitHub (if it is not installed)",
+                    "Laisser yt-dlp récupérer sur GitHub son solveur des défis de YouTube (s'il n'est pas installé)"
+                ),
+            )
+            .on_hover_text(tr!(
+                "YouTube hides some streams behind JavaScript challenges. yt-dlp solves them with a script (yt-dlp-ejs) and a JavaScript runtime (deno, node…). Without them, some formats may be missing.",
+                "YouTube cache certains flux derrière des défis en JavaScript. yt-dlp les résout avec un script (yt-dlp-ejs) et un moteur JavaScript (deno, node…). Sans eux, certains formats peuvent manquer."
+            ));
+        }
+        ui.separator();
+        match &self.engine {
+            Ok(e) if e.updatable => {
+                ui.weak(trf!("yt-dlp {} (built in)", "yt-dlp {} (embarqué)", self.version));
+            }
+            Ok(e) => {
+                ui.weak(format!("yt-dlp {} — {}", self.version, e.program.display()));
+                let js = if e.js_runtimes.is_empty() { "deno".to_string() } else { e.js_runtimes.join(", ") };
+                ui.weak(trf!("JavaScript: {}", "JavaScript : {}", js));
+            }
+            Err(e) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+        }
+        self.update_ui(ui, false);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(tr!("Language", "Langue"));
+            for lang in i18n::Lang::ALL {
+                if ui.selectable_label(i18n::current() == lang, lang.native_name()).clicked() {
+                    i18n::choose(lang, self.platform.lang_file().as_deref());
+                }
+            }
+        });
     }
 }
 
@@ -1231,7 +1318,7 @@ fn navigation(ui: &mut egui::Ui, jobs: &Jobs, id: u64) -> Option<JobAction> {
 }
 
 /// Annuler, réessayer, ouvrir le fichier ou son dossier.
-fn job_buttons(ui: &mut egui::Ui, job: &Job) -> Option<JobAction> {
+fn job_buttons(ui: &mut egui::Ui, job: &Job, can_open_folder: bool) -> Option<JobAction> {
     let mut action = None;
     match &job.state {
         State::Done => {
@@ -1239,7 +1326,7 @@ fn job_buttons(ui: &mut egui::Ui, job: &Job) -> Option<JobAction> {
                 if ui.small_button(tr!("Open", "Ouvrir")).clicked() {
                     action = Some(JobAction::Open(file.display().to_string()));
                 }
-                if let Some(dir) = file.parent()
+                if let Some(dir) = file.parent().filter(|_| can_open_folder)
                     && ui.small_button(tr!("Folder", "Dossier")).clicked()
                 {
                     action = Some(JobAction::Open(dir.display().to_string()));

@@ -52,8 +52,27 @@ pub trait Platform {
     fn can_pick_folder(&self) -> bool {
         false
     }
+    /// Sélecteur de dossier du système qui répond plus tard (téléphone) :
+    /// lancé ici, réponse par [`Platform::picked_folder`].
+    fn request_folder(&self) -> bool {
+        false
+    }
+    /// Réponse de [`Platform::request_folder`] : `Some(Ok(dossier))`,
+    /// `Some(Err(raison))`, ou `Some(Err(""))` si annulé.
+    fn picked_folder(&self) -> Option<Result<PathBuf, String>> {
+        None
+    }
+    /// Racine du stockage (nom affiché, chemin), pour montrer les dossiers
+    /// en court.
+    fn storage_root(&self) -> Option<(String, PathBuf)> {
+        None
+    }
     /// Ouvre un fichier, un dossier ou un lien avec l'application par défaut.
     fn open(&self, _target: &str) {}
+    /// Sait ouvrir un dossier (explorateur de fichiers).
+    fn can_open_folder(&self) -> bool {
+        true
+    }
     /// Joue `secs` secondes d'un fichier téléchargé à partir de `start`
     /// (`video` : avec l'image si possible ; `fades` : fondus à entendre).
     fn play(

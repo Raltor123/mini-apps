@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
+import android.provider.DocumentsContract;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.WindowManager;
@@ -102,6 +103,52 @@ public class MainActivity extends NativeActivity {
             dialog.show();
             input.requestFocus();
         });
+    }
+
+    // --- Choix d'un dossier ------------------------------------------------
+
+    private static final int REQ_FOLDER = 1;
+    private final ConcurrentLinkedQueue<String> folders = new ConcurrentLinkedQueue<>();
+
+    /**
+     * Sélecteur de dossier d'Android. La réponse (takeFolder) est
+     * « ok \t chemin » pour un dossier du stockage interne, traduit en
+     * chemin (yt-dlp et ffmpeg écrivent dans des fichiers), « error \t
+     * raison » sinon, « cancel \t ».
+     */
+    public void pickFolder() {
+        runOnUiThread(() -> {
+            try {
+                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_FOLDER);
+            } catch (Exception e) {
+                folders.add("error\t" + e);
+            }
+        });
+    }
+
+    /** Réponse du sélecteur de dossier, ou null. */
+    public String takeFolder() {
+        return folders.poll();
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != REQ_FOLDER) return;
+        Uri uri = data != null ? data.getData() : null;
+        if (result != RESULT_OK || uri == null) {
+            folders.add("cancel\t");
+            return;
+        }
+        // « primary:Music/Glaneur » : stockage interne, dossier Music/Glaneur.
+        String id = DocumentsContract.getTreeDocumentId(uri);
+        if (id != null && id.startsWith("primary:")) {
+            String rel = id.substring("primary:".length());
+            String root = Environment.getExternalStorageDirectory().getAbsolutePath();
+            folders.add("ok\t" + (rel.isEmpty() ? root : root + "/" + rel));
+        } else {
+            folders.add("error\tnot-internal");
+        }
     }
 
     /** Garder l'écran allumé (téléchargements en cours) ou non. */

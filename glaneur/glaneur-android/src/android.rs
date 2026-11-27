@@ -150,6 +150,41 @@ impl Platform for Phone {
         self.java.void_string(jni_str!("open"), target);
     }
 
+    fn can_open_folder(&self) -> bool {
+        false
+    }
+
+    fn request_folder(&self) -> bool {
+        self.java
+            .call(|env, activity| {
+                env.call_method(activity, jni_str!("pickFolder"), jni_sig!("()V"), &[])?;
+                Ok(())
+            })
+            .is_some()
+    }
+
+    fn picked_folder(&self) -> Option<Result<PathBuf, String>> {
+        let answer = self.java.string(jni_str!("takeFolder"))?;
+        let (status, value) = answer.split_once('\t').unwrap_or((&answer, ""));
+        Some(match status {
+            "ok" => Ok(PathBuf::from(value)),
+            "cancel" => Err(String::new()),
+            _ if value == "not-internal" => Err(glaneur_ui::tr!(
+                "Choose a folder of the internal storage (not an SD card or the cloud).",
+                "Choisissez un dossier du stockage interne (pas une carte SD ni le cloud)."
+            )
+            .to_string()),
+            _ => Err(value.to_string()),
+        })
+    }
+
+    fn storage_root(&self) -> Option<(String, PathBuf)> {
+        // /storage/emulated/0 : le « stockage interne » des explorateurs,
+        // de VLC…
+        let root = self.paths.music.parent()?.to_path_buf();
+        Some((glaneur_ui::tr!("Internal storage", "Stockage interne").to_string(), root))
+    }
+
     fn play(
         &self,
         file: &Path,

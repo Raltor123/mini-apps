@@ -9,6 +9,7 @@ pub mod i18n;
 mod app;
 mod crop;
 mod editor;
+mod folders;
 mod jobs;
 mod meta;
 mod platform;

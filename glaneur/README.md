@@ -159,9 +159,9 @@ téléchargement précédent ou suivant, et **Enregistrer et suivant**
 marqués « ⚠ à vérifier » : **⚠ Vérifier** les ouvre l'un après l'autre.
 
 **Réglages** (⚙) : dossiers des MP3 et des vidéos (par défaut ceux de
-`~/.config/user-dirs.dirs`, sinon `~/Music` et `~/Videos`), qualité vidéo, téléchargements simultanés, coupes exactes, métadonnées
-automatiques, solveur de yt-dlp. La langue se change par le bouton EN /
-FR en haut à droite. Ils sont dans
+`~/.config/user-dirs.dirs`, sinon `~/Music` et `~/Videos` ; à taper, ou à
+choisir avec « … »), qualité vidéo, téléchargements simultanés, coupes exactes, métadonnées
+automatiques, solveur de yt-dlp, langue. Ils sont dans
 `~/.config/glaneur/settings.json`.
 
 Sur un écran étroit (fenêtre réduite, puis téléphone), l'interface passe en
@@ -197,8 +197,12 @@ Sur le téléphone :
   l'ouvre directement ; on peut aussi le coller dans la barre (un toucher
   sur un champ ouvre la saisie d'Android : clavier, accents, dictée,
   coller).
-- Les MP3 vont dans `Musique/Glaneur`, les vidéos dans `Films/Glaneur`,
-  visibles des applis de musique et de vidéo.
+- Les MP3 vont dans `Music/Glaneur`, les vidéos dans `Movies/Glaneur`
+  (stockage interne), visibles des applis de musique, de VLC… Les réglages
+  en choisissent d'autres avec le sélecteur de dossier d'Android : un
+  dossier du stockage interne où Android laisse l'appli écrire (Music,
+  Download, Movies… et leurs sous-dossiers ; pas une carte SD ni le
+  cloud, yt-dlp et ffmpeg ayant besoin d'un vrai chemin).
 - Au premier lancement, Python et ffmpeg sont décompressés (moins d'une
   seconde). yt-dlp **se met à jour depuis l'appli** (« Mettre à jour
   yt-dlp », dans un bandeau quand il a plus de 60 jours, et dans les
