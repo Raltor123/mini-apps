@@ -11,8 +11,6 @@ pub struct Crop {
     pub start: f64,
     pub end: f64,
     pub duration: f64,
-    start_text: String,
-    end_text: String,
     /// Ce que l'on glisse : 0 début, 1 fin, 2 tête de lecture.
     dragging: Option<u8>,
 }
@@ -30,14 +28,7 @@ impl Crop {
     pub fn new(duration: f64, cut: Option<(f64, f64)>) -> Crop {
         let duration = duration.max(0.0);
         let (start, end) = cut.unwrap_or((0.0, duration));
-        let mut c = Crop {
-            start: 0.0,
-            end: duration,
-            duration,
-            start_text: String::new(),
-            end_text: String::new(),
-            dragging: None,
-        };
+        let mut c = Crop { start: 0.0, end: duration, duration, dragging: None };
         c.set(start, end);
         c
     }
@@ -48,15 +39,9 @@ impl Crop {
         (!whole && self.end > self.start).then_some((self.start, self.end))
     }
 
-    fn sync_texts(&mut self) {
-        self.start_text = time::format(self.start);
-        self.end_text = time::format(self.end);
-    }
-
     pub fn set(&mut self, start: f64, end: f64) {
         self.start = start.clamp(0.0, self.duration);
         self.end = end.clamp(self.start, self.duration);
-        self.sync_texts();
     }
 
     /// `playhead` : position de lecture ; `playing` : la lecture est en cours.
@@ -81,12 +66,9 @@ impl Crop {
         });
         ui.horizontal_wrapped(|ui| {
             ui.label(tr!("Start", "Début"));
-            let r = ui.add(egui::TextEdit::singleline(&mut self.start_text).desired_width(64.0));
-            if r.lost_focus() {
-                match time::parse(&self.start_text) {
-                    Some(t) => self.set(t, self.end.max(t)),
-                    None => self.sync_texts(),
-                }
+            let (mut start, max) = (self.start, self.end);
+            if time_drag(ui, &mut start, 0.0..=max, self.duration).changed() {
+                self.set(start, self.end);
             }
             if ui
                 .small_button("⇤")
@@ -97,12 +79,9 @@ impl Crop {
             }
             ui.add_space(10.0);
             ui.label(tr!("End", "Fin"));
-            let r = ui.add(egui::TextEdit::singleline(&mut self.end_text).desired_width(64.0));
-            if r.lost_focus() {
-                match time::parse(&self.end_text) {
-                    Some(t) => self.set(self.start.min(t), t),
-                    None => self.sync_texts(),
-                }
+            let (mut end, min) = (self.end, self.start);
+            if time_drag(ui, &mut end, min..=self.duration, self.duration).changed() {
+                self.set(self.start, end);
             }
             if ui.small_button("⇥").on_hover_text(tr!("End here (play head)", "Fin ici (tête de lecture)")).clicked()
             {
@@ -224,6 +203,30 @@ impl Crop {
         }
         action
     }
+}
+
+/// Un temps que l'on règle en glissant à gauche ou à droite (Maj : plus
+/// finement), ou que l'on tape après un clic (`1:23`, `83`, `1:02:03.5`).
+fn time_drag(
+    ui: &mut egui::Ui,
+    value: &mut f64,
+    range: std::ops::RangeInclusive<f64>,
+    duration: f64,
+) -> egui::Response {
+    // Environ toute la durée sur 1500 points d'écran.
+    let speed = (duration / 1500.0).clamp(0.02, 1.0);
+    ui.add(
+        egui::DragValue::new(value)
+            .range(range)
+            .speed(speed)
+            .custom_formatter(|v, _| time::format(v))
+            .custom_parser(time::parse)
+            .min_decimals(1),
+    )
+    .on_hover_text(tr!(
+        "Drag left / right to change (Shift: finer), or click to type",
+        "Glisser à gauche / droite pour changer (Maj : plus fin), ou cliquer pour taper"
+    ))
 }
 
 #[cfg(test)]

@@ -108,7 +108,9 @@ ligne des téléchargements le rouvre) :
   (`ffplay` : sans fenêtre pour un MP3, dans une fenêtre pour une vidéo),
   jusqu'à la fin du passage gardé. Un clic sur la barre (ou la glisser hors
   des poignées) déplace la tête de lecture ; glisser une poignée ne déplace
-  qu'elle. Les temps se tapent aussi (`1:23`, `83`, `1:02:03.5`), ⇤ / ⇥
+  qu'elle. Les temps de début et de fin se règlent en les glissant à gauche ou à
+  droite (Maj : plus finement), ou se tapent après un clic (`1:23`, `83`,
+  `1:02:03.5`) ; ⇤ / ⇥
   mettent le début ou la fin à la tête de lecture, et un chapitre se prend d'un coup.
 - **Métadonnées** (MP3) : Glaneur devine l'artiste et le titre (d'après le
   titre de la vidéo, sans les « (Official Video) », « [Clip officiel] »…,
