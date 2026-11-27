@@ -123,8 +123,8 @@ ligne des téléchargements le rouvre) :
   assez sûr (sinon le titre de la vidéo) ; on peut en prendre un autre,
   chercher autrement, ou s'en tenir à la vidéo, puis tout modifier à la main.
   Une musique reconnue est signalée (« ♫ Reconnue : … »).
-- **Enregistrer** coupe le fichier, réécrit ses étiquettes et le renomme. Un MP3 se coupe sans être
-  réencodé (aucune perte, à 26 ms près) ; une vidéo est réencodée en H.264
+- **Enregistrer** coupe le fichier, réécrit ses étiquettes et le renomme.
+  Un MP3 se coupe sans être réencodé (aucune perte, à 26 ms près) ; une vidéo est réencodée en H.264
   pour une coupe exacte (plus lent ; un réglage permet de couper sans
   réencoder, sur l'image clé précédente). Le fichier entier est gardé de
   côté (dans `~/.cache/glaneur`) tant que le téléchargement est dans la
