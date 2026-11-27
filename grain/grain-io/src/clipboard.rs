@@ -4,8 +4,9 @@
 //! d'Arch (`wl-clipboard`), parlent le protocole que Sway comprend, et se testent avec de
 //! faux exécutables.
 
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use grain_core::RgbaImage;
 
@@ -55,47 +56,75 @@ impl Backend {
         Self { kind: Kind::X11, paste: x(&[]), copy: x(&[]) }
     }
 
-    fn run(&self, base: &[String], extra: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
+    fn command(&self, base: &[String], extra: &[&str]) -> Result<(Command, String)> {
         let (prog, lead) =
             base.split_first().ok_or_else(|| Error::Clipboard(tr!("empty command", "commande vide").into()))?;
         let mut cmd = Command::new(prog);
-        cmd.args(lead).args(extra).stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound {
-                let pkg = if self.kind == Kind::Wayland { "wl-clipboard" } else { "xclip" };
-                Error::Clipboard(trf!(
-                    "“{prog}” not found (package {pkg})",
-                    "« {prog} » est introuvable (paquet {pkg})"
-                ))
-            } else {
-                Error::Clipboard(trf!("{prog}: {e}", "{prog} : {e}"))
-            }
-        })?;
-        if let Some(data) = input {
-            let mut stdin = child
-                .stdin
-                .take()
-                .ok_or_else(|| Error::Clipboard(tr!("stdin unavailable", "stdin indisponible").into()))?;
-            stdin.write_all(data).map_err(|e| Error::Clipboard(trf!("write: {e}", "écriture : {e}")))?;
+        cmd.args(lead).args(extra);
+        Ok((cmd, prog.clone()))
+    }
+
+    fn spawn_error(&self, prog: &str, e: &std::io::Error) -> Error {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            let pkg = if self.kind == Kind::Wayland { "wl-clipboard" } else { "xclip" };
+            Error::Clipboard(trf!("“{prog}” not found (package {pkg})", "« {prog} » est introuvable (paquet {pkg})"))
+        } else {
+            Error::Clipboard(trf!("{prog}: {e}", "{prog} : {e}"))
         }
+    }
+
+    fn failure(prog: &str, status: std::process::ExitStatus, stderr: &[u8]) -> Error {
+        let msg = String::from_utf8_lossy(stderr);
+        let msg = msg.trim();
+        Error::Clipboard(if msg.is_empty() {
+            trf!("{prog} failed ({status})", "{prog} a échoué ({status})")
+        } else {
+            msg.to_owned()
+        })
+    }
+
+    /// Lance une commande de lecture et rend sa sortie.
+    fn read(&self, base: &[String], extra: &[&str]) -> Result<Vec<u8>> {
+        let (mut cmd, prog) = self.command(base, extra)?;
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = cmd.spawn().map_err(|e| self.spawn_error(&prog, &e))?;
         let out = child.wait_with_output().map_err(|e| Error::Clipboard(e.to_string()))?;
         if !out.status.success() {
-            let msg = String::from_utf8_lossy(&out.stderr);
-            let msg = msg.trim();
-            return Err(Error::Clipboard(if msg.is_empty() {
-                trf!("{prog} failed", "{prog} a échoué")
-            } else {
-                msg.to_owned()
-            }));
+            return Err(Self::failure(&prog, out.status, &out.stderr));
         }
         Ok(out.stdout)
     }
 
+    /// Lance une commande d'écriture avec `data` sur son entrée.
+    ///
+    /// `wl-copy` et `xclip -i` se détachent : un processus reste en arrière-plan pour servir le
+    /// presse-papiers jusqu'à la prochaine copie, et il hérite de la sortie et des erreurs. On
+    /// n'attend donc que la fin du premier processus : sortie vers /dev/null, erreurs dans un
+    /// fichier temporaire (un tube resterait ouvert par le processus de fond, et le lire jusqu'au
+    /// bout bloquerait jusqu'à la copie suivante).
+    fn write(&self, base: &[String], extra: &[&str], data: &[u8]) -> Result<()> {
+        let (mut cmd, prog) = self.command(base, extra)?;
+        let mut err_file = stderr_file()?;
+        cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(err_file.try_clone()?);
+        let mut child = cmd.spawn().map_err(|e| self.spawn_error(&prog, &e))?;
+        let written = match child.stdin.take() {
+            Some(mut stdin) => stdin.write_all(data),
+            None => Ok(()),
+        };
+        let status = child.wait().map_err(|e| Error::Clipboard(e.to_string()))?;
+        if !status.success() {
+            let mut stderr = Vec::new();
+            err_file.seek(SeekFrom::Start(0))?;
+            err_file.take(64 << 10).read_to_end(&mut stderr)?;
+            return Err(Self::failure(&prog, status, &stderr));
+        }
+        written.map_err(|e| Error::Clipboard(trf!("write: {e}", "écriture : {e}")))
+    }
+
     fn list_types(&self) -> Result<Vec<String>> {
         let out = match self.kind {
-            Kind::Wayland => self.run(&self.paste, &["--list-types"], None)?,
-            Kind::X11 => self.run(&self.paste, &["-t", "TARGETS", "-o"], None)?,
+            Kind::Wayland => self.read(&self.paste, &["--list-types"])?,
+            Kind::X11 => self.read(&self.paste, &["-t", "TARGETS", "-o"])?,
         };
         Ok(String::from_utf8_lossy(&out).lines().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect())
     }
@@ -108,8 +137,8 @@ impl Backend {
             Error::Clipboard(tr!("the clipboard holds no image", "le presse-papiers ne contient pas d'image").into())
         })?;
         let bytes = match self.kind {
-            Kind::Wayland => self.run(&self.paste, &["--no-newline", "--type", mime], None)?,
-            Kind::X11 => self.run(&self.paste, &["-t", mime, "-o"], None)?,
+            Kind::Wayland => self.read(&self.paste, &["--no-newline", "--type", mime])?,
+            Kind::X11 => self.read(&self.paste, &["-t", mime, "-o"])?,
         };
         if bytes.is_empty() || bytes.len() > MAX_CLIPBOARD {
             return Err(Error::Clipboard(
@@ -124,11 +153,21 @@ impl Backend {
     pub fn write_image(&self, img: &RgbaImage) -> Result<()> {
         let png = encode_png(img, None)?;
         match self.kind {
-            Kind::Wayland => self.run(&self.copy, &["--type", "image/png"], Some(&png))?,
-            Kind::X11 => self.run(&self.copy, &["-t", "image/png", "-i"], Some(&png))?,
-        };
-        Ok(())
+            Kind::Wayland => self.write(&self.copy, &["--type", "image/png"], &png),
+            Kind::X11 => self.write(&self.copy, &["-t", "image/png", "-i"], &png),
+        }
     }
+}
+
+/// Fichier anonyme pour les erreurs d'une commande : créé puis aussitôt supprimé, il vit tant
+/// qu'il reste ouvert.
+fn stderr_file() -> Result<std::fs::File> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("grain-clipboard-{}-{n}.err", std::process::id()));
+    let file = std::fs::File::options().read(true).write(true).create_new(true).open(&path)?;
+    let _ = std::fs::remove_file(&path);
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -203,6 +242,34 @@ mod tests {
         let copied = std::fs::read(d.join("copied")).unwrap();
         assert_eq!(decode_bytes(&copied).unwrap().image, img);
         assert!(std::fs::read_to_string(d.join("copy-args")).unwrap().contains("image/png"));
+    }
+
+    /// Le vrai `wl-copy` (comme `xclip -i`) se détache : un processus reste en arrière-plan pour
+    /// servir le presse-papiers, avec la sortie et les erreurs héritées. La copie doit rendre la
+    /// main dès que le premier processus se termine, sans attendre celui de fond (régression : la
+    /// copie ne finissait jamais).
+    #[test]
+    fn copy_returns_while_the_copy_tool_keeps_serving_in_the_background() {
+        let d = dir("detach");
+        let copy = d.join("copy.sh");
+        std::fs::write(&copy, format!("cat > '{0}/copied'\nsleep 30 &\nexit 0\n", d.display())).unwrap();
+        let be = Backend { kind: Kind::Wayland, paste: vec![], copy: vec!["sh".into(), copy.display().to_string()] };
+        let img = RgbaImage::filled(4, 4, [1, 2, 3, 255]).unwrap();
+        let t0 = std::time::Instant::now();
+        be.write_image(&img).unwrap();
+        assert!(t0.elapsed() < std::time::Duration::from_secs(10), "la copie a attendu le processus de fond");
+        assert!(std::fs::read(d.join("copied")).is_ok_and(|b| !b.is_empty()));
+    }
+
+    #[test]
+    fn copy_failure_keeps_the_tool_message() {
+        let d = dir("copyfail");
+        let copy = d.join("copy.sh");
+        std::fs::write(&copy, "cat > /dev/null\necho 'Failed to connect to a Wayland server' >&2\nexit 1\n").unwrap();
+        let be = Backend { kind: Kind::Wayland, paste: vec![], copy: vec!["sh".into(), copy.display().to_string()] };
+        let img = RgbaImage::filled(4, 4, [1, 2, 3, 255]).unwrap();
+        let err = be.write_image(&img).unwrap_err().to_string();
+        assert!(err.contains("Failed to connect"), "{err}");
     }
 
     #[test]
