@@ -182,7 +182,8 @@ Sur le téléphone :
   carte à la main arrête aussi le suivi ;
 - **choisir un endroit** : toucher la carte dans le vide y pose une épingle
   (toucher ailleurs la déplace, la toucher l'annule) ; toucher un nœud le
-  sélectionne (le retoucher annule) ;
+  sélectionne (le retoucher annule). Quand quelque chose est sélectionné,
+  toucher le vide défait seulement la sélection, sans poser d'épingle ;
 - **notes de terrain** : une fois un endroit ou un nœud choisi, le bouton
   rond « + » crée une note à l'épingle, ou **rattachée au nœud** (pastille
   sur le nœud, notes listées dans son détail). On saisit son texte au

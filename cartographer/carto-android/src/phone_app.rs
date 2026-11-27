@@ -1037,11 +1037,10 @@ impl PhoneApp {
                         self.selected = Some(item);
                         self.pin = None;
                     }
-                    // Dans le vide : l'épingle va là.
-                    None => {
-                        self.selected = None;
-                        self.pin = resp.pointer_plan;
-                    }
+                    // Dans le vide : défait la sélection s'il y en a une
+                    // (sans épingle), sinon l'épingle va là.
+                    None if self.selected.is_some() => self.selected = None,
+                    None => self.pin = resp.pointer_plan,
                 }
             }
 
