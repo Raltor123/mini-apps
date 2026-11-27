@@ -10,6 +10,7 @@ pub mod geom;
 pub mod plan;
 pub mod search;
 pub mod text_search;
+pub mod transfer;
 
 pub use plan::{Area, Background, Edge, EdgeKind, Node, NodeId, Note, NoteId, Plan};
 
