@@ -71,6 +71,10 @@ pub struct Job {
     pub tags: Option<Tags>,
     /// Les morceaux Deezer trouvés au téléchargement.
     pub candidates: Option<Vec<Candidate>>,
+    /// Note du morceau Deezer retenu au téléchargement (`None` : aucun).
+    pub match_score: Option<f32>,
+    /// Coupe et métadonnées vues (enregistrées, ou passées telles quelles).
+    pub reviewed: bool,
     /// Le passage gardé, si le fichier a été coupé.
     pub cut: Option<(f64, f64)>,
     /// Le fichier entier, mis de côté à la première coupe.
@@ -78,6 +82,18 @@ pub struct Job {
     /// Coupe ou étiquettes en cours d'écriture.
     pub editing: bool,
     pub edit_error: Option<String>,
+}
+
+impl Job {
+    /// Un MP3 dont le morceau n'a pas été reconnu avec certitude, pas encore
+    /// vérifié.
+    pub fn needs_review(&self) -> bool {
+        self.kind == Kind::Mp3
+            && !self.reviewed
+            && self.tags.is_some()
+            && !matches!(self.state, State::Failed(_) | State::Cancelled)
+            && self.match_score.is_none_or(|s| s < matching::CONFIDENT)
+    }
 }
 
 /// Ce que l'on change sur un fichier téléchargé.
@@ -98,7 +114,7 @@ struct Edited {
 
 enum Event {
     State(State),
-    Matched { tags: Tags, candidates: Option<Vec<Candidate>> },
+    Matched { tags: Tags, candidates: Option<Vec<Candidate>>, score: Option<f32> },
     Done(PathBuf),
     Edited(Result<Edited, String>),
 }
@@ -127,6 +143,8 @@ impl Jobs {
             file: None,
             tags: None,
             candidates: None,
+            match_score: None,
+            reviewed: false,
             cut: None,
             original: None,
             editing: false,
@@ -161,9 +179,10 @@ impl Jobs {
                     // Un fil annulé peut encore envoyer une étape.
                     Event::State(_) if job.state == State::Cancelled => {}
                     Event::State(s) => job.state = s,
-                    Event::Matched { tags, candidates } => {
+                    Event::Matched { tags, candidates, score } => {
                         job.tags = Some(tags);
                         job.candidates = candidates;
+                        job.match_score = score;
                     }
                     Event::Done(file) => {
                         job.file = Some(file);
@@ -178,6 +197,7 @@ impl Jobs {
                                 job.cut = e.cut;
                                 job.original = e.original;
                                 job.edit_error = None;
+                                job.reviewed = true;
                             }
                             Err(e) => job.edit_error = Some(e),
                         }
@@ -236,6 +256,25 @@ impl Jobs {
                 Err(_) => break,
             }
         }
+    }
+
+    pub fn mark_reviewed(&mut self, id: u64) {
+        if let Some(job) = self.list.iter_mut().find(|j| j.id == id) {
+            job.reviewed = true;
+        }
+    }
+
+    /// Le téléchargement avant (`step` = -1) ou après (1) `id` dans la liste.
+    pub fn neighbour(&self, id: u64, step: isize) -> Option<u64> {
+        let i = self.list.iter().position(|j| j.id == id)? as isize + step;
+        usize::try_from(i).ok().and_then(|i| self.list.get(i)).map(|j| j.id)
+    }
+
+    /// Le prochain à vérifier après `id` (en reprenant au début).
+    pub fn next_to_review(&self, id: Option<u64>) -> Option<u64> {
+        let start = id.and_then(|id| self.list.iter().position(|j| j.id == id)).map_or(0, |i| i + 1);
+        let n = self.list.len();
+        (0..n).map(|k| &self.list[(start + k) % n.max(1)]).find(|j| j.needs_review() && Some(j.id) != id).map(|j| j.id)
     }
 
     /// Relance un téléchargement échoué ou annulé.
@@ -382,9 +421,9 @@ impl Work {
     }
 
     fn download(&self, send: &dyn Fn(Event)) -> Result<PathBuf, String> {
-        let (tags, candidates) = match (self.kind, self.meta) {
-            (Kind::Video { .. }, _) => (None, None),
-            (Kind::Mp3, MetaPlan::FromVideo) => (Some(Tags::from_video(&self.video, None)), None),
+        let (tags, candidates, score) = match (self.kind, self.meta) {
+            (Kind::Video { .. }, _) => (None, None, None),
+            (Kind::Mp3, MetaPlan::FromVideo) => (Some(Tags::from_video(&self.video, None)), None, None),
             (Kind::Mp3, MetaPlan::Auto) => {
                 send(Event::State(State::Matching));
                 let found = matching::find(&Target::of(&self.video, None)).ok();
@@ -396,11 +435,12 @@ impl Work {
                     }
                     None => Tags::from_video(&self.video, None),
                 };
-                (Some(tags), found)
+                let score = best.map(|c| c.score);
+                (Some(tags), found, score)
             }
         };
         if let Some(tags) = &tags {
-            send(Event::Matched { tags: tags.clone(), candidates });
+            send(Event::Matched { tags: tags.clone(), candidates, score });
         }
         if self.cancel.load(Ordering::Relaxed) {
             return Err(ytdlp::CANCELLED.to_string());
@@ -452,6 +492,29 @@ pub fn speed_text(bytes_per_sec: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn navigation_and_review() {
+        let mut jobs = Jobs::default();
+        let ids: Vec<u64> = (0..4).map(|_| jobs.add(Video::default(), Kind::Mp3, MetaPlan::Auto)).collect();
+        assert_eq!(jobs.neighbour(ids[0], -1), None);
+        assert_eq!(jobs.neighbour(ids[0], 1), Some(ids[1]));
+        assert_eq!(jobs.neighbour(ids[3], 1), None);
+        // Reconnu avec certitude, pas reconnu, pas encore cherché, vidéo.
+        for (i, score) in [Some(0.9), Some(0.5), None].into_iter().enumerate() {
+            jobs.list[i].tags = Some(Tags::default());
+            jobs.list[i].match_score = score;
+        }
+        jobs.list[2].state = State::Done;
+        jobs.list[3].kind = Kind::Video { max_height: None };
+        let to_check: Vec<bool> = jobs.list.iter().map(Job::needs_review).collect();
+        assert_eq!(to_check, [false, true, true, false]);
+        assert_eq!(jobs.next_to_review(None), Some(ids[1]));
+        assert_eq!(jobs.next_to_review(Some(ids[1])), Some(ids[2]));
+        assert_eq!(jobs.next_to_review(Some(ids[2])), Some(ids[1]), "reprend au début");
+        jobs.mark_reviewed(ids[1]);
+        assert_eq!(jobs.next_to_review(Some(ids[2])), None);
+    }
 
     fn wait(jobs: &mut Jobs, engine: &Engine, settings: &Settings, until: impl Fn(&Job) -> bool) {
         let ctx = egui::Context::default();

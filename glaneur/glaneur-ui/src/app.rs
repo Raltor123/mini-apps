@@ -94,6 +94,8 @@ pub struct App {
     jobs: Jobs,
     tab: Tab,
     show_settings: bool,
+    /// Faire défiler la liste des téléchargements jusqu'à celui ouvert.
+    scroll_to_job: bool,
     /// Télécharger le MP3 du lien dès qu'il est lu (`glaneur --mp3 <lien>`).
     mp3_when_loaded: bool,
     ctx: egui::Context,
@@ -131,6 +133,7 @@ impl App {
             tab: Tab::List,
             show_settings: false,
             mp3_when_loaded: false,
+            scroll_to_job: false,
             ctx: ctx.clone(),
         };
         app.apply_engine_settings();
@@ -174,7 +177,8 @@ impl App {
         self.submit();
     }
 
-    /// Télécharge tout de suite le MP3 d'un lien de vidéo.
+    /// Télécharge tout de suite le MP3 d'un lien de vidéo (ou de toutes les
+    /// vidéos d'une playlist).
     pub fn download_mp3_of(&mut self, link: &str) {
         self.mp3_when_loaded = true;
         self.open_text(link);
@@ -250,6 +254,18 @@ impl App {
                         self.checked.clear();
                     }
                     self.list = List::Search { query, videos, asked };
+                    self.playlist_hint = None;
+                }
+                Ok(Loaded::Playlist(p)) if std::mem::take(&mut self.mp3_when_loaded) => {
+                    let first = p.entries.len();
+                    for v in p.entries.clone() {
+                        self.download_mp3(v, false);
+                    }
+                    if let Some(job) = self.jobs.list.iter().rev().nth(first.saturating_sub(1)) {
+                        let id = job.id;
+                        self.open_job(id);
+                    }
+                    self.list = List::Playlist(p);
                     self.playlist_hint = None;
                 }
                 Ok(Loaded::Playlist(p)) => {
@@ -329,6 +345,7 @@ impl App {
         let mut editor = Editor::new(&self.ctx, job);
         editor.sync(job, &self.ffmpeg);
         self.side = Side::Job(Box::new(editor));
+        self.scroll_to_job = true;
         self.want_details(&video);
         self.tab = Tab::Side;
     }
@@ -367,9 +384,32 @@ impl App {
         if ui.input(|i| i.key_pressed(Key::Escape)) && !self.show_settings {
             self.stop_playback();
         }
-        // Espace : lecture / pause, hors saisie.
+        // Espace : lecture / pause ; Page préc. / suiv. : téléchargement
+        // précédent / suivant (hors saisie). Ctrl+Entrée : enregistrer et
+        // passer au suivant.
         if !typing && ui.input(|i| i.key_pressed(Key::Space)) {
             self.toggle_playback();
+        }
+        if let Side::Job(editor) = &self.side {
+            let id = editor.job;
+            let step = ui.input(|i| {
+                if i.key_pressed(Key::PageDown) {
+                    1
+                } else if i.key_pressed(Key::PageUp) {
+                    -1
+                } else {
+                    0
+                }
+            });
+            if !typing
+                && step != 0
+                && let Some(other) = self.jobs.neighbour(id, step)
+            {
+                self.open_job(other);
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::Enter)) {
+                self.save_and_next();
+            }
         }
         self.settings_window(ui.ctx());
 
@@ -682,8 +722,12 @@ impl App {
         let Side::Job(editor) = &mut self.side else { return };
         let Some(job) = self.jobs.get(editor.job) else { return };
         let platform = self.platform.as_ref();
-        video_header(ui, &job.video, 240.0, platform);
         let mut action = None;
+        if self.jobs.list.len() > 1 {
+            action = navigation(ui, &self.jobs, job.id);
+            ui.separator();
+        }
+        video_header(ui, &job.video, 240.0, platform);
         ui.horizontal_wrapped(|ui| {
             ui.strong(kind_label(job.kind));
             job_status(ui, job);
@@ -692,7 +736,15 @@ impl App {
         if let Some(file) = &job.file {
             ui.weak(file.display().to_string());
         }
-        if let Some(c) = editor.meta.as_ref().and_then(|m| m.recognized()) {
+        if job.needs_review() {
+            ui.colored_label(
+                Color32::from_rgb(220, 150, 40),
+                tr!(
+                    "⚠ Song not recognized for sure: check the metadata.",
+                    "⚠ Morceau pas reconnu avec certitude : vérifiez les métadonnées."
+                ),
+            );
+        } else if let Some(c) = editor.meta.as_ref().and_then(|m| m.recognized()) {
             ui.colored_label(
                 Color32::from_rgb(60, 170, 90),
                 trf!("♫ Recognized: {} — {}", "♫ Reconnue : {} — {}", c.track.artist.name, c.track.title),
@@ -724,6 +776,32 @@ impl App {
         }
     }
 
+    /// Enregistre ce qui a changé (ou note le téléchargement comme vu), puis
+    /// passe au suivant de la liste.
+    fn save_and_next(&mut self) {
+        let Side::Job(editor) = &self.side else { return };
+        let Some(job) = self.jobs.get(editor.job) else { return };
+        let (id, edit, done) = (job.id, editor.edit(job), job.state == State::Done);
+        match edit {
+            Some(edit) if done && !job.editing => self.apply(id, edit),
+            Some(_) => return,
+            None if done => self.jobs.mark_reviewed(id),
+            None => {}
+        }
+        if let Some(next) = self.jobs.neighbour(id, 1) {
+            self.open_job(next);
+        }
+    }
+
+    fn apply(&mut self, id: u64, edit: crate::jobs::Edit) {
+        if let Side::Job(editor) = &mut self.side {
+            editor.player.stop();
+        }
+        let cache = self.platform.cache_dir();
+        let exact = self.settings.precise_cut;
+        self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact, &self.ctx);
+    }
+
     /// Le bouton qui enregistre coupe et métadonnées, en bas du panneau
     /// (toujours visible).
     fn save_bar(&mut self, ui: &mut egui::Ui) {
@@ -731,13 +809,23 @@ impl App {
         let Some(job) = self.jobs.get(editor.job) else { return };
         let edit = editor.edit(job);
         let ready = job.state == State::Done && !job.editing;
-        let mut save = false;
+        let has_next = self.jobs.neighbour(job.id, 1).is_some();
+        let (mut save, mut next) = (false, false);
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let button =
-                egui::Button::new(RichText::new(tr!("Save changes", "Enregistrer les modifications")).strong())
-                    .min_size(vec2(ui.available_width().min(280.0), 34.0));
+                egui::Button::new(RichText::new(tr!("Save", "Enregistrer")).strong()).min_size(vec2(120.0, 34.0));
             save = ui.add_enabled(ready && edit.is_some(), button).clicked();
+            if has_next {
+                let label = if edit.is_some() {
+                    tr!("Save and next ▶", "Enregistrer et suivant ▶")
+                } else {
+                    tr!("Next ▶", "Suivant ▶")
+                };
+                let enabled = edit.is_none() || ready;
+                let button = egui::Button::new(RichText::new(label).strong()).min_size(vec2(120.0, 34.0));
+                next = ui.add_enabled(enabled, button).on_hover_text(tr!("Ctrl+Enter", "Ctrl+Entrée")).clicked();
+            }
             if job.editing {
                 ui.spinner();
             }
@@ -749,12 +837,11 @@ impl App {
             ui.colored_label(ui.visuals().error_fg_color, e);
         }
         ui.add_space(4.0);
-        if save && let Some(edit) = edit {
-            let id = job.id;
-            editor.player.stop();
-            let cache = self.platform.cache_dir();
-            let exact = self.settings.precise_cut;
-            self.jobs.apply(id, edit, self.ffmpeg.clone(), cache, exact, &self.ctx);
+        let id = job.id;
+        if next {
+            self.save_and_next();
+        } else if save && let Some(edit) = edit {
+            self.apply(id, edit);
         }
     }
 
@@ -791,6 +878,19 @@ impl App {
     fn downloads_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.strong(tr!("Downloads", "Téléchargements"));
+            let to_check = self.jobs.list.iter().filter(|j| j.needs_review()).count();
+            if to_check > 0
+                && ui
+                    .button(trf!("⚠ Check ({})", "⚠ Vérifier ({})", to_check))
+                    .on_hover_text(tr!(
+                        "Open the songs that were not recognized for sure, one after the other",
+                        "Ouvrir l'un après l'autre les morceaux pas reconnus avec certitude"
+                    ))
+                    .clicked()
+                && let Some(id) = self.jobs.next_to_review(None)
+            {
+                self.open_job(id);
+            }
             if self.jobs.list.iter().any(|j| j.state == State::Done || j.state == State::Cancelled)
                 && ui.small_button(tr!("Clear finished", "Retirer les terminés")).clicked()
             {
@@ -812,7 +912,7 @@ impl App {
         };
         let mut action = None;
         egui::ScrollArea::vertical().id_salt("jobs").auto_shrink([false, false]).show(ui, |ui| {
-            for job in self.jobs.list.iter().rev() {
+            for job in &self.jobs.list {
                 let row = ui.horizontal(|ui| {
                     if let Some(url) = &job.video.thumbnail {
                         ui.add(egui::Image::new(url.as_str()).fit_to_exact_size(vec2(64.0, 36.0)).corner_radius(3.0));
@@ -831,6 +931,13 @@ impl App {
                             let cut = job.cut.map(|(a, b)| format!(" · ✂ {}–{}", time::format(a), time::format(b)));
                             ui.weak(format!("{}{}", kind_label(job.kind), cut.unwrap_or_default()));
                             job_status(ui, job);
+                            if job.needs_review() {
+                                ui.colored_label(Color32::from_rgb(220, 150, 40), tr!("⚠ to check", "⚠ à vérifier"))
+                                    .on_hover_text(tr!(
+                                        "Song not recognized for sure: check the metadata",
+                                        "Morceau pas reconnu avec certitude : vérifiez les métadonnées"
+                                    ));
+                            }
                         });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -848,6 +955,9 @@ impl App {
                         }
                     });
                 });
+                if shown == Some(job.id) && std::mem::take(&mut self.scroll_to_job) {
+                    row.response.scroll_to_me(Some(Align::Center));
+                }
                 if row.response.interact(egui::Sense::click()).clicked() {
                     action = Some(JobAction::Show(job.id));
                 }
@@ -946,6 +1056,37 @@ enum JobAction {
     Retry(u64),
     Open(String),
     Show(u64),
+}
+
+/// ◀ n / N ▶, et le prochain morceau à vérifier.
+fn navigation(ui: &mut egui::Ui, jobs: &Jobs, id: u64) -> Option<JobAction> {
+    let mut action = None;
+    let n = jobs.list.len();
+    let pos = jobs.list.iter().position(|j| j.id == id).map_or(0, |i| i + 1);
+    ui.horizontal(|ui| {
+        let (prev, next) = (jobs.neighbour(id, -1), jobs.neighbour(id, 1));
+        if ui
+            .add_enabled(prev.is_some(), egui::Button::new("◀"))
+            .on_hover_text(tr!("Previous (Page Up)", "Précédent (Page préc.)"))
+            .clicked()
+        {
+            action = prev.map(JobAction::Show);
+        }
+        ui.label(format!("{pos} / {n}"));
+        if ui
+            .add_enabled(next.is_some(), egui::Button::new("▶"))
+            .on_hover_text(tr!("Next (Page Down)", "Suivant (Page suiv.)"))
+            .clicked()
+        {
+            action = next.map(JobAction::Show);
+        }
+        let to_check = jobs.list.iter().filter(|j| j.needs_review() && j.id != id).count();
+        if to_check > 0 && ui.button(trf!("⚠ Next to check ({})", "⚠ Suivant à vérifier ({})", to_check)).clicked()
+        {
+            action = jobs.next_to_review(Some(id)).map(JobAction::Show);
+        }
+    });
+    action
 }
 
 /// Annuler, réessayer, ouvrir le fichier ou son dossier.

@@ -181,7 +181,7 @@ impl eframe::App for DesktopApp {
 fn main() -> eframe::Result {
     let platform = Desktop;
     // `glaneur <recherche ou lien>` : lance la recherche, ouvre le lien ;
-    // `glaneur --mp3 <lien>` : télécharge son MP3.
+    // `glaneur --mp3 <lien>` : télécharge son MP3 (ceux d'une playlist).
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mp3 = args.first().is_some_and(|a| a == "--mp3");
     if mp3 {

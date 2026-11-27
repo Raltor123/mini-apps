@@ -81,6 +81,7 @@ glaneur                                   # fenêtre vide
 glaneur stromae alors on danse            # lance la recherche
 glaneur 'https://youtu.be/VHoT4N43jK8'    # ouvre la vidéo
 glaneur --mp3 'https://youtu.be/VHoT4N43jK8'   # télécharge son MP3
+glaneur --mp3 'https://www.youtube.com/playlist?list=…'   # tous les MP3
 glaneur 'https://www.youtube.com/playlist?list=…'
 ```
 
@@ -135,6 +136,13 @@ miniature YouTube) et le lien de la vidéo.
 
 **Téléchargements** (en bas) : avancement, débit et temps restant ; annuler,
 réessayer, ouvrir le fichier ou son dossier.
+
+**Toute une série** (une playlist…) se règle un morceau après l'autre :
+◀ / ▶ en haut du panneau (ou Page préc. / Page suiv.) passent au
+téléchargement précédent ou suivant, et **Enregistrer et suivant**
+(Ctrl+Entrée) enregistre puis ouvre le suivant (**Suivant** s'il n'y a rien
+à changer). Les MP3 dont le morceau n'a pas été reconnu avec certitude sont
+marqués « ⚠ à vérifier » : **⚠ Vérifier** les ouvre l'un après l'autre.
 
 **Réglages** (⚙) : dossiers des MP3 et des vidéos (par défaut ceux de
 `~/.config/user-dirs.dirs`, sinon `~/Music` et `~/Videos`), qualité vidéo, téléchargements simultanés, coupes exactes, métadonnées
