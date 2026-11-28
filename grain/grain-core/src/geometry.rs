@@ -1,4 +1,6 @@
-//! Rectangles et ancres.
+//! Rectangles, ancres, rotations et symétries.
+
+use crate::tr;
 
 /// Rectangle entier. Les coordonnées sont signées : un calque peut dépasser le canevas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,6 +98,92 @@ impl Anchor {
     }
 }
 
+/// Rotation par quart de tour ou symétrie de l'image entière.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transform {
+    /// 90° dans le sens des aiguilles d'une montre.
+    RotateCw,
+    /// 90° dans le sens inverse des aiguilles d'une montre.
+    RotateCcw,
+    Rotate180,
+    /// Miroir gauche-droite.
+    FlipHorizontal,
+    /// Miroir haut-bas.
+    FlipVertical,
+}
+
+impl Transform {
+    pub const ALL: [Transform; 5] = [
+        Transform::RotateCw,
+        Transform::RotateCcw,
+        Transform::Rotate180,
+        Transform::FlipHorizontal,
+        Transform::FlipVertical,
+    ];
+
+    /// Nom de l'opération, pour les menus et l'historique.
+    pub fn label(self) -> &'static str {
+        match self {
+            Transform::RotateCw => tr!("Rotate 90° clockwise", "Rotation de 90° horaire"),
+            Transform::RotateCcw => tr!("Rotate 90° counter-clockwise", "Rotation de 90° antihoraire"),
+            Transform::Rotate180 => tr!("Rotate 180°", "Rotation de 180°"),
+            Transform::FlipHorizontal => tr!("Flip horizontally", "Symétrie horizontale"),
+            Transform::FlipVertical => tr!("Flip vertically", "Symétrie verticale"),
+        }
+    }
+
+    /// Vrai si largeur et hauteur s'échangent.
+    pub fn swaps_axes(self) -> bool {
+        matches!(self, Transform::RotateCw | Transform::RotateCcw)
+    }
+
+    /// Taille après transformation d'une image `w × h`.
+    pub fn size(self, w: u32, h: u32) -> (u32, u32) {
+        if self.swaps_axes() { (h, w) } else { (w, h) }
+    }
+
+    /// Transformation qui défait celle-ci.
+    pub fn inverse(self) -> Transform {
+        match self {
+            Transform::RotateCw => Transform::RotateCcw,
+            Transform::RotateCcw => Transform::RotateCw,
+            t => t,
+        }
+    }
+
+    /// Où va le pixel `(x, y)` d'une image `w × h`.
+    pub fn map_pixel(self, x: u32, y: u32, w: u32, h: u32) -> (u32, u32) {
+        match self {
+            Transform::RotateCw => (h - 1 - y, x),
+            Transform::RotateCcw => (y, w - 1 - x),
+            Transform::Rotate180 => (w - 1 - x, h - 1 - y),
+            Transform::FlipHorizontal => (w - 1 - x, y),
+            Transform::FlipVertical => (x, h - 1 - y),
+        }
+    }
+
+    /// Place de `r` après transformation du cadre `frame`, dont le coin supérieur gauche
+    /// reste fixe. Les deux rectangles sont en coordonnées du monde ; `r` peut déborder du
+    /// cadre. Une position hors des `i32` est ramenée à la limite (cas absurde : un calque
+    /// à deux milliards de pixels du canevas).
+    pub fn map_rect(self, r: Rect, frame: Rect) -> Rect {
+        let (fw, fh) = (i64::from(frame.w), i64::from(frame.h));
+        // Position de `r` relative au cadre, puis bord opposé.
+        let (u0, v0) = (i64::from(r.x) - i64::from(frame.x), i64::from(r.y) - i64::from(frame.y));
+        let (u1, v1) = (u0 + i64::from(r.w), v0 + i64::from(r.h));
+        let (x, y) = match self {
+            Transform::RotateCw => (fh - v1, u0),
+            Transform::RotateCcw => (v0, fw - u1),
+            Transform::Rotate180 => (fw - u1, fh - v1),
+            Transform::FlipHorizontal => (fw - u1, v0),
+            Transform::FlipVertical => (u0, fh - v1),
+        };
+        let clamp = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let (w, h) = self.size(r.w, r.h);
+        Rect::new(clamp(i64::from(frame.x) + x), clamp(i64::from(frame.y) + y), w, h)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +203,36 @@ mod tests {
         assert_eq!(Anchor::TopLeft.place(old, 200, 80), Rect::new(0, 0, 200, 80));
         assert_eq!(Anchor::Center.place(old, 200, 80), Rect::new(-50, -15, 200, 80));
         assert_eq!(Anchor::BottomRight.place(old, 200, 80), Rect::new(-100, -30, 200, 80));
+    }
+
+    #[test]
+    fn transforms_map_pixels_and_rects_consistently() {
+        let frame = Rect::new(10, -5, 7, 4);
+        let layer = Rect::new(12, -4, 3, 2);
+        for t in Transform::ALL {
+            let out = t.map_rect(layer, frame);
+            let (fw, fh) = t.size(frame.w, frame.h);
+            assert_eq!((out.w, out.h), t.size(layer.w, layer.h), "{t:?}");
+            // Chaque pixel du calque, transformé dans le cadre, tombe dans le rectangle transformé.
+            for y in 0..layer.h {
+                for x in 0..layer.w {
+                    let (u, v) = ((layer.x - frame.x) as u32 + x, (layer.y - frame.y) as u32 + y);
+                    let (u2, v2) = t.map_pixel(u, v, frame.w, frame.h);
+                    assert!(u2 < fw && v2 < fh, "{t:?}");
+                    assert!(out.contains(frame.x + u2 as i32, frame.y + v2 as i32), "{t:?}");
+                }
+            }
+            // La transformation inverse, appliquée au cadre transformé, ramène le calque.
+            let new_frame = Rect::new(frame.x, frame.y, fw, fh);
+            assert_eq!(t.inverse().map_rect(out, new_frame), layer, "{t:?}");
+        }
+    }
+
+    #[test]
+    fn layers_outside_the_frame_follow_the_rotation() {
+        let frame = Rect::new(0, 0, 100, 50);
+        // Calque qui dépasse à gauche du canevas : après un quart de tour horaire, il dépasse en haut.
+        let r = Transform::RotateCw.map_rect(Rect::new(-20, 0, 30, 10), frame);
+        assert_eq!(r, Rect::new(40, -20, 10, 30));
     }
 }

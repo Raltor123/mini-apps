@@ -9,7 +9,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::error::{Error, Result, check_size};
-use crate::geometry::Rect;
+use crate::geometry::{Rect, Transform};
 use crate::image::RgbaImage;
 
 /// Côté d'une tuile, en pixels.
@@ -239,6 +239,15 @@ impl Raster {
         let mut out = Raster::new(clip.w, clip.h);
         out.write_rect(0, 0, clip.w, clip.h, &data);
         Some(out)
+    }
+
+    /// Raster tourné ou retourné. Un raster vide le reste, sans passer par une image pleine.
+    pub fn transformed(&self, t: Transform) -> Raster {
+        let (w, h) = t.size(self.width, self.height);
+        if self.allocated_tiles() == 0 {
+            return Raster::new(w, h);
+        }
+        Raster::from_image(&self.to_image().transformed(t))
     }
 
     /// Nombre de tuiles qui diffèrent (par identité) de celles de `other`.

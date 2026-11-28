@@ -48,6 +48,31 @@ fn new_crop_resize_and_info() {
 }
 
 #[test]
+fn rotate_and_flip() {
+    let d = dir("rotate");
+    let a = d.join("a.png");
+    let b = d.join("b.png");
+    let c = d.join("c.png");
+    // 3 × 2 : rouge en haut à gauche, le reste noir.
+    let mut img = image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 0, 255]));
+    img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+    img.save(&a).unwrap();
+
+    ok(&grain(&["rotate", a.to_str().unwrap(), "cw", "-o", b.to_str().unwrap()]));
+    let r = image::open(&b).unwrap().into_rgba8();
+    assert_eq!(r.dimensions(), (2, 3));
+    assert_eq!(r.get_pixel(1, 0).0, [255, 0, 0, 255], "le coin haut-gauche passe en haut à droite");
+
+    ok(&grain(&["flip", b.to_str().unwrap(), "h", "-o", c.to_str().unwrap()]));
+    let f = image::open(&c).unwrap().into_rgba8();
+    assert_eq!(f.get_pixel(0, 0).0, [255, 0, 0, 255]);
+
+    ok(&grain(&["rotate", c.to_str().unwrap(), "180", "-o", c.to_str().unwrap()]));
+    let h = image::open(&c).unwrap().into_rgba8();
+    assert_eq!(h.get_pixel(1, 2).0, [255, 0, 0, 255]);
+}
+
+#[test]
 fn bad_arguments_give_readable_errors() {
     let d = dir("errors");
     let out = d.join("x.png");

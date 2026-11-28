@@ -1,7 +1,7 @@
 //! Le document : canevas, pile de calques et historique.
 //!
 //! Toute modification passe par une [`Command`] réversible ; `Document::execute` l'applique et
-//! l'enregistre. Les opérations de plus haut niveau (`crop`, `resize_image`, `flatten`…)
+//! l'enregistre. Les opérations de plus haut niveau (`crop`, `resize_image`, `transform_image`…)
 //! valident leurs arguments **avant** de construire la commande, si bien qu'une erreur
 //! laisse le document intact.
 //!
@@ -11,7 +11,7 @@
 
 use crate::compose;
 use crate::error::{Error, Result, check_size};
-use crate::geometry::{Anchor, Rect};
+use crate::geometry::{Anchor, Rect, Transform};
 use crate::history::{DEFAULT_LIMIT, Entry, History};
 use crate::image::RgbaImage;
 use crate::layer::{Layer, LayerId, LayerProps};
@@ -544,6 +544,27 @@ impl Document {
         self.execute(tr!("Resize canvas", "Redimensionner le canevas"), Command::SetCanvas { old: self.canvas, new })
     }
 
+    /// Tourne ou retourne toute l'image : le canevas (dont le coin supérieur gauche reste en
+    /// place) et chaque calque, y compris ce qui dépasse du canevas et les calques
+    /// verrouillés, comme pour [`crop`](Self::crop). Les pixels sont recopiés tels quels :
+    /// l'opération est exacte et quatre quarts de tour ramènent l'image d'origine.
+    pub fn transform_image(&mut self, t: Transform) -> Result<()> {
+        let (w, h) = t.size(self.canvas.w, self.canvas.h);
+        let canvas = Rect::new(self.canvas.x, self.canvas.y, w, h);
+        let mut cmds = vec![Command::SetCanvas { old: self.canvas, new: canvas }];
+        for layer in &self.layers {
+            let b = t.map_rect(layer.bounds(), self.canvas);
+            cmds.push(Command::SetRaster {
+                id: layer.id,
+                old: layer.raster.clone(),
+                new: layer.raster.transformed(t),
+                old_offset: layer.props.offset,
+                new_offset: (b.x, b.y),
+            });
+        }
+        self.execute(t.label(), Command::Batch(cmds))
+    }
+
     // ---------------------------------------------------------------- rendu
 
     /// Compose une région quelconque (coordonnées du monde).
@@ -725,6 +746,58 @@ mod tests {
         d.undo();
         d.undo();
         assert_eq!(d.canvas(), Rect::new(0, 0, 100, 100));
+    }
+
+    #[test]
+    fn rotating_turns_the_canvas_and_every_layer_and_undoes() {
+        let mut d = Document::from_image(&pattern(60, 40), "photo").unwrap();
+        // Petit calque rouge en haut à gauche, qui dépasse du canevas à gauche.
+        let red = d.add_layer_from_image(&solid(10, 5, [255, 0, 0, 255]), "rouge", Some((-4, 0))).unwrap();
+        let mut p = d.layer(red).unwrap().props.clone();
+        p.locked = true;
+        d.set_layer_props(red, p).unwrap();
+        let before = d.render().unwrap();
+        let layers_before: Vec<_> = d.layers().iter().map(|l| (l.raster.to_image(), l.props.offset)).collect();
+
+        d.transform_image(Transform::RotateCw).unwrap();
+        assert_eq!(d.canvas(), Rect::new(0, 0, 40, 60));
+        let l = d.layer(red).unwrap();
+        assert_eq!(
+            (l.raster.width(), l.raster.height(), l.props.offset),
+            (5, 10, (35, -4)),
+            "le calque verrouillé suit"
+        );
+        assert_eq!(d.render().unwrap(), before.transformed(Transform::RotateCw));
+        assert_eq!(d.undo_name(), Some("Rotate 90° clockwise"));
+
+        for _ in 0..3 {
+            d.transform_image(Transform::RotateCw).unwrap();
+        }
+        assert_eq!(d.render().unwrap(), before, "quatre quarts de tour : l'image d'origine");
+        for _ in 0..4 {
+            assert!(d.undo());
+        }
+        let layers_after: Vec<_> = d.layers().iter().map(|l| (l.raster.to_image(), l.props.offset)).collect();
+        assert_eq!(layers_after, layers_before);
+        assert_eq!(d.canvas(), Rect::new(0, 0, 60, 40));
+    }
+
+    #[test]
+    fn every_transform_matches_the_flat_image_even_with_an_offset_canvas() {
+        let mut d = Document::from_image(&pattern(50, 30), "photo").unwrap();
+        d.add_layer_from_image(&solid(8, 6, [0, 200, 0, 255]), "vert", Some((30, 3))).unwrap();
+        d.crop(Rect::new(7, 2, 33, 21), false).unwrap();
+        for t in Transform::ALL {
+            let before = d.render().unwrap();
+            d.transform_image(t).unwrap();
+            assert_eq!(d.render().unwrap(), before.transformed(t), "{t:?}");
+            assert_eq!((d.canvas().x, d.canvas().y), (7, 2), "{t:?} : le coin du canevas reste en place");
+            d.undo();
+            assert_eq!(d.render().unwrap(), before, "{t:?}");
+        }
+        // Ce qui était caché par le recadrage revient intact.
+        d.crop(Rect::new(0, 0, 50, 30), false).unwrap();
+        assert_eq!(d.layers()[0].raster.to_image(), pattern(50, 30));
     }
 
     #[test]

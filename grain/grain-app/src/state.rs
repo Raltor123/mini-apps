@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use grain_core::{Anchor, Document, LayerId, Rect, RgbaImage};
+use grain_core::{Anchor, Document, LayerId, Rect, RgbaImage, Transform};
 use grain_core::{tr, trf};
 use grain_denoise::{Hooks, JpegModel, Params, Post, Preset};
 use grain_io::clipboard::Backend;
@@ -351,6 +351,25 @@ impl AppState {
         }
     }
 
+    /// Tourne ou retourne toute l'image.
+    pub fn transform_image(&mut self, t: Transform) {
+        // Un débruitage en cours rendrait un calque dans l'ancienne orientation.
+        if self.busy() {
+            self.fail(tr!("Wait for the current task to finish", "Attendez la fin de la tâche en cours"));
+            return;
+        }
+        match self.doc.transform_image(t) {
+            Ok(()) => {
+                // La grille 8×8 et le sous-échantillonnage du JPEG ne correspondent plus aux pixels.
+                self.models.clear();
+                self.selection = None;
+                let c = self.doc.canvas();
+                self.info(trf!("{}: {} × {}", "{} : {} × {}", t.label(), c.w, c.h));
+            }
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
     // ------------------------------------------------------------ tâches
 
     pub fn busy(&self) -> bool {
@@ -686,6 +705,21 @@ mod tests {
         s.apply_crop(false);
         assert_eq!(s.doc.canvas(), Rect::new(10, 10, 50, 40));
         assert!(s.selection.is_none());
+        s.undo();
+        assert_eq!(s.doc.canvas(), Rect::new(0, 0, 200, 100));
+    }
+
+    #[test]
+    fn rotating_swaps_the_canvas_and_drops_the_selection() {
+        let mut s = AppState::new();
+        s.new_document(200, 100, [9, 9, 9, 255]);
+        s.selection = Some(Rect::new(10, 10, 50, 40));
+        s.transform_image(Transform::RotateCcw);
+        assert_eq!(s.doc.canvas(), Rect::new(0, 0, 100, 200));
+        assert!(s.selection.is_none(), "la sélection ne désigne plus la même zone");
+        assert!(!s.notice.as_ref().unwrap().error);
+        s.transform_image(Transform::FlipHorizontal);
+        s.undo();
         s.undo();
         assert_eq!(s.doc.canvas(), Rect::new(0, 0, 200, 100));
     }

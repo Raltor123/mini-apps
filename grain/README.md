@@ -19,6 +19,8 @@ commande.
 - Recadrage non destructif (seul le cadre du canevas change), redimensionnement
   de l'image (Lanczos3 en lumière linéaire) ou du canevas (avec ancre),
   aplatissement.
+- Rotation de 90° dans un sens ou dans l'autre, de 180°, symétrie horizontale
+  ou verticale : toute l'image, calques compris, sans perte.
 - Copier l'image, coller une image (capture d'écran comprise) comme calque ou
   comme nouvelle image.
 - Débruitage du calque actif dans une tâche de fond, avec progression et bouton
@@ -82,7 +84,10 @@ grain photo.jpg      # ouvre une image ou un projet .ora
 | Zoom, déplacement                                         | molette, Espace + glisser          |
 
 Menu **Image** : recadrer, redimensionner l'image, redimensionner le canevas,
-aplatir, **Débruiter…**. Menu **Calque** : nouveau, dupliquer, supprimer,
+aplatir, tourner (90° horaire ou antihoraire, 180°), symétrie horizontale ou
+verticale, **Débruiter…**. Rotations et symétries s'appliquent à tous les
+calques (verrouillés compris, comme le recadrage) et à ce qui dépasse du
+canevas ; chacune s'annule d'un Ctrl+Z. Menu **Calque** : nouveau, dupliquer, supprimer,
 monter, descendre ; le panneau de droite règle les propriétés de chaque
 calque. Dans la boîte **Débruiter…**, « Moteur » choisit entre le moteur
 classique et un réseau de neurones.
@@ -103,6 +108,8 @@ grain denoise photo.jpg -o propre.png --lift 3 --sixteen-bit
 grain denoise photo.jpg -o propre.png --preset strong
 grain crop photo.jpg 100 50 800 600 -o coupe.png
 grain resize photo.jpg 1024 768 -o petit.jpg
+grain rotate photo.jpg cw -o droite.jpg                # cw, ccw ou 180
+grain flip photo.jpg horizontal -o miroir.jpg          # horizontal (h) ou vertical (v)
 grain new 1920 1080 -o fond.png --bg '#202020'
 grain paste -o colle.png                               # image du presse-papiers
 grain lift photo.jpg -o claire.png --ev 3              # éclaircit sans débruiter, pour comparer

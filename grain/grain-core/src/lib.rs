@@ -21,7 +21,7 @@ pub mod resample;
 pub use blend::BlendMode;
 pub use document::{Command, Document};
 pub use error::{Error, Result};
-pub use geometry::{Anchor, Rect};
+pub use geometry::{Anchor, Rect, Transform};
 pub use image::RgbaImage;
 pub use layer::{Layer, LayerId, LayerProps};
 pub use raster::{Raster, TILE, Tile};

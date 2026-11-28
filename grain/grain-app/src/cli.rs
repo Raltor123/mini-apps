@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use grain_core::{Document, Rect, RgbaImage, tr, trf};
+use grain_core::{Document, Rect, RgbaImage, Transform, tr, trf};
 use grain_denoise::{FloatImage, Hooks, JpegModel, Params, Post, Preset, Stage};
 use grain_io::{LoadedImage, SaveOptions, clipboard::Backend, jpeg::JpegInfo};
 
@@ -57,6 +57,22 @@ enum Cmd {
         #[arg(short, long)]
         out: PathBuf,
     },
+    #[command(about = tr!("Rotate by a quarter or half turn (lossless).", "Tourne d'un quart ou d'un demi-tour (sans perte)."))]
+    Rotate {
+        file: PathBuf,
+        #[arg(help = tr!("“cw” (clockwise), “ccw” (counter-clockwise) or “180”.", "« cw » (horaire), « ccw » (antihoraire) ou « 180 »."))]
+        turn: TurnArg,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    #[command(about = tr!("Mirror the image (lossless).", "Retourne l'image en miroir (sans perte)."))]
+    Flip {
+        file: PathBuf,
+        #[arg(help = tr!("“horizontal” (left-right) or “vertical” (top-bottom).", "« horizontal » (gauche-droite) ou « vertical » (haut-bas)."))]
+        axis: AxisArg,
+        #[arg(short, long)]
+        out: PathBuf,
+    },
     #[command(about = tr!("Denoise a photo: classic engine (luminance, chrominance, JPEG deblocking) or neural network.", "Débruite une photo : moteur classique (luminance, chrominance, déblocage JPEG) ou réseau de neurones."))]
     Denoise(DenoiseArgs),
     #[command(about = tr!("List the neural network models, or prepare one (`grain models install scunet-real`).", "Liste les modèles de réseaux de neurones, ou prépare l'un d'eux (`grain models install scunet-real`)."))]
@@ -101,6 +117,22 @@ enum ModelsCmd {
         #[arg(help = tr!("Tile size of the exported graph (multiple of 64).", "Taille de tuile du graphe exporté (multiple de 64)."), long, default_value_t = 512)]
         tile: usize,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum TurnArg {
+    Cw,
+    Ccw,
+    #[value(name = "180")]
+    Half,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum AxisArg {
+    #[value(alias = "h")]
+    Horizontal,
+    #[value(alias = "v")]
+    Vertical,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -561,6 +593,23 @@ pub fn run() -> Result<()> {
         Cmd::Resize { file, width, height, out } => {
             let l = load(&file)?;
             save(&out, &grain_core::resample::resize(&l.image, width, height)?, l.icc)
+        }
+        Cmd::Rotate { file, turn, out } => {
+            let t = match turn {
+                TurnArg::Cw => Transform::RotateCw,
+                TurnArg::Ccw => Transform::RotateCcw,
+                TurnArg::Half => Transform::Rotate180,
+            };
+            let l = load(&file)?;
+            save(&out, &l.image.transformed(t), l.icc)
+        }
+        Cmd::Flip { file, axis, out } => {
+            let t = match axis {
+                AxisArg::Horizontal => Transform::FlipHorizontal,
+                AxisArg::Vertical => Transform::FlipVertical,
+            };
+            let l = load(&file)?;
+            save(&out, &l.image.transformed(t), l.icc)
         }
         Cmd::Denoise(a) => cmd_denoise(a),
         Cmd::Models { action } => cmd_models(action),

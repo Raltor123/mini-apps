@@ -10,7 +10,7 @@ use egui::{
     Align2, Color32, Context, Key, PointerButton, Pos2, Rect as ERect, Sense, TextureHandle, TextureOptions, Vec2,
     pos2, vec2,
 };
-use grain_core::{Anchor, BlendMode, Rect, RgbaImage};
+use grain_core::{Anchor, BlendMode, Rect, RgbaImage, Transform};
 use grain_core::{i18n, tr, trf};
 use grain_denoise::Preset;
 
@@ -35,6 +35,7 @@ pub enum Cmd {
     CancelSelection,
     ResizeDialog,
     CanvasDialog,
+    Transform(Transform),
     Flatten,
     DenoiseDialog,
     NewLayer,
@@ -198,6 +199,12 @@ impl GrainApp {
             Cmd::CanvasDialog => {
                 let c = self.st.doc.canvas();
                 self.dlg.canvas = Some(CanvasDlg { w: c.w, h: c.h, anchor: Anchor::Center });
+            }
+            Cmd::Transform(t) => {
+                self.st.transform_image(t);
+                if t.swaps_axes() {
+                    self.fit();
+                }
             }
             Cmd::Flatten => self.st.flatten(),
             Cmd::DenoiseDialog => {
@@ -394,6 +401,10 @@ impl GrainApp {
             item(ui, tr!("Resize image…", "Redimensionner l'image…"), "", true, Cmd::ResizeDialog);
             item(ui, tr!("Resize canvas…", "Redimensionner le canevas…"), "", true, Cmd::CanvasDialog);
             item(ui, tr!("Flatten", "Aplatir"), "", true, Cmd::Flatten);
+            ui.separator();
+            for t in Transform::ALL {
+                item(ui, t.label(), "", !busy, Cmd::Transform(t));
+            }
             ui.separator();
             item(
                 ui,
@@ -1336,6 +1347,10 @@ mod tests {
         h.app.run(&ctx, Cmd::Duplicate);
         assert_eq!(h.app.st.doc.layers().len(), 3);
         h.app.run(&ctx, Cmd::LayerDown);
+        let c = h.app.st.doc.canvas();
+        h.app.run(&ctx, Cmd::Transform(Transform::RotateCw));
+        h.app.run(&ctx, Cmd::Transform(Transform::FlipVertical));
+        assert_eq!((h.app.st.doc.canvas().w, h.app.st.doc.canvas().h), (c.h, c.w));
         h.app.run(&ctx, Cmd::Flatten);
         assert_eq!(h.app.st.doc.layers().len(), 1);
         h.app.run(&ctx, Cmd::Fit);
