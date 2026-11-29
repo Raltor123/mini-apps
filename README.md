@@ -16,8 +16,8 @@ Chaque dossier est un projet cargo indépendant, avec son propre README
 
 Toutes les apps sont en anglais et en français : elles démarrent dans la
 langue du système (français pour une locale `fr*`, anglais sinon) et
-proposent de changer de langue (bouton « EN » / « FR », ou Ctrl+L dans
-pinmenu) ; le choix est retenu.
+proposent de changer de langue (dans les réglages, sous le bouton ⚙, ou
+Ctrl+L dans pinmenu) ; le choix est retenu.
 
 ## Compilation et installation
 
