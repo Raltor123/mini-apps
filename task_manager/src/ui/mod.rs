@@ -128,12 +128,7 @@ impl eframe::App for App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let before = i18n::current();
-                    i18n::selector(ui);
-                    if i18n::current() != before {
-                        // Noms des groupes calculés par le collecteur.
-                        self.collector.refresh_now();
-                    }
+                    self.settings_menu(ui);
                     ui.separator();
                     let mut paused = self.collector.paused.load(Ordering::Relaxed);
                     let label = if paused { tr!("▶ Resume", "▶ Reprendre") } else { "⏸ Pause" };
@@ -180,6 +175,48 @@ impl eframe::App for App {
             Tab::Volume => volume::volume_tab(&mut self.volume, &self.audio, ui),
         }
     }
+}
+
+impl App {
+    /// Bouton ⚙ des réglages et son menu.
+    fn settings_menu(&mut self, ui: &mut egui::Ui) {
+        settings_button(ui, |ui| {
+            if i18n::menu(ui) {
+                // Noms des groupes calculés par le collecteur.
+                self.collector.refresh_now();
+            }
+        });
+    }
+}
+
+/// Bouton ⚙ des réglages, avec son menu. L'engrenage est dessiné : les
+/// polices embarquées d'egui n'ont pas ce symbole.
+fn settings_button(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    let h = ui.spacing().interact_size.y;
+    let button = egui::Button::new("").min_size(egui::vec2(h * 1.2, h));
+    let config =
+        egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let (response, _) = egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, add_contents);
+    let color = ui.style().interact(&response).fg_stroke.color;
+    paint_gear(ui.painter(), response.rect.center(), h * 0.36, color);
+    response.on_hover_text(tr!("Settings", "Réglages"));
+}
+
+/// Engrenage à huit dents de rayon `r`.
+fn paint_gear(painter: &egui::Painter, center: egui::Pos2, r: f32, color: egui::Color32) {
+    const TEETH: usize = 8;
+    let step = std::f32::consts::TAU / TEETH as f32;
+    let points = (0..TEETH)
+        .flat_map(|i| {
+            [(0.0, 0.72), (0.18, 1.0), (0.5, 1.0), (0.68, 0.72)].map(|(frac, radius)| {
+                let a = (i as f32 + frac) * step;
+                center + egui::vec2(a.cos(), a.sin()) * r * radius
+            })
+        })
+        .collect();
+    let stroke = egui::Stroke::new(r * 0.2, color);
+    painter.add(egui::Shape::closed_line(points, stroke));
+    painter.circle_stroke(center, r * 0.3, stroke);
 }
 
 /// Barre d'état commune (messages, bouton pkexec).

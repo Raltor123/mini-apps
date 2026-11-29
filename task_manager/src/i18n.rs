@@ -28,12 +28,15 @@ impl Lang {
         }
     }
 
-    pub fn other(self) -> Lang {
+    /// Nom de la langue, dans cette langue.
+    pub fn native_name(self) -> &'static str {
         match self {
-            Lang::En => Lang::Fr,
-            Lang::Fr => Lang::En,
+            Lang::En => "English",
+            Lang::Fr => "Français",
         }
     }
+
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Fr];
 
     /// `en`, `fr_FR.UTF-8`, `fr-CA`… ; `None` pour une autre langue.
     pub fn parse(s: &str) -> Option<Lang> {
@@ -93,16 +96,20 @@ fn choose(lang: Lang) {
     }
 }
 
-/// Bouton de langue : affiche la langue courante (« EN » ou « FR ») et
-/// passe à l'autre d'un clic.
-pub fn selector(ui: &mut egui::Ui) {
-    let lang = current();
-    let other = lang.other();
-    let tip = tr!("Passer en français", "Switch to English");
-    if ui.button(lang.code().to_uppercase()).on_hover_text(tip).clicked() {
-        choose(other);
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(app_name().into()));
+/// Choix de la langue, dans le menu des réglages. Renvoie `true` si la
+/// langue a changé.
+pub fn menu(ui: &mut egui::Ui) -> bool {
+    ui.label(egui::RichText::new(tr!("Language", "Langue")).strong());
+    let current = current();
+    let mut changed = false;
+    for lang in Lang::ALL {
+        if ui.radio(lang == current, lang.native_name()).clicked() && lang != current {
+            choose(lang);
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(app_name().into()));
+            changed = true;
+        }
     }
+    changed
 }
 
 /// Nom de l'application dans la langue courante.

@@ -22,8 +22,9 @@ réglages audio (PulseAudio / PipeWire), dans une seule fenêtre.
   `~/.config/pipewire/pipewire.conf.d/`, avec redémarrage des démons.
 - **Détails** : liste brute de tous les processus.
 - Sous sway, la fenêtre s'ouvre en flottant.
-- Interface en anglais ou en français : langue du système par défaut,
-  bouton de langue « EN » / « FR » en haut à droite (le choix est retenu dans
+- Réglages sous le bouton ⚙ en haut à droite.
+- Interface en anglais ou en français : langue du système par défaut, à
+  changer dans les réglages (le choix est retenu dans
   `~/.config/task_manager/language`).
 
 ## Dépendances
