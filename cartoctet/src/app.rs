@@ -638,7 +638,7 @@ impl App {
             } else if ui.button(RichText::new(tr!("🔍 Scan", "🔍 Analyser")).strong()).clicked() || enter {
                 self.start_scan(ui.ctx());
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), i18n::selector);
+            ui.with_layout(Layout::right_to_left(Align::Center), settings_menu);
         });
 
         ui.add_space(4.0);
@@ -1469,6 +1469,36 @@ fn percent_bar(ui: &mut Ui, pct: f32) {
         FontId::proportional(12.0),
         Color32::from_gray(230),
     );
+}
+
+/// Bouton ⚙ des réglages, avec son menu. L'engrenage est dessiné : les
+/// polices embarquées d'egui n'ont pas ce symbole.
+fn settings_menu(ui: &mut egui::Ui) {
+    let h = ui.spacing().interact_size.y;
+    let button = egui::Button::new("").min_size(egui::vec2(h * 1.2, h));
+    let config =
+        egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let (response, _) = egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, i18n::menu);
+    let color = ui.style().interact(&response).fg_stroke.color;
+    paint_gear(ui.painter(), response.rect.center(), h * 0.36, color);
+    response.on_hover_text(tr!("Settings", "Réglages"));
+}
+
+/// Engrenage à huit dents de rayon `r`.
+fn paint_gear(painter: &egui::Painter, center: egui::Pos2, r: f32, color: egui::Color32) {
+    const TEETH: usize = 8;
+    let step = std::f32::consts::TAU / TEETH as f32;
+    let points = (0..TEETH)
+        .flat_map(|i| {
+            [(0.0, 0.72), (0.18, 1.0), (0.5, 1.0), (0.68, 0.72)].map(|(frac, radius)| {
+                let a = (i as f32 + frac) * step;
+                center + egui::vec2(a.cos(), a.sin()) * r * radius
+            })
+        })
+        .collect();
+    let stroke = egui::Stroke::new(r * 0.2, color);
+    painter.add(egui::Shape::closed_line(points, stroke));
+    painter.circle_stroke(center, r * 0.3, stroke);
 }
 
 #[cfg(test)]

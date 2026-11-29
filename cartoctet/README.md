@@ -19,9 +19,9 @@ sous forme d'arborescence triable et de carte proportionnelle (treemap).
 - Sélection multiple (Ctrl, Maj, Ctrl+A) et suppression groupée : vers la
   corbeille (`gio trash`) ou définitive.
 - Ouvrir un fichier ou le dossier qui le contient (`xdg-open`).
-- Interface en anglais ou en français : langue du système par défaut,
-  bouton de langue « EN » / « FR » en haut à droite (le choix est retenu dans
-  `~/.config/cartoctet/language`).
+- Interface en anglais ou en français : langue du système par défaut, à
+  changer dans les réglages (bouton ⚙ en haut à droite ; le choix est
+  retenu dans `~/.config/cartoctet/language`).
 
 ## Dépendances
 
