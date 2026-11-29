@@ -26,12 +26,15 @@ impl Lang {
         }
     }
 
-    pub fn other(self) -> Lang {
+    /// Nom de la langue, dans cette langue.
+    pub fn native_name(self) -> &'static str {
         match self {
-            Lang::En => Lang::Fr,
-            Lang::Fr => Lang::En,
+            Lang::En => "English",
+            Lang::Fr => "Français",
         }
     }
+
+    pub const ALL: [Lang; 2] = [Lang::En, Lang::Fr];
 
     /// `en`, `fr_FR.UTF-8`, `fr-CA`… ; `None` pour une autre langue.
     pub fn parse(s: &str) -> Option<Lang> {

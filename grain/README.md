@@ -27,9 +27,10 @@ commande.
   Annuler ; le résultat s'annule d'un Ctrl+Z.
 - Historique limité par la mémoire (1 Gio par défaut), pas par un nombre
   d'étapes.
-- Interface en anglais ou en français : langue du système par défaut, bouton
-  « EN » / « FR » à droite de la barre d'outils (le choix est retenu dans
-  `~/.config/grain/language`, et la ligne de commande le suit aussi).
+- Interface en anglais ou en français : langue du système par défaut, à
+  changer dans les réglages (bouton ⚙ à droite de la barre d'outils ; le
+  choix est retenu dans `~/.config/grain/language`, et la ligne de commande
+  le suit aussi).
 
 ## Dépendances
 
