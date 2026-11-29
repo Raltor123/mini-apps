@@ -83,6 +83,36 @@ struct Tiling {
     started: Instant,
 }
 
+/// Bouton ⚙ des réglages, avec son menu. L'engrenage est dessiné : les
+/// polices embarquées d'egui n'ont pas ce symbole.
+fn settings_button(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    let h = ui.spacing().interact_size.y;
+    let button = egui::Button::new("").min_size(egui::vec2(h * 1.2, h));
+    let config =
+        egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let (response, _) = egui::containers::menu::MenuButton::from_button(button).config(config).ui(ui, add_contents);
+    let color = ui.style().interact(&response).fg_stroke.color;
+    paint_gear(ui.painter(), response.rect.center(), h * 0.36, color);
+    response.on_hover_text(tr!("Settings", "Réglages"));
+}
+
+/// Engrenage à huit dents de rayon `r`.
+fn paint_gear(painter: &egui::Painter, center: egui::Pos2, r: f32, color: egui::Color32) {
+    const TEETH: usize = 8;
+    let step = std::f32::consts::TAU / TEETH as f32;
+    let points = (0..TEETH)
+        .flat_map(|i| {
+            [(0.0, 0.72), (0.18, 1.0), (0.5, 1.0), (0.68, 0.72)].map(|(frac, radius)| {
+                let a = (i as f32 + frac) * step;
+                center + egui::vec2(a.cos(), a.sin()) * r * radius
+            })
+        })
+        .collect();
+    let stroke = egui::Stroke::new(r * 0.2, color);
+    painter.add(egui::Shape::closed_line(points, stroke));
+    painter.circle_stroke(center, r * 0.3, stroke);
+}
+
 fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
@@ -1111,10 +1141,11 @@ impl App {
                 self.view.needs_fit = true;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let current = i18n::current();
-                egui::ComboBox::from_id_salt("lang").selected_text(current.native_name()).show_ui(ui, |ui| {
+                settings_button(ui, |ui| {
+                    ui.label(egui::RichText::new(tr!("Language", "Langue")).strong());
+                    let current = i18n::current();
                     for lang in i18n::Lang::ALL {
-                        if ui.selectable_label(lang == current, lang.native_name()).clicked() {
+                        if ui.radio(lang == current, lang.native_name()).clicked() && lang != current {
                             i18n::choose(lang, self.lang_file.as_deref());
                         }
                     }

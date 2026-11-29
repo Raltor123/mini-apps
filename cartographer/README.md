@@ -122,8 +122,8 @@ interface : `cartographer --send plan.cartograph [--no-image] [--to <téléphone
 (`--to` : nom, adresse ou numéro de série adb ; facultatif s'il n'y a
 qu'un téléphone).
 
-La langue (français / anglais) se choisit en haut à droite ; le choix est
-retenu dans `~/.config/cartographer/language`.
+La langue (français / anglais) se choisit dans les réglages (bouton ⚙ en
+haut à droite) ; le choix est retenu dans `~/.config/cartographer/language`.
 
 ## Appli Android
 
