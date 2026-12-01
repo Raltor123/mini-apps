@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L'interface est native (liblens_android.so, chargée par la
+     NativeActivity) ; MainActivity, en Java, ajoute ce qui demande l'API
+     Java. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.miniapps.distantlens"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+
+    <!-- targetSdk 34 : Android 15 impose l'affichage « bord à bord » (sous la
+         barre d'état) aux applis qui ciblent 35, ce que egui ne gère pas
+         encore sur Android. L'appli n'est pas publiée sur le Play Store,
+         ce choix est donc sans conséquence. -->
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+
+    <!-- Connexion de l'ordinateur sur le Wi-Fi. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:label="Distantlens"
+        android:icon="@mipmap/ic_launcher"
+        android:hasCode="true"
+        android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|locale|layoutDirection">
+            <meta-data android:name="android.app.lib_name" android:value="lens_android" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

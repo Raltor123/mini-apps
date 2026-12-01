@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["lens-core", "lens-ui", "lens-desktop"]
-default-members = ["lens-core", "lens-ui", "lens-desktop"]
+members = ["lens-core", "lens-ui", "lens-desktop", "lens-android"]
+default-members = ["lens-core", "lens-ui", "lens-desktop", "lens-android"]
 
 [workspace.package]
 version = "0.1.0"

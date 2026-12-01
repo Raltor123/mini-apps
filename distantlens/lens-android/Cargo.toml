@@ -1,0 +1,27 @@
+[package]
+name = "lens-android"
+version.workspace = true
+edition.workspace = true
+description = "Distantlens : application Android (la caméra du téléphone, envoyée à l'ordinateur)"
+
+[lib]
+name = "lens_android"
+# cdylib : la bibliothèque chargée par la NativeActivity ;
+# rlib : pour l'aperçu sur ordinateur (examples/preview.rs).
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lens-core.workspace = true
+lens-ui.workspace = true
+eframe = { workspace = true, features = ["default_fonts", "glow"] }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+jni = "0.22"
+eframe = { workspace = true, features = ["android-native-activity"] }
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[dev-dependencies]
+# Aperçu de l'interface du téléphone dans une fenêtre de bureau.
+eframe = { workspace = true, features = ["default"] }
