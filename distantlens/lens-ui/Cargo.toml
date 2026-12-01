@@ -1,0 +1,8 @@
+[package]
+name = "lens-ui"
+version.workspace = true
+edition.workspace = true
+description = "Distantlens : langue de l'interface et éléments egui communs au bureau et au téléphone"
+
+[dependencies]
+egui.workspace = true

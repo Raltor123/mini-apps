@@ -1,0 +1,10 @@
+[package]
+name = "distantlens"
+version.workspace = true
+edition.workspace = true
+description = "Distantlens : la caméra du téléphone comme webcam de l'ordinateur"
+
+[dependencies]
+lens-core.workspace = true
+lens-ui.workspace = true
+eframe = { workspace = true, features = ["default"] }

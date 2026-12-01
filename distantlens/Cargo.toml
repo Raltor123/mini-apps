@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["lens-core", "lens-ui", "lens-desktop"]
+default-members = ["lens-core", "lens-ui", "lens-desktop"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+lens-core = { path = "lens-core" }
+lens-ui = { path = "lens-ui" }
+egui = "0.37.0"
+eframe = { version = "0.37.0", default-features = false }
+
+[profile.release]
+lto = "thin"
+strip = true

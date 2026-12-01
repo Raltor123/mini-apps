@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Distantlens
+GenericName=Phone Webcam
+GenericName[fr]=Téléphone en webcam
+Comment=Use your phone's camera as a webcam, over Wi-Fi or adb
+Comment[fr]=Utiliser la caméra du téléphone comme webcam, par le Wi-Fi ou adb
+Exec=@BINDIR@/distantlens
+Icon=distantlens
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=webcam;camera;phone;android;wifi;v4l2;
+Keywords[fr]=webcam;caméra;téléphone;android;wifi;v4l2;
+StartupWMClass=distantlens
