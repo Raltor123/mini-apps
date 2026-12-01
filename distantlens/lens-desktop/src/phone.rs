@@ -50,7 +50,6 @@ impl Target {
     }
 
     /// Clé retenue pour se reconnecter : `wifi <ip:port>` ou `adb <série>`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "reconnexion par le service, à venir"))]
     pub fn key(&self) -> String {
         match self {
             Target::Wifi { addr, .. } => format!("wifi {addr}"),
@@ -58,7 +57,6 @@ impl Target {
         }
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "reconnexion par le service, à venir"))]
     pub fn from_key(key: &str, name: &str) -> Option<Target> {
         let (kind, rest) = key.trim().split_once(' ')?;
         match kind {
@@ -214,25 +212,45 @@ pub fn find_phones() -> Vec<Target> {
     found
 }
 
+/// Échec d'une connexion.
+#[derive(Debug)]
+pub enum ConnectFailure {
+    /// Refusée sur le téléphone : inutile de réessayer.
+    Refused(String),
+    /// Téléphone injoignable, appli fermée… : on peut réessayer.
+    Other(String),
+}
+
+impl std::fmt::Display for ConnectFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConnectFailure::Refused(m) | ConnectFailure::Other(m) => f.write_str(m),
+        }
+    }
+}
+
 /// Se connecte au téléphone (par adb, lance l'appli si elle n'écoute pas)
 /// et attend que la personne accepte.
-pub fn connect(target: &Target, me: &Connect) -> Result<Session, String> {
+pub fn connect(target: &Target, me: &Connect) -> Result<Session, ConnectFailure> {
+    use ConnectFailure::{Other, Refused};
     let addr = match target {
         Target::Wifi { addr, .. } => *addr,
         Target::Adb { serial, .. } => {
             let addr =
-                adb_forward(serial).ok_or_else(|| tr!("adb forward failed", "échec d'adb forward").to_owned())?;
+                adb_forward(serial).ok_or_else(|| Other(tr!("adb forward failed", "échec d'adb forward").into()))?;
             if net::probe(addr, SCAN_TIMEOUT).is_err() {
                 // L'appli n'est pas ouverte (ou pas visible) : on la lance.
                 let _ = adb_run(serial, &["shell", "am", "start", "-n", ACTIVITY]);
                 let start = Instant::now();
                 while net::probe(addr, SCAN_TIMEOUT).is_err() {
                     if start.elapsed() > Duration::from_secs(8) {
-                        return Err(tr!(
-                            "Distantlens does not answer on the phone: is it installed and “Visible on the network”?",
-                            "Distantlens ne répond pas sur le téléphone : est-elle installée et « Visible sur le réseau » ?"
-                        )
-                        .to_owned());
+                        return Err(Other(
+                            tr!(
+                                "Distantlens does not answer on the phone: is it installed and “Visible on the network”?",
+                                "Distantlens ne répond pas sur le téléphone : est-elle installée et « Visible sur le réseau » ?"
+                            )
+                            .into(),
+                        ));
                     }
                     std::thread::sleep(Duration::from_millis(300));
                 }
@@ -245,8 +263,10 @@ pub fn connect(target: &Target, me: &Connect) -> Result<Session, String> {
             remember(target);
             Ok(session)
         }
-        Err(ConnectError::Refused) => Err(tr!("Refused on the phone.", "Refusé sur le téléphone.").to_owned()),
-        Err(ConnectError::Io(e)) => Err(trf!("{} does not answer ({e}).", "{} ne répond pas ({e}).", target.name())),
+        Err(ConnectError::Refused) => Err(Refused(tr!("Refused on the phone.", "Refusé sur le téléphone.").into())),
+        Err(ConnectError::Io(e)) => {
+            Err(Other(trf!("{} does not answer ({e}).", "{} ne répond pas ({e}).", target.name())))
+        }
     }
 }
 

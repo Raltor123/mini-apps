@@ -8,3 +8,5 @@ description = "Distantlens : la caméra du téléphone comme webcam de l'ordinat
 lens-core.workspace = true
 lens-ui.workspace = true
 eframe = { workspace = true, features = ["default"] }
+openh264 = "0.9"
+libc = "0.2"

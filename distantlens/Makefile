@@ -12,7 +12,7 @@ PACKAGE  := org.miniapps.distantlens
 APK      := $(TARGET_DIR)/apk/distantlens.apk
 ADB      ?= $(firstword $(wildcard $(ANDROID_HOME)/platform-tools/adb $(HOME)/Android/Sdk/platform-tools/adb) adb)
 
-.PHONY: apk serve-apk phone launch logcat devices preview lint-android
+.PHONY: apk serve-apk phone launch logcat devices preview lint-android v4l2loopback
 
 ## apk : construit l'APK (ABIS="arm64-v8a x86_64" pour l'émulateur aussi)
 apk:
@@ -45,3 +45,7 @@ preview:
 ## lint-android : clippy sur la bibliothèque Android, pour la cible arm64
 lint-android:
 	$(CARGO) clippy -p lens-android --target aarch64-linux-android -- -D warnings
+
+# Caméra virtuelle (v4l2loopback), une fois pour toutes : demande sudo.
+v4l2loopback:
+	sudo sh packaging/setup-v4l2loopback.sh

@@ -2,7 +2,12 @@
 //! l'ordinateur, par le Wi-Fi ou par adb.
 
 mod app;
+mod decode;
+mod frame;
+mod ipc;
 mod phone;
+mod service;
+mod v4l2;
 
 use std::env;
 use std::io::Write;
@@ -143,6 +148,7 @@ fn main() -> eframe::Result {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
         Some("--list") => std::process::exit(list_cli()),
+        Some("--service") => std::process::exit(service::run()),
         Some("--record") => {
             let (mut file, mut to, mut seconds, mut camera) = (None, None, 5, None);
             while let Some(arg) = args.next() {

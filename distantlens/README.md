@@ -7,12 +7,9 @@ v4l2loopback) que n'importe quelle appli voit comme une vraie webcam
 
 Le téléphone s'annonce sur le réseau sous son nom, et **rien ne part sans
 son accord** : il demande d'accepter chaque connexion de l'ordinateur.
-Les réglages du flux se font sur le téléphone : caméra (arrière, avant),
-définition, images par seconde, débit.
-
-> État : mise en place. Fenêtre de bureau, appli Android (réglages du
-> flux) et protocole de base ; à venir : la caméra, l'envoi du flux et la
-> webcam virtuelle.
+Les réglages du flux (caméra arrière ou avant, définition, images par
+seconde, débit) se font sur le téléphone, ou depuis l'ordinateur une fois
+connecté.
 
 ## Organisation
 
@@ -29,7 +26,45 @@ définition, images par seconde, débit.
 make                 # compile
 make run             # lance
 make install         # installe dans ~/.local
+make v4l2loopback    # caméra virtuelle « Distantlens » (une fois, sudo)
 ```
+
+### Caméra virtuelle
+
+`make v4l2loopback` installe v4l2loopback (paquet `v4l2loopback-dkms` et
+en-têtes du noyau sur Arch) et le configure pour qu'il soit chargé à chaque
+démarrage : `/dev/video10`, nommé **Distantlens**, avec `exclusive_caps=1`
+(sans quoi Firefox, Chrome et Teams ne le voient pas). Ensuite, choisissez
+« Distantlens » comme caméra dans OBS (source « Périphérique de capture
+vidéo (V4L2) »), Firefox, Teams…
+
+### Service d'arrière-plan
+
+La fenêtre n'est qu'une télécommande : c'est un **service**
+(`distantlens --service`, lancé par la fenêtre s'il ne tourne pas) qui
+garde la connexion au téléphone, décode la vidéo et l'écrit dans la caméra
+virtuelle. **Fermer la fenêtre ne coupe pas la webcam** ; pour l'arrêter :
+⚙ → « L'arrêter (et la webcam) ».
+
+- Il se reconnecte seul si la connexion se perd (et retrouve le téléphone
+  par son nom s'il a changé d'adresse), et au démarrage suivant au dernier
+  téléphone, sauf après « Déconnecter » ou un refus sur le téléphone.
+- Sans téléphone, la webcam montre une image d'attente : elle reste
+  visible des applis, qui n'ont pas à être relancées.
+- La fenêtre montre l'aperçu et permet de choisir le téléphone, de régler
+  sa caméra (caméra, définition, images/s, débit) et de tourner ou
+  retourner l'image de la webcam.
+- Réglages retenus dans `~/.config/distantlens/service` ; journal dans
+  `$XDG_RUNTIME_DIR/distantlens.log` ; dialogue avec la fenêtre par
+  `$XDG_RUNTIME_DIR/distantlens.sock`.
+
+Pour le lancer à l'ouverture de session (sans fenêtre), ajoutez
+`distantlens --service` aux programmes de démarrage (par exemple
+`exec distantlens --service` dans la config de sway).
+
+En ligne de commande : `distantlens --list` (téléphones trouvés),
+`distantlens --record flux.h264 [--to NOM] [--seconds N] [--camera ID]`
+(enregistre le flux brut, sans passer par le service).
 
 La langue (français / anglais) se choisit dans les réglages (bouton ⚙ en
 haut à droite) ; le choix est retenu dans `~/.config/distantlens/language`.
