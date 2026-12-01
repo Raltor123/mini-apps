@@ -1,37 +1,14 @@
 //! Réglages du flux vidéo : caméra, définition, images par seconde, débit.
-//! Ils se règlent sur le téléphone (et plus tard depuis l'ordinateur) et
-//! s'enregistrent en lignes `clé=valeur`.
+//! Le téléphone les applique et les retient ; l'ordinateur les montre et
+//! peut les changer une fois connecté. Ils s'écrivent en lignes `clé=valeur`.
 
-/// Caméra utilisée.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Facing {
-    #[default]
-    Back,
-    Front,
-}
-
-impl Facing {
-    pub fn code(self) -> &'static str {
-        match self {
-            Facing::Back => "back",
-            Facing::Front => "front",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Facing> {
-        match s.trim() {
-            "back" => Some(Facing::Back),
-            "front" => Some(Facing::Front),
-            _ => None,
-        }
-    }
-}
+use crate::camera::{self, CameraInfo};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamSettings {
-    pub facing: Facing,
-    /// Définition demandée, en pixels (paysage) ; la caméra prend la plus
-    /// proche qu'elle sait faire.
+    /// Identifiant de la caméra ; vide : la caméra arrière principale.
+    pub camera: String,
+    /// Définition demandée, en pixels (capteur en paysage).
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -41,16 +18,12 @@ pub struct StreamSettings {
 
 impl Default for StreamSettings {
     fn default() -> Self {
-        StreamSettings { facing: Facing::Back, width: 1280, height: 720, fps: 30, bitrate_kbps: 4000 }
+        StreamSettings { camera: String::new(), width: 1280, height: 720, fps: 30, bitrate_kbps: 6000 }
     }
 }
 
-/// Définitions proposées : (largeur, hauteur, nom).
-pub const RESOLUTIONS: &[(u32, u32, &str)] =
-    &[(640, 480, "480p"), (1280, 720, "720p"), (1920, 1080, "1080p"), (3840, 2160, "2160p (4K)")];
-
-/// Images par seconde proposées.
-pub const FRAME_RATES: &[u32] = &[15, 24, 30, 60];
+/// Débits proposés, en kbit/s.
+pub const BITRATES_KBPS: &[u32] = &[2000, 4000, 6000, 10_000, 16_000, 24_000];
 
 const MIN_SIDE: u32 = 160;
 const MAX_SIDE: u32 = 7680;
@@ -60,12 +33,8 @@ const BITRATE_KBPS: std::ops::RangeInclusive<u32> = 250..=100_000;
 impl StreamSettings {
     pub fn to_text(&self) -> String {
         format!(
-            "facing={}\nwidth={}\nheight={}\nfps={}\nbitrate_kbps={}\n",
-            self.facing.code(),
-            self.width,
-            self.height,
-            self.fps,
-            self.bitrate_kbps
+            "camera={}\nwidth={}\nheight={}\nfps={}\nbitrate_kbps={}\n",
+            self.camera, self.width, self.height, self.fps, self.bitrate_kbps
         )
     }
 
@@ -77,7 +46,7 @@ impl StreamSettings {
             let Some((key, value)) = line.split_once('=') else { continue };
             let number = value.trim().parse::<u32>().ok();
             match (key.trim(), number) {
-                ("facing", _) => s.facing = Facing::parse(value).unwrap_or(s.facing),
+                ("camera", _) => s.camera = crate::protocol::clean_name(value),
                 ("width", Some(v)) if (MIN_SIDE..=MAX_SIDE).contains(&v) => s.width = v,
                 ("height", Some(v)) if (MIN_SIDE..=MAX_SIDE).contains(&v) => s.height = v,
                 ("fps", Some(v)) if (1..=MAX_FPS).contains(&v) => s.fps = v,
@@ -87,21 +56,60 @@ impl StreamSettings {
         }
         s
     }
+
+    /// Réglages réellement possibles avec les caméras `cams` : la caméra
+    /// demandée (ou la principale arrière), la définition proposée la plus
+    /// proche, la cadence proposée la plus proche. Inchangés sans caméra.
+    pub fn fit(&self, cams: &[CameraInfo]) -> StreamSettings {
+        let Some(cam) = camera::pick(cams, &self.camera) else { return self.clone() };
+        let mut s = self.clone();
+        s.camera = cam.id.clone();
+        let area = |(w, h): (u32, u32)| (w as i64) * (h as i64);
+        let wanted = area((self.width, self.height));
+        if let Some(size) = cam.video_sizes().into_iter().min_by_key(|&wh| {
+            // Le même format d'image (16:9, 4:3) d'abord, puis la plus proche en surface.
+            let same_shape = wh.0 * self.height == wh.1 * self.width;
+            (!same_shape, (area(wh) - wanted).abs())
+        }) {
+            (s.width, s.height) = size;
+        }
+        if let Some(&fps) = cam.frame_rates().iter().min_by_key(|&&f| (f as i64 - self.fps as i64).abs()) {
+            s.fps = fps;
+        }
+        s
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::Facing;
 
     #[test]
     fn text_round_trip() {
-        let s = StreamSettings { facing: Facing::Front, width: 1920, height: 1080, fps: 60, bitrate_kbps: 8000 };
+        let s = StreamSettings { camera: "2".into(), width: 1920, height: 1080, fps: 60, bitrate_kbps: 8000 };
         assert_eq!(StreamSettings::parse(&s.to_text()), s);
     }
 
     #[test]
     fn invalid_values_keep_defaults() {
-        let s = StreamSettings::parse("facing=side\nwidth=0\nfps=abc\nbitrate_kbps=1\nother=3\nheight=1080\n");
+        let s = StreamSettings::parse("camera=\nwidth=0\nfps=abc\nbitrate_kbps=1\nother=3\nheight=1080\n");
         assert_eq!(s, StreamSettings { height: 1080, ..StreamSettings::default() });
+    }
+
+    #[test]
+    fn fit_to_what_the_camera_can_do() {
+        let cams = [CameraInfo {
+            id: "0".into(),
+            facing: Facing::Back,
+            focal_mm: 5.4,
+            orientation: 90,
+            sizes: vec![(1920, 1080), (1440, 1080), (1280, 720)],
+            fps_ranges: vec![(15, 30), (30, 30)],
+        }];
+        let wanted = StreamSettings { camera: "7".into(), width: 1600, height: 900, fps: 60, ..Default::default() };
+        let got = wanted.fit(&cams);
+        assert_eq!((got.camera.as_str(), got.width, got.height, got.fps), ("0", 1280, 720, 30));
+        assert_eq!(wanted.fit(&[]), wanted);
     }
 }

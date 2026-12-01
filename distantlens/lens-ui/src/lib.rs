@@ -46,3 +46,42 @@ pub fn language_choice(ui: &mut Ui, lang_file: Option<&std::path::Path>) {
         }
     }
 }
+
+/// Nom d'une caméra pour les menus : côté et objectif (« Arrière,
+/// grand-angle »), avec sa focale. `all` : toutes les caméras du téléphone.
+pub fn camera_label(all: &[lens_core::CameraInfo], cam: &lens_core::CameraInfo) -> String {
+    use lens_core::{Facing, Lens};
+    let side = match cam.facing {
+        Facing::Back => tr!("Back", "Arrière"),
+        Facing::Front => tr!("Front", "Avant"),
+        Facing::External => tr!("External", "Externe"),
+    };
+    let lens = match lens_core::camera::lens(all, cam) {
+        Lens::Main => tr!("main", "principale"),
+        Lens::UltraWide => tr!("ultra wide", "grand-angle"),
+        Lens::Tele => tr!("telephoto", "téléobjectif"),
+    };
+    let mut label = format!("{side}, {lens}");
+    // Deux caméras de même nom : on ajoute leur numéro.
+    let same = all
+        .iter()
+        .filter(|c| c.facing == cam.facing && lens_core::camera::lens(all, c) == lens_core::camera::lens(all, cam))
+        .count();
+    if same > 1 {
+        label = format!("{label} ({})", cam.id);
+    }
+    if cam.focal_mm > 0.0 {
+        let focal = format!("{:.1}", cam.focal_mm);
+        let focal = if i18n::is_fr() { focal.replace('.', ",") } else { focal };
+        label = format!("{label} · {focal} mm");
+    }
+    label
+}
+
+/// Résumé des réglages du flux : « 1280×720 · 30 im/s · 6 Mbit/s ».
+pub fn stream_summary(s: &lens_core::StreamSettings) -> String {
+    let mbps = s.bitrate_kbps as f32 / 1000.0;
+    let mbps = if mbps.fract() == 0.0 { format!("{mbps:.0}") } else { format!("{mbps:.1}") };
+    let mbps = if i18n::is_fr() { mbps.replace('.', ",") } else { mbps };
+    format!("{}×{} · {} {} · {mbps} Mbit/s", s.width, s.height, s.fps, tr!("fps", "im/s"))
+}

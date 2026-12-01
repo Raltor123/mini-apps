@@ -1,19 +1,27 @@
 //! Distantlens pour Android : la bibliothèque native chargée par la
 //! `NativeActivity` (point d'entrée [`android_main`]).
 
+#[cfg(target_os = "android")]
+mod capture;
 pub mod phone_app;
+pub mod server;
+pub mod source;
 
-pub use phone_app::{PhoneApp, Platform};
+pub use phone_app::{Native, PhoneApp, Platform};
 
 #[cfg(target_os = "android")]
 mod android {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI8, Ordering};
+
     use jni::objects::{JObject, JString};
     use jni::refs::Global;
     use jni::{Env, JValue, jni_sig, jni_str};
     use lens_ui::i18n::{self, Lang};
     use winit::platform::android::activity::AndroidApp;
 
-    use crate::{PhoneApp, Platform};
+    use crate::capture::NdkSource;
+    use crate::{Native, PhoneApp, Platform};
 
     #[unsafe(no_mangle)]
     fn android_main(app: AndroidApp) {
@@ -43,6 +51,8 @@ mod android {
                 }
             })),
             device_name: device_name(&app),
+            native: Some(Arc::new(JniNative { app: app.clone(), screen_on: AtomicI8::new(-1) })),
+            source: Some(Arc::new(NdkSource)),
         };
 
         let options = eframe::NativeOptions { android_app: Some(app), ..Default::default() };
@@ -90,6 +100,52 @@ mod android {
             Err(e) => {
                 log::error!("deviceName: {e}");
                 None
+            }
+        }
+    }
+
+    /// Appels à `MainActivity` par JNI.
+    struct JniNative {
+        app: AndroidApp,
+        /// Dernier état demandé pour l'écran (-1 : jamais) : on n'appelle
+        /// Java que s'il change.
+        screen_on: AtomicI8,
+    }
+
+    // SAFETY : AndroidApp est partageable entre fils ; les appels JNI
+    // attachent le fil courant.
+    unsafe impl Send for JniNative {}
+    unsafe impl Sync for JniNative {}
+
+    impl Native for JniNative {
+        fn camera_allowed(&self) -> bool {
+            with_activity(&self.app, |env, activity| {
+                env.call_method(activity, jni_str!("hasCameraPermission"), jni_sig!("()Z"), &[])?.z()
+            })
+            .unwrap_or_else(|e| {
+                log::error!("hasCameraPermission: {e}");
+                false
+            })
+        }
+
+        fn ask_camera(&self) {
+            if let Err(e) = with_activity(&self.app, |env, activity| {
+                env.call_method(activity, jni_str!("requestCameraPermission"), jni_sig!("()V"), &[])?;
+                Ok(())
+            }) {
+                log::error!("requestCameraPermission: {e}");
+            }
+        }
+
+        fn keep_screen_on(&self, on: bool) {
+            if self.screen_on.swap(i8::from(on), Ordering::Relaxed) == i8::from(on) {
+                return;
+            }
+            if let Err(e) = with_activity(&self.app, |env, activity| {
+                env.call_method(activity, jni_str!("keepScreenOn"), jni_sig!("(Z)V"), &[JValue::Bool(on)])?;
+                Ok(())
+            }) {
+                log::error!("keepScreenOn: {e}");
             }
         }
     }

@@ -15,6 +15,9 @@
 
     <!-- Connexion de l'ordinateur sur le Wi-Fi. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- La caméra, demandée au premier lancement. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="true" />
 
     <application
         android:label="Distantlens"

@@ -6,3 +6,4 @@ description = "Distantlens : langue de l'interface et éléments egui communs au
 
 [dependencies]
 egui.workspace = true
+lens-core.workspace = true
