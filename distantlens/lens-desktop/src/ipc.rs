@@ -4,7 +4,7 @@
 //!
 //! Service → fenêtre : [`STATE`] (lignes `clé=valeur`), [`PHONES`],
 //! [`CAMERAS`], [`SETTINGS`], [`PREVIEW`] (largeur et hauteur en u16, puis
-//! l'image I420).
+//! l'image I420), [`RAISE`], [`QUIT`] (le service s'arrête : la fenêtre aussi).
 //!
 //! Fenêtre → service : [`DISCOVER`], [`CONNECT`] (`clé \t nom`),
 //! [`DISCONNECT`], [`SETTINGS`], [`OUTPUT`] (`rotation=…`, `mirror=…`),
@@ -25,6 +25,8 @@ pub const DISCONNECT: u8 = b'X';
 pub const OUTPUT: u8 = b'R';
 pub const WANT_PREVIEW: u8 = b'V';
 pub const QUIT: u8 = b'Q';
+/// Service → fenêtre : se montrer (clic sur l'icône).
+pub const RAISE: u8 = b'W';
 
 const MAX_MESSAGE: usize = 32 << 20;
 

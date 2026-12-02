@@ -6,7 +6,7 @@
 
 use std::io::{self, BufReader};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -62,6 +62,8 @@ pub struct Shared {
     pub trusted: Mutex<Vec<(String, String)>>,
     /// Caméra autorisée par la personne.
     pub camera_allowed: AtomicBool,
+    /// Rotation du téléphone en degrés, sens horaire (0 : tenu droit).
+    pub orientation: AtomicU32,
 }
 
 /// Écoute en cours ; elle s'arrête (et coupe la session) quand on la lâche.
@@ -297,9 +299,19 @@ fn session(
         Ok(None)
     };
     let mut capture = start(&cams, allowed, &settings, &mut w)?;
+    // Rotation des images annoncée à l'ordinateur (selon la façon dont le
+    // téléphone est tenu et la caméra choisie).
+    let mut sent_rotation = None;
     loop {
         if ctx.stop.load(Ordering::Relaxed) {
             return Ok(());
+        }
+        if let Some(cam) = camera::pick(&cams, &settings.camera) {
+            let q = camera::upright_quarters(cam, ctx.shared.orientation.load(Ordering::Relaxed));
+            if sent_rotation != Some(q) {
+                sent_rotation = Some(q);
+                Frame::Rotation(q).write(&mut w)?;
+            }
         }
         // Connexion arrivée avant l'autorisation de la caméra (l'ordinateur
         // se reconnecte dès l'ouverture de l'appli) : on démarre dès qu'elle

@@ -121,6 +121,10 @@ pub enum Frame {
     KeyFrame,
     /// Téléphone → ordinateur : message à montrer (erreur de caméra…).
     Message(String),
+    /// Téléphone → ordinateur : quarts de tour (sens horaire) à appliquer
+    /// aux images pour qu'elles soient droites, selon la façon dont le
+    /// téléphone est tenu.
+    Rotation(u8),
 }
 
 const VIDEO: u8 = b'V';
@@ -128,6 +132,7 @@ const CAMERAS: u8 = b'C';
 const SETTINGS: u8 = b'S';
 const KEY_FRAME: u8 = b'K';
 const MESSAGE: u8 = b'M';
+const ROTATION: u8 = b'O';
 
 const FLAG_CONFIG: u8 = 1;
 const FLAG_KEY: u8 = 2;
@@ -140,6 +145,7 @@ impl Frame {
             Frame::Settings(s) => (SETTINGS, s.to_text().into_bytes()),
             Frame::Message(m) => (MESSAGE, m.as_bytes().to_vec()),
             Frame::KeyFrame => (KEY_FRAME, vec![]),
+            Frame::Rotation(q) => (ROTATION, vec![q % 4]),
             Frame::Video(p) => {
                 let mut body = Vec::with_capacity(9 + p.data.len());
                 body.push(if p.config { FLAG_CONFIG } else { 0 } | if p.key { FLAG_KEY } else { 0 });
@@ -195,6 +201,7 @@ impl Frame {
                 SETTINGS => Frame::Settings(StreamSettings::parse(&text())),
                 KEY_FRAME => Frame::KeyFrame,
                 MESSAGE => Frame::Message(text()),
+                ROTATION if !body.is_empty() => Frame::Rotation(body[0] % 4),
                 _ => continue,
             }));
         }
@@ -249,6 +256,7 @@ mod tests {
             Frame::Video(Packet { pts_us: 123_456, config: false, key: true, data: vec![0, 0, 0, 1, 0x65, 9] }),
             Frame::KeyFrame,
             Frame::Message("caméra occupée".into()),
+            Frame::Rotation(3),
         ];
         let mut buf = vec![];
         for f in &frames {

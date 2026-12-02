@@ -70,6 +70,7 @@ const fn ioc(dir: u32, nr: u32, size: usize) -> u32 {
 const IOC_READ: u32 = 2;
 const IOC_RW: u32 = 3;
 const VIDIOC_QUERYCAP: u32 = ioc(IOC_READ, 0, size_of::<Capability>());
+const VIDIOC_G_FMT: u32 = ioc(IOC_RW, 4, size_of::<Format>());
 const VIDIOC_S_FMT: u32 = ioc(IOC_RW, 5, size_of::<Format>());
 
 fn ioctl<T>(file: &File, request: u32, arg: &mut T) -> io::Result<()> {
@@ -108,7 +109,13 @@ pub fn find_device() -> Option<PathBuf> {
     if let Some((path, _)) = devices.iter().find(|(_, name)| name == LABEL) {
         return Some(path.clone());
     }
-    devices.into_iter().map(|(p, _)| p).find(|p| driver(p).is_some_and(|d| d.starts_with("v4l2 loopback")))
+    // Sinon un autre périphérique v4l2loopback, sauf celui d'OBS (sa caméra
+    // virtuelle a besoin d'un périphérique libre).
+    devices
+        .into_iter()
+        .filter(|(_, name)| !name.starts_with("OBS"))
+        .map(|(p, _)| p)
+        .find(|p| driver(p).is_some_and(|d| d.starts_with("v4l2 loopback")))
 }
 
 /// Caméra virtuelle ouverte, à une définition donnée.
@@ -119,10 +126,59 @@ pub struct Output {
     pub height: usize,
 }
 
+/// Un autre programme (OBS, navigateur…) a le périphérique ouvert. On ne
+/// voit que les programmes du même utilisateur : ce sont eux qui lisent la
+/// webcam en pratique.
+pub fn used_by_others(path: &Path) -> bool {
+    let me = std::process::id().to_string();
+    let Ok(procs) = std::fs::read_dir("/proc") else { return false };
+    procs.flatten().any(|p| {
+        let name = p.file_name();
+        let pid = name.to_string_lossy();
+        pid.bytes().all(|b| b.is_ascii_digit())
+            && pid != me
+            && std::fs::read_dir(p.path().join("fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| t == path))
+    })
+}
+
 impl Output {
     /// Ouvre `path` et y annonce des images I420 de `width`×`height`.
     pub fn open(path: &Path, width: usize, height: usize) -> io::Result<Output> {
         let file = OpenOptions::new().write(true).open(path)?;
+        let mut output = Output { file, path: path.to_owned(), width: 0, height: 0 };
+        match output.set_size(width, height) {
+            Ok(()) => Ok(output),
+            // Une appli lit déjà la caméra (le service a redémarré sous
+            // OBS…) : on garde la définition en place, les images y seront
+            // mises à l'échelle.
+            Err(e) if e.raw_os_error() == Some(libc::EBUSY) => {
+                let (w, h) = output.current_size()?;
+                if w == 0 || h == 0 {
+                    return Err(e);
+                }
+                (output.width, output.height) = (w, h);
+                Ok(output)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Définition annoncée actuellement par le périphérique.
+    fn current_size(&self) -> io::Result<(usize, usize)> {
+        let mut format = Format { type_: V4L2_BUF_TYPE_VIDEO_OUTPUT, fmt: FormatUnion { raw: [0; 25] } };
+        ioctl(&self.file, VIDIOC_G_FMT, &mut format)?;
+        // SAFETY : pour une sortie vidéo, le noyau remplit `pix`.
+        let pix = unsafe { format.fmt.pix };
+        Ok((pix.width as usize & !1, pix.height as usize & !1))
+    }
+
+    /// Annonce une autre définition, sans refermer le périphérique. Échoue
+    /// (`EBUSY`) si une appli le lit déjà : la définition reste alors la même.
+    pub fn set_size(&mut self, width: usize, height: usize) -> io::Result<()> {
         let pix = PixFormat {
             width: width as u32,
             height: height as u32,
@@ -135,8 +191,9 @@ impl Output {
         };
         let mut format = Format { type_: V4L2_BUF_TYPE_VIDEO_OUTPUT, fmt: FormatUnion { raw: [0; 25] } };
         format.fmt.pix = pix;
-        ioctl(&file, VIDIOC_S_FMT, &mut format)?;
-        Ok(Output { file, path: path.to_owned(), width, height })
+        ioctl(&self.file, VIDIOC_S_FMT, &mut format)?;
+        (self.width, self.height) = (width, height);
+        Ok(())
     }
 
     /// Écrit une image ; mise à l'échelle (bandes noires) si elle n'a pas
@@ -159,6 +216,7 @@ mod tests {
         assert_eq!(size_of::<Format>(), 208);
         assert_eq!(size_of::<Capability>(), 104);
         assert_eq!(VIDIOC_S_FMT, 0xC0D0_5605);
+        assert_eq!(VIDIOC_G_FMT, 0xC0D0_5604);
         assert_eq!(VIDIOC_QUERYCAP, 0x8068_5600);
         assert_eq!(V4L2_PIX_FMT_YUV420, 0x3231_5559);
     }

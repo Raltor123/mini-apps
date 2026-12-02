@@ -142,6 +142,12 @@ impl App {
             let text = || String::from_utf8_lossy(&body).into_owned();
             match kind {
                 0 => lost = true,
+                // Quitter depuis l'icône : tout s'arrête, la fenêtre aussi.
+                ipc::QUIT => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                ipc::RAISE => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
                 ipc::STATE => self.state = State::parse(&text()),
                 ipc::PHONES => {
                     self.phones = text()
@@ -180,33 +186,11 @@ impl App {
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
-    fn status_text(&self) -> String {
-        let s = &self.state;
-        match s.phase {
-            Phase::Idle => tr!("No phone", "Aucun téléphone").to_owned(),
-            Phase::Connecting => {
-                trf!("Connecting to {}… (accept on the phone)", "Connexion à {}… (acceptez sur le téléphone)", s.phone)
-            }
-            Phase::Streaming if s.fps > 0.0 && s.dropped > 0 => trf!(
-                "{} · {:.0} fps · {} frames skipped: this computer cannot keep up",
-                "{} · {:.0} im/s · {} images sautées : l'ordinateur ne suit pas",
-                s.phone,
-                s.fps,
-                s.dropped
-            ),
-            Phase::Streaming if s.fps > 0.0 => {
-                trf!("{} · {:.0} fps · {:.1} Mbit/s", "{} · {:.0} im/s · {:.1} Mbit/s", s.phone, s.fps, s.kbps / 1000.0)
-            }
-            Phase::Streaming => trf!("Connected to {}", "Connecté à {}", s.phone),
-            Phase::Retrying => trf!("Reconnecting to {}…", "Reconnexion à {}…", s.phone),
-        }
-    }
-
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.heading("Distantlens");
             ui.separator();
-            ui.label(self.status_text());
+            ui.label(self.state.status_text());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut quit = false;
                 lens_ui::settings_button(ui, |ui| {
@@ -366,16 +350,22 @@ impl App {
                 "À faire une fois : make -C distantlens v4l2loopback"
             ));
         }
-        let (mut rotation, mut mirror) = (s.rotation, s.mirror);
+        let (mut auto, mut rotation, mut mirror) = (s.auto_rotate, s.rotation, s.mirror);
+        ui.checkbox(&mut auto, tr!("Follow the phone's orientation", "Suivre l'orientation du téléphone"));
+        ui.weak(tr!(
+            "Held sideways: landscape image. Held upright: centered, with black bars.",
+            "Tenu à l'horizontale : image en paysage. Tenu droit : centrée, avec des bandes noires."
+        ));
         ui.horizontal(|ui| {
-            ui.label(tr!("Rotation", "Rotation"));
+            ui.label(if auto { tr!("Extra rotation", "Rotation en plus") } else { tr!("Rotation", "Rotation") });
             for (q, label) in [(0, "0°"), (1, "90°"), (2, "180°"), (3, "270°")] {
                 ui.selectable_value(&mut rotation, q, label);
             }
         });
         ui.checkbox(&mut mirror, tr!("Mirror", "Miroir"));
-        if (rotation, mirror) != (s.rotation, s.mirror) {
-            self.send(ipc::OUTPUT, format!("rotation={rotation}\nmirror={}\n", u8::from(mirror)).as_bytes());
+        if (auto, rotation, mirror) != (s.auto_rotate, s.rotation, s.mirror) {
+            let text = format!("auto_rotate={}\nrotation={rotation}\nmirror={}\n", u8::from(auto), u8::from(mirror));
+            self.send(ipc::OUTPUT, text.as_bytes());
         }
     }
 

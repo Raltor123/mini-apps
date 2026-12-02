@@ -83,6 +83,17 @@ impl CameraInfo {
     }
 }
 
+/// Quarts de tour (sens horaire) à appliquer aux images de `cam` pour
+/// qu'elles soient droites quand le téléphone est tourné de `device_deg`
+/// degrés dans le sens horaire (0 : tenu droit, 90 : bord gauche en haut,
+/// comme l'indique `OrientationEventListener`). La caméra avant tourne
+/// dans l'autre sens : elle regarde vers soi.
+pub fn upright_quarters(cam: &CameraInfo, device_deg: u32) -> u8 {
+    let device = (device_deg + 45) / 90 * 90 % 360;
+    let device = if cam.facing == Facing::Front { 360 - device } else { device };
+    ((cam.orientation + device) % 360 / 90) as u8
+}
+
 /// Objectif de `cam`, parmi les caméras `all` : la première caméra annoncée
 /// de chaque côté est la principale ; les autres se comparent à sa focale.
 pub fn lens(all: &[CameraInfo], cam: &CameraInfo) -> Lens {
@@ -207,5 +218,18 @@ mod tests {
         let all = vec![cam("0", Facing::Back, 5.4), cam("1", Facing::Front, 2.2)];
         assert_eq!(parse_text(&to_text(&all)), all);
         assert!(parse_text("garbage\n\tback\n").is_empty());
+    }
+
+    #[test]
+    fn upright_rotation() {
+        let back = CameraInfo { orientation: 90, ..cam("0", Facing::Back, 5.4) };
+        let front = CameraInfo { facing: Facing::Front, orientation: 270, ..back.clone() };
+        assert_eq!(upright_quarters(&back, 0), 1); // tenu droit : quart de tour
+        assert_eq!(upright_quarters(&back, 270), 0); // paysage, bord droit en haut
+        assert_eq!(upright_quarters(&back, 88), 2);
+        assert_eq!(upright_quarters(&back, 359), 1);
+        assert_eq!(upright_quarters(&front, 0), 3);
+        assert_eq!(upright_quarters(&front, 90), 2);
+        assert_eq!(upright_quarters(&front, 270), 0);
     }
 }

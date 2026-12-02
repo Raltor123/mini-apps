@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +35,9 @@ pub trait Native: Send + Sync {
     fn ask_camera(&self);
     /// Garde l'écran allumé (envoi en cours) ou non.
     fn keep_screen_on(&self, on: bool);
+    /// Rotation du téléphone en degrés, sens horaire (0 : tenu droit) ;
+    /// `None` tant qu'elle est inconnue.
+    fn device_orientation(&self) -> Option<u32>;
 }
 
 /// Ce que la plateforme fournit à l'interface (rien dans l'aperçu).
@@ -115,7 +118,21 @@ impl PhoneApp {
             settings: Mutex::new(settings),
             trusted: Mutex::new(trusted),
             camera_allowed: allowed.into(),
+            orientation: AtomicU32::new(0),
         });
+        // Façon dont le téléphone est tenu, relue souvent : l'ordinateur
+        // redresse l'image en conséquence.
+        if let Some(native) = platform.native.clone() {
+            let shared = shared.clone();
+            std::thread::spawn(move || {
+                loop {
+                    if let Some(deg) = native.device_orientation() {
+                        shared.orientation.store(deg, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            });
+        }
         let mut app = PhoneApp {
             screen: Screen::Home,
             platform,

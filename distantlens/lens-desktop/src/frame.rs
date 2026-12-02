@@ -79,20 +79,27 @@ impl Yuv420 {
             return self.clone();
         }
         let (w, h) = if quarter % 2 == 1 { (self.height, self.width) } else { (self.width, self.height) };
-        let planes = self.planes();
-        Yuv420::map(w, h, |p, x, y| {
-            let (src, sw, sh) = planes[p];
-            let (dw, _) = if p == 0 { (w, h) } else { (w / 2, h / 2) };
-            let x = if mirror { dw - 1 - x } else { x };
-            // Point de la source qui arrive en (x, y).
-            let (sx, sy) = match quarter {
-                0 => (x, y),
-                1 => (y, sh - 1 - x),
-                2 => (sw - 1 - x, sh - 1 - y),
-                _ => (sw - 1 - y, x),
+        let mut data = Vec::with_capacity(Yuv420::len_for(w, h));
+        for (src, sw, sh) in self.planes() {
+            let (dw, dh) = if quarter % 2 == 1 { (sh, sw) } else { (sw, sh) };
+            let (sw_, sh_) = (sw as isize, sh as isize);
+            // Point de la source qui arrive en (x, y) : base + x·ax + y·ay.
+            let (mut base, mut ax, ay) = match quarter {
+                0 => (0, 1, sw_),
+                1 => ((sh_ - 1) * sw_, -sw_, 1),
+                2 => ((sh_ - 1) * sw_ + sw_ - 1, -1, -sw_),
+                _ => (sw_ - 1, sw_, -1),
             };
-            src[sy * sw + sx]
-        })
+            if mirror {
+                base += (dw as isize - 1) * ax;
+                ax = -ax;
+            }
+            for y in 0..dh as isize {
+                let row = base + y * ay;
+                data.extend((0..dw as isize).map(|x| src[(row + x * ax) as usize]));
+            }
+        }
+        Yuv420 { width: w, height: h, data }
     }
 
     /// Mise à l'échelle dans `width`×`height` en gardant les proportions
@@ -104,18 +111,28 @@ impl Yuv420 {
         let scale = (width as f64 / self.width as f64).min(height as f64 / self.height as f64);
         let (iw, ih) = (((self.width as f64 * scale) as usize) & !1, ((self.height as f64 * scale) as usize) & !1);
         let (ox, oy) = (((width - iw) / 2) & !1, ((height - ih) / 2) & !1);
-        let planes = self.planes();
-        Yuv420::map(width, height, |p, x, y| {
-            let (src, sw, sh) = planes[p];
+        let mut data = Vec::with_capacity(Yuv420::len_for(width, height));
+        for (p, (src, sw, sh)) in self.planes().into_iter().enumerate() {
             let div = if p == 0 { 1 } else { 2 };
+            let (dw, dh) = (width / div, height / div);
             let (x0, y0, w, h) = (ox / div, oy / div, iw / div, ih / div);
-            if x < x0 || y < y0 || x >= x0 + w || y >= y0 + h || w == 0 || h == 0 {
-                return if p == 0 { BLACK_Y } else { NEUTRAL_UV };
+            let blank = if p == 0 { BLACK_Y } else { NEUTRAL_UV };
+            // Colonne et ligne de la source pour chaque point (None : bande).
+            let pick = |i: usize, start: usize, len: usize, src_len: usize| {
+                (len > 0 && i >= start && i < start + len).then(|| ((i - start) * src_len / len).min(src_len - 1))
+            };
+            let xs: Vec<Option<usize>> = (0..dw).map(|x| pick(x, x0, w, sw)).collect();
+            for y in 0..dh {
+                match pick(y, y0, h, sh) {
+                    None => data.extend(std::iter::repeat_n(blank, dw)),
+                    Some(sy) => {
+                        let row = &src[sy * sw..(sy + 1) * sw];
+                        data.extend(xs.iter().map(|sx| sx.map_or(blank, |sx| row[sx])));
+                    }
+                }
             }
-            let sx = ((x - x0) * sw / w).min(sw - 1);
-            let sy = ((y - y0) * sh / h).min(sh - 1);
-            src[sy * sw + sx]
-        })
+        }
+        Yuv420 { width, height, data }
     }
 
     /// Image d'attente : fond sombre et un téléphone stylisé au centre.

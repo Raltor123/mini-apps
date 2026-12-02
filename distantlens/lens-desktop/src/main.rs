@@ -7,6 +7,7 @@ mod frame;
 mod ipc;
 mod phone;
 mod service;
+mod tray;
 mod v4l2;
 
 use std::env;

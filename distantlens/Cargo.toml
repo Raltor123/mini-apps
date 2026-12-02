@@ -24,3 +24,8 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Le traitement des images (rotation, mise à l'échelle) doit lui aussi
+# suivre 30 im/s en 1080p.
+[profile.dev.package.distantlens]
+opt-level = 2

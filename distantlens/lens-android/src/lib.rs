@@ -137,6 +137,14 @@ mod android {
             }
         }
 
+        fn device_orientation(&self) -> Option<u32> {
+            with_activity(&self.app, |env, activity| {
+                env.call_method(activity, jni_str!("deviceOrientation"), jni_sig!("()I"), &[])?.i()
+            })
+            .ok()
+            .and_then(|d| u32::try_from(d).ok())
+        }
+
         fn keep_screen_on(&self, on: bool) {
             if self.screen_on.swap(i8::from(on), Ordering::Relaxed) == i8::from(on) {
                 return;

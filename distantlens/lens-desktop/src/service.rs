@@ -20,12 +20,15 @@ use std::time::{Duration, Instant};
 
 use lens_core::net::Session;
 use lens_core::{CameraInfo, Frame, Packet, StreamSettings};
+use lens_ui::{tr, trf};
 
 use crate::decode::Decoder;
 use crate::frame::Yuv420;
 use crate::ipc;
 use crate::phone::{self, Target};
+use crate::tray::{Action, Tray};
 use crate::v4l2::{self, Output};
+use ksni::blocking::TrayMethods;
 
 /// Où en est la connexion au téléphone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,7 +81,11 @@ pub struct State {
     /// Images par seconde et débit mesurés.
     pub fps: f32,
     pub kbps: f32,
-    /// Quarts de tour appliqués à l'image, miroir.
+    /// Redresser l'image selon la façon dont le téléphone est tenu.
+    pub auto_rotate: bool,
+    /// Quarts de tour indiqués par le téléphone pour redresser l'image.
+    pub phone_rotation: u32,
+    /// Quarts de tour ajoutés à la main, miroir.
     pub rotation: u32,
     pub mirror: bool,
     /// Recherche des téléphones en cours.
@@ -93,6 +100,35 @@ fn line(key: &str, value: impl std::fmt::Display) -> String {
 }
 
 impl State {
+    /// Quarts de tour appliqués à l'image : ceux du téléphone (s'ils sont
+    /// suivis) plus ceux choisis à la main.
+    pub fn total_rotation(&self) -> u32 {
+        (if self.auto_rotate { self.phone_rotation } else { 0 } + self.rotation) % 4
+    }
+
+    /// État en une ligne (barre du haut, icône).
+    pub fn status_text(&self) -> String {
+        let s = self;
+        match s.phase {
+            Phase::Idle => tr!("No phone", "Aucun téléphone").to_owned(),
+            Phase::Connecting => {
+                trf!("Connecting to {}… (accept on the phone)", "Connexion à {}… (acceptez sur le téléphone)", s.phone)
+            }
+            Phase::Streaming if s.fps > 0.0 && s.dropped > 0 => trf!(
+                "{} · {:.0} fps · {} frames skipped: this computer cannot keep up",
+                "{} · {:.0} im/s · {} images sautées : l'ordinateur ne suit pas",
+                s.phone,
+                s.fps,
+                s.dropped
+            ),
+            Phase::Streaming if s.fps > 0.0 => {
+                trf!("{} · {:.0} fps · {:.1} Mbit/s", "{} · {:.0} im/s · {:.1} Mbit/s", s.phone, s.fps, s.kbps / 1000.0)
+            }
+            Phase::Streaming => trf!("Connected to {}", "Connecté à {}", s.phone),
+            Phase::Retrying => trf!("Reconnecting to {}…", "Reconnexion à {}…", s.phone),
+        }
+    }
+
     pub fn to_text(&self) -> String {
         [
             line("phase", self.phase.code()),
@@ -105,6 +141,8 @@ impl State {
             line("out", format!("{}x{}", self.out_width, self.out_height)),
             line("fps", format!("{:.1}", self.fps)),
             line("kbps", format!("{:.0}", self.kbps)),
+            line("auto_rotate", u8::from(self.auto_rotate)),
+            line("phone_rotation", self.phone_rotation),
             line("rotation", self.rotation),
             line("mirror", u8::from(self.mirror)),
             line("searching", u8::from(self.searching)),
@@ -132,6 +170,8 @@ impl State {
                 }
                 "fps" => s.fps = v.parse().unwrap_or(0.0),
                 "kbps" => s.kbps = v.parse().unwrap_or(0.0),
+                "auto_rotate" => s.auto_rotate = v == "1",
+                "phone_rotation" => s.phone_rotation = v.parse::<u32>().unwrap_or(0) % 4,
                 "rotation" => s.rotation = v.parse::<u32>().unwrap_or(0) % 4,
                 "mirror" => s.mirror = v == "1",
                 "searching" => s.searching = v == "1",
@@ -175,7 +215,9 @@ struct Out {
     last_frame: Option<Instant>,
     /// Dernier essai d'ouverture (on ne réessaie pas à chaque image).
     last_try: Option<Instant>,
-    /// Définition refusée par le périphérique (il est utilisé à une autre).
+    /// Définition refusée par le périphérique (une appli le lit à une
+    /// autre) : on ne la redemande pas tant que la définition voulue ne
+    /// change pas.
     refused: Option<(usize, usize)>,
     placeholder: Option<Yuv420>,
 }
@@ -193,6 +235,8 @@ struct Service {
     wake: Condvar,
     out: Mutex<Out>,
     config_file: Option<PathBuf>,
+    /// Icône dans la zone de notification, s'il y en a une.
+    tray: Mutex<Option<ksni::blocking::Handle<Tray>>>,
 }
 
 impl Service {
@@ -204,16 +248,57 @@ impl Service {
     }
 
     fn update(&self, f: impl FnOnce(&mut State)) {
-        let text = {
+        let state = {
             let mut s = self.state.lock().unwrap();
             let before = s.clone();
             f(&mut s);
             if *s == before {
                 return;
             }
-            s.to_text()
+            s.clone()
         };
-        self.broadcast(ipc::STATE, text.into_bytes());
+        self.broadcast(ipc::STATE, state.to_text().into_bytes());
+        // L'icône ne suit pas les mesures (images/s…), qui changent sans
+        // cesse : seulement l'état de la connexion.
+        let calm = State { fps: 0.0, kbps: 0.0, dropped: 0, ..state };
+        if let Some(tray) = &*self.tray.lock().unwrap() {
+            tray.update(|t| {
+                if t.state != calm {
+                    t.state = calm;
+                }
+            });
+        }
+    }
+
+    /// Arrête tout : les fenêtres ouvertes se ferment, la webcam s'éteint.
+    fn quit(&self) -> ! {
+        self.broadcast(ipc::QUIT, vec![]);
+        std::thread::sleep(Duration::from_millis(300)); // le temps de l'envoyer
+        let _ = fs::remove_file(ipc::socket_path());
+        std::process::exit(0);
+    }
+
+    /// Ce que demande l'icône.
+    fn tray_action(self: &Arc<Self>, action: Action) {
+        match action {
+            Action::Open => {
+                // Une fenêtre déjà ouverte se montre ; sinon on en ouvre une.
+                let open = self.clients.lock().unwrap().iter().any(|c| c.preview.load(Ordering::Relaxed));
+                if open {
+                    self.broadcast(ipc::RAISE, vec![]);
+                } else if let Err(e) = open_window() {
+                    eprintln!("distantlens: fenêtre : {e}");
+                }
+            }
+            Action::Connect => {
+                let s = self.state.lock().unwrap().clone();
+                if let Some(t) = Target::from_key(&s.target, &s.phone) {
+                    self.want(Some(t));
+                }
+            }
+            Action::Disconnect => self.want(None),
+            Action::Quit => self.quit(),
+        }
     }
 
     fn save_config(&self) {
@@ -224,6 +309,7 @@ impl Service {
             line("target", &s.target),
             line("phone", &s.phone),
             line("auto", u8::from(auto)),
+            line("auto_rotate", u8::from(s.auto_rotate)),
             line("rotation", s.rotation),
             line("mirror", u8::from(s.mirror)),
         ]
@@ -232,24 +318,25 @@ impl Service {
         let _ = fs::write(file, text);
     }
 
-    /// Définition de la caméra virtuelle : celle du téléphone (tournée).
-    fn wanted_size(&self) -> (usize, usize) {
-        let (w, h) = self
-            .settings
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map_or(DEFAULT_SIZE, |s| (s.width as usize & !1, s.height as usize & !1));
-        if self.state.lock().unwrap().rotation % 2 == 1 { (h, w) } else { (w, h) }
+    /// Définition de la caméra virtuelle : celle demandée au téléphone,
+    /// toujours en paysage, comme une webcam. Elle ne change pas quand on
+    /// tourne le téléphone (une image en portrait y est centrée, avec des
+    /// bandes noires) : les applis qui lisent la webcam supportent mal
+    /// qu'elle change de définition.
+    fn output_size(&self) -> (usize, usize) {
+        let (w, h) =
+            self.settings.lock().unwrap().as_ref().map_or(DEFAULT_SIZE, |s| (s.width as usize, s.height as usize));
+        (w.max(h) & !1, w.min(h) & !1)
     }
 
-    /// Écrit une image dans la caméra virtuelle, en (ré)ouvrant le
-    /// périphérique à sa définition si besoin.
+    /// Écrit une image dans la caméra virtuelle (mise à l'échelle si elle
+    /// n'a pas sa définition), en l'ouvrant ou en changeant sa définition
+    /// si besoin.
     fn write_frame(&self, out: &mut Out, frame: &Yuv420) {
-        let size = (frame.width, frame.height);
+        let size = self.output_size();
         let current = out.output.as_ref().map(|o| (o.width, o.height));
         let retry = out.last_try.is_none_or(|t| t.elapsed() > Duration::from_secs(2));
-        if current != Some(size) && out.refused != Some(size) && (current.is_some() || retry) {
+        if current != Some(size) && retry {
             out.last_try = Some(Instant::now());
             self.open_output(out, size);
         }
@@ -266,42 +353,66 @@ impl Service {
     }
 
     fn open_output(&self, out: &mut Out, (w, h): (usize, usize)) {
-        let Some(path) = v4l2::find_device() else {
-            out.output = None;
-            self.update(|s| {
-                s.device.clear();
-                s.device_error = "v4l2loopback".into();
-            });
+        // v4l2loopback fige la définition dès la première image écrite : pour
+        // en changer, on referme et on rouvre. Jamais pendant qu'une appli
+        // lit : elle resterait bloquée sur l'ancienne définition. On garde
+        // alors celle en place (les images y sont mises à l'échelle) et on
+        // ne redemande celle-ci que quand plus personne ne lit.
+        if let Some(o) = &out.output
+            && v4l2::used_by_others(&o.path)
+        {
+            if out.refused != Some((w, h)) {
+                eprintln!("distantlens: {} est lue : définition {}×{} gardée", o.path.display(), o.width, o.height);
+            }
+            out.refused = Some((w, h));
             return;
+        }
+        let path = match out.output.take() {
+            Some(o) => o.path,
+            None => match v4l2::find_device() {
+                Some(path) => path,
+                None => {
+                    self.update(|s| {
+                        s.device.clear();
+                        s.device_error = "v4l2loopback".into();
+                    });
+                    return;
+                }
+            },
         };
-        let previous = out.output.take().map(|o| (o.width, o.height));
         match Output::open(&path, w, h) {
             Ok(o) => {
+                if (o.width, o.height) != (w, h) {
+                    eprintln!("distantlens: {} lue en {}×{} : définition gardée", path.display(), o.width, o.height);
+                    out.refused = Some((w, h));
+                }
                 out.output = Some(o);
-                out.refused = None;
             }
             Err(e) => {
-                // Une appli lit déjà à l'ancienne définition : on la garde,
-                // les images seront mises à l'échelle.
-                eprintln!("distantlens: {} en {w}×{h} : {e}", path.display());
-                out.refused = Some((w, h));
-                out.output = previous.and_then(|(pw, ph)| Output::open(&path, pw, ph).ok());
+                eprintln!("distantlens: {}: {e}", path.display());
+                let busy = e.raw_os_error() == Some(libc::EBUSY);
+                self.update(|s| {
+                    s.device.clear();
+                    s.device_error = if busy { "busy".into() } else { e.to_string() };
+                });
+                return;
             }
         }
-        let (dw, dh) = out.output.as_ref().map_or((0, 0), |o| (o.width, o.height));
-        let ok = out.output.is_some();
-        self.update(|s| {
-            s.device = if ok { path.display().to_string() } else { String::new() };
-            s.device_error = if ok { String::new() } else { "busy".into() };
-            (s.out_width, s.out_height) = (dw, dh);
-        });
+        if let Some(o) = &out.output {
+            let (device, dw, dh) = (o.path.display().to_string(), o.width, o.height);
+            self.update(|s| {
+                s.device = device;
+                s.device_error.clear();
+                (s.out_width, s.out_height) = (dw, dh);
+            });
+        }
     }
 
     /// Image d'attente quand le téléphone n'envoie rien.
     fn placeholder_loop(self: Arc<Self>) {
         loop {
             std::thread::sleep(PLACEHOLDER_EVERY);
-            let size = self.wanted_size();
+            let size = self.output_size();
             let mut out = self.out.lock().unwrap();
             if out.last_frame.is_some_and(|t| t.elapsed() < STALE) {
                 continue;
@@ -435,7 +546,7 @@ impl Service {
                     Ok(m) => incoming.push(m),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => {
-                        return Err(lens_ui::tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into());
+                        return Err(tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into());
                     }
                 }
             }
@@ -444,7 +555,7 @@ impl Service {
                 return Ok(());
             }
             if incoming.is_empty() && pending.is_empty() && got_video && last_data.elapsed() > SILENCE {
-                return Err(lens_ui::tr!("The phone stopped sending.", "Le téléphone n'envoie plus rien.").into());
+                return Err(tr!("The phone stopped sending.", "Le téléphone n'envoie plus rien.").into());
             }
             for m in incoming {
                 let (frame, at) = m?;
@@ -459,6 +570,7 @@ impl Service {
                         *self.settings.lock().unwrap() = Some(s);
                     }
                     Frame::Message(m) => self.update(|s| s.message = m),
+                    Frame::Rotation(q) => self.update(|s| s.phone_rotation = u32::from(q)),
                     Frame::Video(p) => {
                         got_video = true;
                         bytes += p.data.len() as u64;
@@ -496,7 +608,7 @@ impl Service {
                         frames += 1;
                         let (rotation, mirror) = {
                             let s = self.state.lock().unwrap();
-                            (s.rotation, s.mirror)
+                            (s.total_rotation(), s.mirror)
                         };
                         let img = img.transformed(rotation, mirror);
                         {
@@ -612,6 +724,7 @@ impl Service {
                 self.update(|s| {
                     for (k, v) in ipc::key_values(&text) {
                         match k {
+                            "auto_rotate" => s.auto_rotate = v == "1",
                             "rotation" => s.rotation = v.parse::<u32>().unwrap_or(0) % 4,
                             "mirror" => s.mirror = v == "1",
                             _ => {}
@@ -621,10 +734,7 @@ impl Service {
                 self.save_config();
             }
             ipc::WANT_PREVIEW => preview.store(body == b"1", Ordering::Relaxed),
-            ipc::QUIT => {
-                let _ = fs::remove_file(ipc::socket_path());
-                std::process::exit(0);
-            }
+            ipc::QUIT => self.quit(),
             _ => {}
         }
     }
@@ -671,7 +781,7 @@ fn read_frames(mut reader: BufReader<TcpStream>, tx: Sender<Result<(Frame, Insta
             Ok(false) => continue,
             Ok(true) => match Frame::read(&mut reader) {
                 Ok(Some(f)) => Ok((f, Instant::now())),
-                Ok(None) => Err(lens_ui::tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into()),
+                Ok(None) => Err(tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into()),
                 Err(e) => Err(e.to_string()),
             },
             Err(e) => Err(e),
@@ -695,11 +805,24 @@ fn wait_for_data(reader: &mut BufReader<TcpStream>) -> Result<bool, String> {
     let peeked = stream.peek(&mut [0u8; 1]);
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
     match peeked {
-        Ok(0) => Err(lens_ui::tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into()),
+        Ok(0) => Err(tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into()),
         Ok(_) => Ok(true),
         Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(false),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Ouvre la fenêtre (le même programme, sans argument), détachée du service.
+fn open_window() -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    Command::new(std::env::current_exe()?)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
 }
 
 /// `distantlens --service`.
@@ -726,16 +849,24 @@ pub fn run() -> i32 {
     let config = config_file.as_deref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
     let mut state = State::default();
     let (mut target, mut auto) = (None, false);
+    let mut auto_rotate = None;
     let mut phone_name = String::new();
     for (k, v) in ipc::key_values(&config) {
         match k {
             "target" => target = Some(v.to_owned()),
             "phone" => phone_name = v.to_owned(),
             "auto" => auto = v == "1",
+            "auto_rotate" => auto_rotate = Some(v == "1"),
             "rotation" => state.rotation = v.parse::<u32>().unwrap_or(0) % 4,
             "mirror" => state.mirror = v == "1",
             _ => {}
         }
+    }
+    // Par défaut l'image suit le téléphone. Une rotation choisie avant que
+    // ce soit possible servait à compenser : elle n'a plus lieu d'être.
+    state.auto_rotate = auto_rotate.unwrap_or(true);
+    if auto_rotate.is_none() {
+        state.rotation = 0;
     }
     let wanted = target.as_deref().and_then(|k| Target::from_key(k, &phone_name));
     if let Some(t) = &wanted {
@@ -754,7 +885,20 @@ pub fn run() -> i32 {
         wake: Condvar::new(),
         out: Mutex::new(Out::default()),
         config_file,
+        tray: Mutex::new(None),
     });
+    let tray = Tray {
+        state: service.state.lock().unwrap().clone(),
+        lang_file: phone::config_dir().map(|d| d.join("language")),
+        act: Arc::new({
+            let s = service.clone();
+            move |action| s.tray_action(action)
+        }),
+    };
+    match tray.spawn() {
+        Ok(handle) => *service.tray.lock().unwrap() = Some(handle),
+        Err(e) => eprintln!("distantlens: pas d'icône dans la zone de notification ({e})"),
+    }
     eprintln!("distantlens: service prêt ({})", path.display());
     std::thread::spawn({
         let s = service.clone();
@@ -789,6 +933,8 @@ mod tests {
             out_height: 720,
             fps: 29.5,
             kbps: 5000.0,
+            auto_rotate: true,
+            phone_rotation: 3,
             rotation: 1,
             mirror: true,
             searching: false,

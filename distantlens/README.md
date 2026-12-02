@@ -34,18 +34,38 @@ make v4l2loopback    # caméra virtuelle « Distantlens » (une fois, sudo)
 `make v4l2loopback` installe v4l2loopback (paquet `v4l2loopback-dkms` et
 en-têtes du noyau sur Arch, avec une mise à jour complète du système : un
 noyau mis à jour demande ensuite un redémarrage) et le configure pour qu'il
-soit chargé à chaque démarrage : `/dev/video10`, nommé **Distantlens**, avec `exclusive_caps=1`
-(sans quoi Firefox, Chrome et Teams ne le voient pas). Ensuite, choisissez
-« Distantlens » comme caméra dans OBS (source « Périphérique de capture
-vidéo (V4L2) »), Firefox, Teams…
+soit chargé à chaque démarrage, avec deux périphériques (`exclusive_caps=1`,
+sans quoi Firefox, Chrome et Teams ne les voient pas) :
+
+- `/dev/video10`, **Distantlens** : l'image du téléphone. Choisissez-la
+  comme caméra dans OBS (source « Périphérique de capture vidéo (V4L2) »),
+  Firefox, Teams…
+- `/dev/video11`, **OBS Virtual Camera** : laissé libre pour le bouton
+  « Démarrer la caméra virtuelle » d'OBS (qui a besoin d'un périphérique
+  à lui), pour envoyer une scène d'OBS à Teams par exemple.
+
+Pour changer ces réglages, `make v4l2loopback` recharge le module : quittez
+d'abord Distantlens (icône → Quitter), OBS et les applis qui lisent la
+caméra.
+
+L'image **suit l'orientation du téléphone** : tenu à l'horizontale, elle
+est en paysage ; tenu droit, elle est centrée avec des bandes noires. La
+webcam garde toujours la même définition, en paysage (celle choisie pour
+le téléphone) : les applis qui la lisent supportent mal qu'elle change.
+Une définition changée pendant qu'une appli lit la webcam ne s'applique
+qu'une fois l'appli fermée (en attendant, l'image est mise à l'échelle).
 
 ### Service d'arrière-plan
 
 La fenêtre n'est qu'une télécommande : c'est un **service**
 (`distantlens --service`, lancé par la fenêtre s'il ne tourne pas) qui
 garde la connexion au téléphone, décode la vidéo et l'écrit dans la caméra
-virtuelle. **Fermer la fenêtre ne coupe pas la webcam** ; pour l'arrêter :
-⚙ → « L'arrêter (et la webcam) ».
+virtuelle. **Fermer la fenêtre ne coupe pas la webcam.**
+
+Le service a une **icône dans la zone de notification** (waybar, KDE…) :
+clic pour ouvrir la fenêtre ; clic droit pour l'état, connecter ou
+déconnecter, et **Quitter**, qui arrête tout (service, webcam et fenêtres
+ouvertes). Sans zone de notification : ⚙ → « L'arrêter (et la webcam) ».
 
 - Il se reconnecte seul si la connexion se perd (et retrouve le téléphone
   par son nom s'il a changé d'adresse), et au démarrage suivant au dernier
@@ -53,8 +73,8 @@ virtuelle. **Fermer la fenêtre ne coupe pas la webcam** ; pour l'arrêter :
 - Sans téléphone, la webcam montre une image d'attente : elle reste
   visible des applis, qui n'ont pas à être relancées.
 - La fenêtre montre l'aperçu et permet de choisir le téléphone, de régler
-  sa caméra (caméra, définition, images/s, débit) et de tourner ou
-  retourner l'image de la webcam.
+  sa caméra (caméra, définition, images/s, débit), de suivre ou non
+  l'orientation du téléphone, d'ajouter une rotation ou un miroir.
 - Réglages retenus dans `~/.config/distantlens/service` ; journal dans
   `$XDG_RUNTIME_DIR/distantlens.log` ; dialogue avec la fenêtre par
   `$XDG_RUNTIME_DIR/distantlens.sock`.
