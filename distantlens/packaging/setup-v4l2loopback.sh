@@ -25,7 +25,7 @@ if ! modinfo v4l2loopback >/dev/null 2>&1; then
 fi
 
 cat > /etc/modprobe.d/distantlens.conf <<'CONF'
-options v4l2loopback devices=2 video_nr=10,11 card_label="Distantlens","OBS Virtual Camera" exclusive_caps=1,1
+options v4l2loopback devices=2 video_nr=10,11 card_label="Distantlens,OBS Virtual Camera" exclusive_caps=1,1
 CONF
 echo v4l2loopback > /etc/modules-load.d/distantlens.conf
 

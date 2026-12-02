@@ -2,7 +2,9 @@ package org.miniapps.distantlens;
 
 import android.Manifest;
 import android.app.NativeActivity;
+import android.content.Context;
 import android.content.pm.PackageManager;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.OrientationEventListener;
@@ -21,6 +23,8 @@ public class MainActivity extends NativeActivity {
     /** Rotation du téléphone en degrés (sens horaire), -1 tant qu'inconnue. */
     private volatile int orientation = -1;
     private OrientationEventListener orientationListener;
+    /** Wi-Fi sans mise en veille pendant l'envoi (sinon images par à-coups). */
+    private WifiManager.WifiLock wifiLock;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -72,7 +76,26 @@ public class MainActivity extends NativeActivity {
         runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.CAMERA}, REQ_CAMERA));
     }
 
+    /**
+     * Envoi en cours ou non : écran allumé, et Wi-Fi en mode « faible
+     * latence ». Sans lui, Android met le Wi-Fi en veille entre deux paquets
+     * et les images partent par paquets, avec des trous de plusieurs
+     * centaines de millisecondes.
+     */
     public void keepScreenOn(final boolean on) {
+        try {
+            if (wifiLock == null) {
+                WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                int mode = Build.VERSION.SDK_INT >= 29
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wifi.createWifiLock(mode, "distantlens");
+                wifiLock.setReferenceCounted(false);
+            }
+            if (on) wifiLock.acquire(); else wifiLock.release();
+        } catch (Exception e) {
+            android.util.Log.w("distantlens", "Wi-Fi : " + e);
+        }
         runOnUiThread(() -> {
             if (on) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

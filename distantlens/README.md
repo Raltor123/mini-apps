@@ -44,16 +44,33 @@ sans quoi Firefox, Chrome et Teams ne les voient pas) :
   « Démarrer la caméra virtuelle » d'OBS (qui a besoin d'un périphérique
   à lui), pour envoyer une scène d'OBS à Teams par exemple.
 
-Pour changer ces réglages, `make v4l2loopback` recharge le module : quittez
-d'abord Distantlens (icône → Quitter), OBS et les applis qui lisent la
-caméra.
+Pour changer ces réglages (ou les corriger : une première version
+laissait des guillemets dans les noms), `make v4l2loopback` recharge le
+module : quittez d'abord Distantlens (icône → Quitter), OBS et les applis
+qui lisent la caméra.
 
-L'image **suit l'orientation du téléphone** : tenu à l'horizontale, elle
-est en paysage ; tenu droit, elle est centrée avec des bandes noires. La
-webcam garde toujours la même définition, en paysage (celle choisie pour
-le téléphone) : les applis qui la lisent supportent mal qu'elle change.
-Une définition changée pendant qu'une appli lit la webcam ne s'applique
-qu'une fois l'appli fermée (en attendant, l'image est mise à l'échelle).
+L'image **suit l'orientation du téléphone** (option) : elle reste droite
+quelle que soit la façon de le tenir ; une rotation et un miroir peuvent
+s'y ajouter. Le **format** de la webcam se choisit, paysage ou portrait,
+quelle que soit l'orientation du téléphone : l'image y est centrée avec des
+bandes noires, ou **remplit le cadre** en coupant ce qui dépasse. La webcam
+garde sa définition quand on tourne le téléphone : les applis qui la
+lisent supportent mal qu'elle change. Une définition ou un format changé
+pendant qu'une appli lit la webcam ne s'applique qu'une fois l'appli
+fermée (en attendant, l'image est mise à l'échelle).
+
+Le **débit choisi est un maximum** : quand le Wi-Fi ne suit pas (réseau
+2,4 GHz chargé…), le téléphone le baisse le temps qu'il faut, puis le
+remonte peu à peu ; sinon les images arriveraient par à-coups. Pendant
+l'envoi, il garde aussi son Wi-Fi en mode « faible latence » (sans mise en
+veille entre deux paquets). Pour voir ce qui se passe :
+`DISTANTLENS_DEBUG=1 distantlens --service` écrit chaque seconde les images
+produites par la caméra, reçues et décodées, et les plus grands écarts.
+
+Le téléphone n'offre que les caméras qu'Android ouvre aux applis : sur un
+Galaxy S21, la principale, l'ultra grand-angle et la caméra avant (le
+téléobjectif est réservé à l'appli photo de Samsung). Une caméra montrée
+deux fois (même capteur, recadré) n'apparaît qu'une fois.
 
 ### Service d'arrière-plan
 
@@ -73,8 +90,9 @@ ouvertes). Sans zone de notification : ⚙ → « L'arrêter (et la webcam) ».
 - Sans téléphone, la webcam montre une image d'attente : elle reste
   visible des applis, qui n'ont pas à être relancées.
 - La fenêtre montre l'aperçu et permet de choisir le téléphone, de régler
-  sa caméra (caméra, définition, images/s, débit), de suivre ou non
-  l'orientation du téléphone, d'ajouter une rotation ou un miroir.
+  sa caméra (caméra, définition, images/s, débit maximal), le format de la
+  webcam, de suivre ou non l'orientation du téléphone, d'ajouter une
+  rotation ou un miroir. L'aperçu montre exactement l'image de la webcam.
 - Réglages retenus dans `~/.config/distantlens/service` ; journal dans
   `$XDG_RUNTIME_DIR/distantlens.log` ; dialogue avec la fenêtre par
   `$XDG_RUNTIME_DIR/distantlens.sock`.

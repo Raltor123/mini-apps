@@ -88,6 +88,12 @@ pub struct State {
     /// Quarts de tour ajoutés à la main, miroir.
     pub rotation: u32,
     pub mirror: bool,
+    /// Webcam en portrait plutôt qu'en paysage, quelle que soit la façon
+    /// dont le téléphone est tenu.
+    pub portrait: bool,
+    /// Remplir le cadre de la webcam (en coupant ce qui dépasse) plutôt
+    /// que montrer toute l'image avec des bandes noires.
+    pub fill: bool,
     /// Recherche des téléphones en cours.
     pub searching: bool,
     /// Images sautées la dernière seconde (décodage en retard).
@@ -145,6 +151,8 @@ impl State {
             line("phone_rotation", self.phone_rotation),
             line("rotation", self.rotation),
             line("mirror", u8::from(self.mirror)),
+            line("portrait", u8::from(self.portrait)),
+            line("fill", u8::from(self.fill)),
             line("searching", u8::from(self.searching)),
             line("dropped", self.dropped),
         ]
@@ -174,6 +182,8 @@ impl State {
                 "phone_rotation" => s.phone_rotation = v.parse::<u32>().unwrap_or(0) % 4,
                 "rotation" => s.rotation = v.parse::<u32>().unwrap_or(0) % 4,
                 "mirror" => s.mirror = v == "1",
+                "portrait" => s.portrait = v == "1",
+                "fill" => s.fill = v == "1",
                 "searching" => s.searching = v == "1",
                 "dropped" => s.dropped = v.parse().unwrap_or(0),
                 _ => {}
@@ -195,7 +205,7 @@ const SILENCE: Duration = Duration::from_secs(5);
 /// Délai avant de réessayer de se connecter.
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 /// Cadence maximale de l'aperçu, et sa largeur.
-const PREVIEW_EVERY: Duration = Duration::from_millis(66);
+const PREVIEW_EVERY: Duration = Duration::from_millis(33);
 const PREVIEW_WIDTH: usize = 640;
 /// Retard toléré au décodage (temps d'attente du plus ancien paquet reçu)
 /// avant de sauter à l'image clé suivante. Le Wi-Fi livre souvent
@@ -312,21 +322,24 @@ impl Service {
             line("auto_rotate", u8::from(s.auto_rotate)),
             line("rotation", s.rotation),
             line("mirror", u8::from(s.mirror)),
+            line("portrait", u8::from(s.portrait)),
+            line("fill", u8::from(s.fill)),
         ]
         .concat();
         let _ = fs::create_dir_all(file.parent().unwrap());
         let _ = fs::write(file, text);
     }
 
-    /// Définition de la caméra virtuelle : celle demandée au téléphone,
-    /// toujours en paysage, comme une webcam. Elle ne change pas quand on
-    /// tourne le téléphone (une image en portrait y est centrée, avec des
-    /// bandes noires) : les applis qui lisent la webcam supportent mal
-    /// qu'elle change de définition.
+    /// Définition de la caméra virtuelle : celle demandée au téléphone, en
+    /// paysage (comme une webcam) ou en portrait si on l'a choisi. Elle ne
+    /// change pas quand on tourne le téléphone (l'image y est mise à
+    /// l'échelle) : les applis qui lisent la webcam supportent mal qu'elle
+    /// change de définition.
     fn output_size(&self) -> (usize, usize) {
         let (w, h) =
             self.settings.lock().unwrap().as_ref().map_or(DEFAULT_SIZE, |s| (s.width as usize, s.height as usize));
-        (w.max(h) & !1, w.min(h) & !1)
+        let (long, short) = (w.max(h) & !1, w.min(h) & !1);
+        if self.state.lock().unwrap().portrait { (short, long) } else { (long, short) }
     }
 
     /// Écrit une image dans la caméra virtuelle (mise à l'échelle si elle
@@ -530,6 +543,10 @@ impl Service {
         // En retard sans image clé en vue : on jette tout jusqu'à la prochaine.
         let mut skipping = false;
         let (mut frames, mut bytes, mut dropped, mut since) = (0u32, 0u64, 0u32, Instant::now());
+        // Mesures détaillées (DISTANTLENS_DEBUG=1) : images produites par la
+        // caméra (d'après leurs horodatages), reçues, et plus grands écarts.
+        let debug = std::env::var_os("DISTANTLENS_DEBUG").is_some();
+        let mut probe = Probe::default();
         let request_key = |last: &mut Option<Instant>| {
             if last.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
                 *last = Some(Instant::now());
@@ -574,6 +591,9 @@ impl Service {
                     Frame::Video(p) => {
                         got_video = true;
                         bytes += p.data.len() as u64;
+                        if debug {
+                            probe.packet(&p, at);
+                        }
                         pending.push_back((p, at));
                     }
                     Frame::KeyFrame => {}
@@ -606,11 +626,13 @@ impl Service {
                 match decoder.decode(&p.data) {
                     Ok(Some(img)) => {
                         frames += 1;
-                        let (rotation, mirror) = {
+                        let (rotation, mirror, fill) = {
                             let s = self.state.lock().unwrap();
-                            (s.total_rotation(), s.mirror)
+                            (s.total_rotation(), s.mirror, s.fill)
                         };
-                        let img = img.transformed(rotation, mirror);
+                        // Image telle que la webcam la montre (l'aperçu aussi).
+                        let (w, h) = self.output_size();
+                        let img = img.transformed(rotation, mirror).scaled(w, h, fill);
                         {
                             let mut out = self.out.lock().unwrap();
                             self.write_frame(&mut out, &img);
@@ -635,6 +657,10 @@ impl Service {
             if elapsed >= Duration::from_secs(1) {
                 let secs = elapsed.as_secs_f32();
                 let (fps, kbps) = (frames as f32 / secs, bytes as f32 * 8.0 / 1000.0 / secs);
+                if debug {
+                    eprintln!("distantlens: {} · décodées {frames}", probe.report());
+                    probe = Probe::default();
+                }
                 if dropped > 0 {
                     eprintln!("distantlens: en retard, {dropped} images sautées");
                 }
@@ -727,6 +753,8 @@ impl Service {
                             "auto_rotate" => s.auto_rotate = v == "1",
                             "rotation" => s.rotation = v.parse::<u32>().unwrap_or(0) % 4,
                             "mirror" => s.mirror = v == "1",
+                            "portrait" => s.portrait = v == "1",
+                            "fill" => s.fill = v == "1",
                             _ => {}
                         }
                     }
@@ -770,6 +798,45 @@ impl Service {
         while let Ok(Some((kind, body))) = ipc::read(&mut reader) {
             self.handle(kind, &body, &preview);
         }
+    }
+}
+
+/// Mesures sur les paquets vidéo reçus pendant une seconde.
+#[derive(Default)]
+struct Probe {
+    count: u32,
+    first_pts: Option<u64>,
+    last_pts: Option<u64>,
+    last_at: Option<Instant>,
+    max_pts_gap_us: u64,
+    max_arrival_gap: Duration,
+}
+
+impl Probe {
+    fn packet(&mut self, p: &Packet, at: Instant) {
+        if p.config && p.data.len() < 100 {
+            return; // SPS/PPS seuls : pas une image
+        }
+        self.count += 1;
+        if let Some(last) = self.last_pts {
+            self.max_pts_gap_us = self.max_pts_gap_us.max(p.pts_us.saturating_sub(last));
+        }
+        if let Some(last) = self.last_at {
+            self.max_arrival_gap = self.max_arrival_gap.max(at - last);
+        }
+        self.first_pts.get_or_insert(p.pts_us);
+        (self.last_pts, self.last_at) = (Some(p.pts_us), Some(at));
+    }
+
+    fn report(&self) -> String {
+        let span = self.last_pts.zip(self.first_pts).map_or(0, |(l, f)| l.saturating_sub(f));
+        let camera_fps = if span > 0 { (self.count - 1) as f64 * 1e6 / span as f64 } else { 0.0 };
+        format!(
+            "reçues {} · caméra {camera_fps:.1} im/s (écart max {} ms) · arrivée écart max {} ms",
+            self.count,
+            self.max_pts_gap_us / 1000,
+            self.max_arrival_gap.as_millis()
+        )
     }
 }
 
@@ -859,6 +926,8 @@ pub fn run() -> i32 {
             "auto_rotate" => auto_rotate = Some(v == "1"),
             "rotation" => state.rotation = v.parse::<u32>().unwrap_or(0) % 4,
             "mirror" => state.mirror = v == "1",
+            "portrait" => state.portrait = v == "1",
+            "fill" => state.fill = v == "1",
             _ => {}
         }
     }
@@ -937,6 +1006,8 @@ mod tests {
             phone_rotation: 3,
             rotation: 1,
             mirror: true,
+            portrait: true,
+            fill: true,
             searching: false,
             dropped: 3,
         };

@@ -105,21 +105,30 @@ impl Yuv420 {
     /// Mise à l'échelle dans `width`×`height` en gardant les proportions
     /// (bandes noires au besoin), au plus proche voisin.
     pub fn fitted(&self, width: usize, height: usize) -> Yuv420 {
+        self.scaled(width, height, false)
+    }
+
+    /// Mise à l'échelle dans `width`×`height` en gardant les proportions,
+    /// au plus proche voisin : toute l'image avec des bandes noires, ou, si
+    /// `cover`, tout le cadre rempli en coupant ce qui dépasse.
+    pub fn scaled(&self, width: usize, height: usize, cover: bool) -> Yuv420 {
         if (self.width, self.height) == (width, height) {
             return self.clone();
         }
-        let scale = (width as f64 / self.width as f64).min(height as f64 / self.height as f64);
-        let (iw, ih) = (((self.width as f64 * scale) as usize) & !1, ((self.height as f64 * scale) as usize) & !1);
-        let (ox, oy) = (((width - iw) / 2) & !1, ((height - ih) / 2) & !1);
+        let (sx, sy) = (width as f64 / self.width as f64, height as f64 / self.height as f64);
+        let scale = if cover { sx.max(sy) } else { sx.min(sy) };
+        let (iw, ih) = (((self.width as f64 * scale) as isize) & !1, ((self.height as f64 * scale) as isize) & !1);
+        let (ox, oy) = (((width as isize - iw) / 2) & !1, ((height as isize - ih) / 2) & !1);
         let mut data = Vec::with_capacity(Yuv420::len_for(width, height));
         for (p, (src, sw, sh)) in self.planes().into_iter().enumerate() {
-            let div = if p == 0 { 1 } else { 2 };
-            let (dw, dh) = (width / div, height / div);
+            let div: isize = if p == 0 { 1 } else { 2 };
+            let (dw, dh) = (width / div as usize, height / div as usize);
             let (x0, y0, w, h) = (ox / div, oy / div, iw / div, ih / div);
             let blank = if p == 0 { BLACK_Y } else { NEUTRAL_UV };
             // Colonne et ligne de la source pour chaque point (None : bande).
-            let pick = |i: usize, start: usize, len: usize, src_len: usize| {
-                (len > 0 && i >= start && i < start + len).then(|| ((i - start) * src_len / len).min(src_len - 1))
+            let pick = |i: usize, start: isize, len: isize, src_len: usize| {
+                let rel = i as isize - start;
+                (len > 0 && rel >= 0 && rel < len).then(|| (rel as usize * src_len / len as usize).min(src_len - 1))
             };
             let xs: Vec<Option<usize>> = (0..dw).map(|x| pick(x, x0, w, sw)).collect();
             for y in 0..dh {
@@ -260,5 +269,17 @@ mod tests {
         let s = p.shrunk(640);
         assert_eq!((s.width, s.height), (640, 360));
         assert_eq!(s.data.len(), Yuv420::len_for(640, 360));
+    }
+
+    #[test]
+    fn cover_fills_the_frame() {
+        // Image en portrait (8×16) dans un cadre paysage (16×8) : remplie,
+        // sans bande noire, en gardant le milieu.
+        let tall = Yuv420::map(8, 16, |p, _, y| if p == 0 { if (4..12).contains(&y) { 200 } else { 50 } } else { 128 });
+        let f = tall.scaled(16, 8, true);
+        assert_eq!((f.width, f.height), (16, 8));
+        assert!(luma(&f).iter().flatten().all(|&v| v == 200));
+        let fit = tall.scaled(16, 8, false);
+        assert_eq!(luma(&fit)[4][0], BLACK_Y); // bandes sur les côtés
     }
 }

@@ -101,7 +101,8 @@ pub fn find_device() -> Option<PathBuf> {
         .ok()?
         .flatten()
         .filter_map(|e| {
-            let name = fs::read_to_string(e.path().join("name")).ok()?.trim().to_owned();
+            // Sans les guillemets qu'une option mal écrite laisse dans le nom.
+            let name = fs::read_to_string(e.path().join("name")).ok()?.trim().trim_matches('"').to_owned();
             Some((PathBuf::from("/dev").join(e.file_name()), name))
         })
         .collect();

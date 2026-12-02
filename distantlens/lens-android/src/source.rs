@@ -19,4 +19,6 @@ pub trait VideoSource: Send + Sync {
 pub trait Running: Send {
     /// Demande une image clé au plus tôt (l'ordinateur a perdu le fil).
     fn request_key_frame(&self);
+    /// Change le débit de l'encodeur en cours de route.
+    fn set_bitrate(&self, kbps: u32);
 }

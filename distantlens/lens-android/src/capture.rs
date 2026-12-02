@@ -128,7 +128,7 @@ pub struct NdkSource;
 
 impl VideoSource for NdkSource {
     fn cameras(&self) -> Vec<CameraInfo> {
-        list_cameras().unwrap_or_else(|e| {
+        list_cameras().map(lens_core::camera::distinct).unwrap_or_else(|e| {
             log::error!("{e}");
             vec![]
         })
@@ -352,14 +352,25 @@ impl Capture {
     }
 }
 
-impl Running for Capture {
-    fn request_key_frame(&self) {
+impl Capture {
+    /// Paramètre de l'encodeur modifiable en cours de route.
+    fn set_codec_param(&self, key: &std::ffi::CStr, value: i32) {
         unsafe {
             let params = sys::AMediaFormat_new();
-            sys::AMediaFormat_setInt32(params, c"request-sync".as_ptr(), 0);
+            sys::AMediaFormat_setInt32(params, key.as_ptr(), value);
             sys::AMediaCodec_setParameters(self.codec, params);
             sys::AMediaFormat_delete(params);
         }
+    }
+}
+
+impl Running for Capture {
+    fn request_key_frame(&self) {
+        self.set_codec_param(c"request-sync", 0);
+    }
+
+    fn set_bitrate(&self, kbps: u32) {
+        self.set_codec_param(c"video-bitrate", (kbps * 1000) as i32);
     }
 }
 

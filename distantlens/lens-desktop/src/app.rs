@@ -308,13 +308,17 @@ impl App {
                     }
                 });
         }
-        egui::ComboBox::from_label(tr!("Bitrate", "Débit"))
+        egui::ComboBox::from_label(tr!("Max bitrate", "Débit max"))
             .selected_text(format!("{} Mbit/s", s.bitrate_kbps / 1000))
             .show_ui(ui, |ui| {
                 for &kbps in BITRATES_KBPS {
                     ui.selectable_value(&mut wanted.bitrate_kbps, kbps, format!("{} Mbit/s", kbps / 1000));
                 }
             });
+        ui.weak(tr!(
+            "The phone lowers it while the Wi-Fi cannot keep up, so the image stays smooth.",
+            "Le téléphone le baisse tant que le Wi-Fi ne suit pas : l'image reste fluide."
+        ));
         if wanted != s {
             self.send(ipc::SETTINGS, wanted.to_text().as_bytes());
         }
@@ -351,10 +355,29 @@ impl App {
             ));
         }
         let (mut auto, mut rotation, mut mirror) = (s.auto_rotate, s.rotation, s.mirror);
+        let (mut portrait, mut fill) = (s.portrait, s.fill);
+        ui.horizontal(|ui| {
+            ui.label(tr!("Format", "Format"));
+            ui.selectable_value(&mut portrait, false, tr!("Landscape", "Paysage"));
+            ui.selectable_value(&mut portrait, true, tr!("Portrait", "Portrait"));
+        });
+        ui.checkbox(&mut fill, tr!("Fill the frame (crops the image)", "Remplir le cadre (recadre l'image)"));
+        ui.weak(if fill {
+            tr!(
+                "The image fills the webcam; what goes beyond is cut.",
+                "L'image remplit la webcam ; ce qui dépasse est coupé."
+            )
+        } else {
+            tr!(
+                "The whole image is shown, with black bars if its shape differs.",
+                "Toute l'image est montrée, avec des bandes noires si sa forme diffère."
+            )
+        });
+        ui.add_space(4.0);
         ui.checkbox(&mut auto, tr!("Follow the phone's orientation", "Suivre l'orientation du téléphone"));
         ui.weak(tr!(
-            "Held sideways: landscape image. Held upright: centered, with black bars.",
-            "Tenu à l'horizontale : image en paysage. Tenu droit : centrée, avec des bandes noires."
+            "The image stays upright however the phone is held.",
+            "L'image reste droite quelle que soit la façon de tenir le téléphone."
         ));
         ui.horizontal(|ui| {
             ui.label(if auto { tr!("Extra rotation", "Rotation en plus") } else { tr!("Rotation", "Rotation") });
@@ -363,8 +386,14 @@ impl App {
             }
         });
         ui.checkbox(&mut mirror, tr!("Mirror", "Miroir"));
-        if (auto, rotation, mirror) != (s.auto_rotate, s.rotation, s.mirror) {
-            let text = format!("auto_rotate={}\nrotation={rotation}\nmirror={}\n", u8::from(auto), u8::from(mirror));
+        if (auto, rotation, mirror, portrait, fill) != (s.auto_rotate, s.rotation, s.mirror, s.portrait, s.fill) {
+            let text = format!(
+                "auto_rotate={}\nrotation={rotation}\nmirror={}\nportrait={}\nfill={}\n",
+                u8::from(auto),
+                u8::from(mirror),
+                u8::from(portrait),
+                u8::from(fill)
+            );
             self.send(ipc::OUTPUT, text.as_bytes());
         }
     }

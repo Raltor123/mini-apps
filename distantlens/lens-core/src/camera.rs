@@ -111,6 +111,21 @@ pub fn lens(all: &[CameraInfo], cam: &CameraInfo) -> Lens {
     }
 }
 
+/// Sans les doublons : certains téléphones montrent le même capteur deux
+/// fois (le Galaxy S21 a une deuxième caméra avant, le même capteur
+/// recadré). Même côté et même focale : même caméra, on garde la première.
+pub fn distinct(cams: Vec<CameraInfo>) -> Vec<CameraInfo> {
+    let mut kept: Vec<CameraInfo> = Vec::with_capacity(cams.len());
+    for cam in cams {
+        let duplicate =
+            kept.iter().any(|k| k.facing == cam.facing && (k.focal_mm - cam.focal_mm).abs() < 0.05 && k.focal_mm > 0.0);
+        if !duplicate {
+            kept.push(cam);
+        }
+    }
+    kept
+}
+
 /// Caméra à utiliser pour l'identifiant `id` : celle-là si elle existe,
 /// sinon la première caméra arrière, sinon la première tout court.
 pub fn pick<'a>(all: &'a [CameraInfo], id: &str) -> Option<&'a CameraInfo> {
@@ -231,5 +246,17 @@ mod tests {
         assert_eq!(upright_quarters(&front, 0), 3);
         assert_eq!(upright_quarters(&front, 90), 2);
         assert_eq!(upright_quarters(&front, 270), 0);
+    }
+
+    #[test]
+    fn duplicates_are_hidden() {
+        let all = vec![
+            cam("0", Facing::Back, 5.4),
+            cam("1", Facing::Front, 3.3),
+            cam("2", Facing::Back, 2.2),
+            cam("3", Facing::Front, 3.3),
+        ];
+        let ids: Vec<String> = distinct(all).into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["0", "1", "2"]);
     }
 }

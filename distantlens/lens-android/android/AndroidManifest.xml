@@ -17,6 +17,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- La caméra, demandée au premier lancement. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Wi-Fi en mode faible latence pendant l'envoi. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-feature android:name="android.hardware.camera.any" android:required="true" />
 
     <application

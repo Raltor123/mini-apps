@@ -6,10 +6,10 @@
 
 use std::io::{self, BufReader};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lens_core::net;
 use lens_core::protocol::{Connect, DECIDE_TIMEOUT};
@@ -221,6 +221,58 @@ fn read_computer(mut reader: BufReader<TcpStream>, tx: SyncSender<Msg>) {
     }
 }
 
+/// Paquets vidéo en attente d'envoi : la file se remplit quand le réseau
+/// ne suit pas le débit de l'encodeur.
+#[derive(Default)]
+struct Queue {
+    len: AtomicUsize,
+    /// La file a débordé (des images ont été sautées).
+    overflowed: AtomicBool,
+}
+
+/// Débit adapté au réseau : celui choisi est un plafond. Il baisse dès que
+/// les paquets s'accumulent (Wi-Fi saturé : sinon les images arrivent par
+/// à-coups, ou sont sautées), et remonte peu à peu quand tout passe.
+struct Rate {
+    max: u32,
+    current: u32,
+    last_change: Instant,
+    /// Depuis quand la file est presque vide.
+    calm_since: Instant,
+}
+
+/// Débit minimal (kbit/s) et paquets en attente à partir desquels on baisse.
+const MIN_KBPS: u32 = 800;
+const CONGESTED: usize = 4;
+
+impl Rate {
+    fn new(max: u32, now: Instant) -> Rate {
+        Rate { max, current: max, last_change: now, calm_since: now }
+    }
+
+    /// Nouveau débit à appliquer, s'il change.
+    fn update(&mut self, queued: usize, overflowed: bool, now: Instant) -> Option<u32> {
+        if overflowed || queued >= CONGESTED {
+            self.calm_since = now;
+            if now - self.last_change > Duration::from_millis(600) && self.current > MIN_KBPS {
+                self.current = (self.current * 7 / 10).max(MIN_KBPS);
+                self.last_change = now;
+                return Some(self.current);
+            }
+        } else if queued > 1 {
+            self.calm_since = now;
+        } else if self.current < self.max
+            && now - self.calm_since > Duration::from_secs(4)
+            && now - self.last_change > Duration::from_secs(2)
+        {
+            self.current = (self.current * 115 / 100).min(self.max);
+            self.last_change = now;
+            return Some(self.current);
+        }
+        None
+    }
+}
+
 /// Démarre la capture : ses paquets arrivent dans la session par `tx`.
 /// Quand la file déborde, les images sont sautées jusqu'à la prochaine
 /// image clé (demandée aussitôt).
@@ -229,8 +281,10 @@ fn start_capture(
     cam: &CameraInfo,
     settings: &StreamSettings,
     tx: &SyncSender<Msg>,
+    queue: &Arc<Queue>,
 ) -> Result<Box<dyn Running>, String> {
     let tx = tx.clone();
+    let queue = queue.clone();
     let mut skipping = false;
     let running = source.start(
         cam,
@@ -242,9 +296,12 @@ fn start_capture(
                 }
                 skipping = false;
                 match tx.try_send(Msg::Packet(p)) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        queue.len.fetch_add(1, Ordering::Relaxed);
+                    }
                     Err(TrySendError::Full(_)) => {
                         skipping = true;
+                        queue.overflowed.store(true, Ordering::Relaxed);
                         let _ = tx.try_send(Msg::KeyFrame);
                     }
                     Err(TrySendError::Disconnected(_)) => {}
@@ -280,6 +337,7 @@ fn session(
     let mut settings = ctx.shared.settings.lock().unwrap().fit(&cams);
     publish_settings(ctx, &settings);
     Frame::Settings(settings.clone()).write(&mut w)?;
+    let queue = Arc::new(Queue::default());
     let start = |cams: &[CameraInfo],
                  allowed: bool,
                  settings: &StreamSettings,
@@ -289,7 +347,7 @@ fn session(
             (None, _) => "Pas de caméra dans l'aperçu".to_owned(),
             (Some(_), None) if !allowed => "Caméra non autorisée sur le téléphone".to_owned(),
             (Some(_), None) => "Aucune caméra utilisable".to_owned(),
-            (Some(source), Some(cam)) => match start_capture(source.as_ref(), cam, settings, &tx) {
+            (Some(source), Some(cam)) => match start_capture(source.as_ref(), cam, settings, &tx, &queue) {
                 Ok(running) => return Ok(Some(running)),
                 Err(e) => e,
             },
@@ -299,6 +357,7 @@ fn session(
         Ok(None)
     };
     let mut capture = start(&cams, allowed, &settings, &mut w)?;
+    let mut rate = Rate::new(settings.bitrate_kbps, Instant::now());
     // Rotation des images annoncée à l'ordinateur (selon la façon dont le
     // téléphone est tenu et la caméra choisie).
     let mut sent_rotation = None;
@@ -324,9 +383,19 @@ fn session(
             publish_settings(ctx, &settings);
             Frame::Settings(settings.clone()).write(&mut w)?;
             capture = start(&cams, allowed, &settings, &mut w)?;
+            rate = Rate::new(settings.bitrate_kbps, Instant::now());
         }
         match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(Msg::Packet(p)) => Frame::Video(p).write(&mut w)?,
+            Ok(Msg::Packet(p)) => {
+                queue.len.fetch_sub(1, Ordering::Relaxed);
+                Frame::Video(p).write(&mut w)?;
+                let (queued, overflowed) =
+                    (queue.len.load(Ordering::Relaxed), queue.overflowed.swap(false, Ordering::Relaxed));
+                if let (Some(c), Some(kbps)) = (&capture, rate.update(queued, overflowed, Instant::now())) {
+                    log::info!("débit adapté au réseau : {kbps} kbit/s");
+                    c.set_bitrate(kbps);
+                }
+            }
             Ok(Msg::KeyFrame) => {
                 if let Some(c) = &capture {
                     c.request_key_frame();
@@ -340,6 +409,7 @@ fn session(
                     publish_settings(ctx, &settings);
                     Frame::Settings(settings.clone()).write(&mut w)?;
                     capture = start(&cams, allowed, &settings, &mut w)?;
+                    rate = Rate::new(settings.bitrate_kbps, Instant::now());
                 }
             }
             Ok(Msg::CaptureError(e)) => {
@@ -361,5 +431,31 @@ fn publish_settings(ctx: &Context, settings: &StreamSettings) {
         *current = settings.clone();
         drop(current);
         ctx.send(Event::Settings(settings.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_drops_on_congestion_and_recovers_slowly() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut r = Rate::new(16000, t0);
+        assert_eq!(r.update(0, false, at(100)), None);
+        assert_eq!(r.update(5, false, at(700)), Some(11200));
+        assert_eq!(r.update(5, false, at(900)), None); // pas deux baisses de suite
+        assert_eq!(r.update(0, true, at(1400)), Some(7840));
+        assert_eq!(r.update(0, false, at(3000)), None); // calme depuis trop peu
+        assert_eq!(r.update(0, false, at(5500)), Some(9016));
+        for i in 0..40 {
+            r.update(0, false, at(8000 + i * 2500));
+        }
+        assert_eq!(r.current, 16000);
+        for i in 0..40 {
+            r.update(10, true, at(200_000 + i * 1000));
+        }
+        assert_eq!(r.current, MIN_KBPS);
     }
 }
