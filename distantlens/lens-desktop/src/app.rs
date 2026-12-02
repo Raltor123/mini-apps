@@ -9,6 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -43,6 +44,9 @@ pub struct App {
     cameras: Vec<CameraInfo>,
     settings: Option<StreamSettings>,
     preview: Option<egui::TextureHandle>,
+    /// Dernière image d'aperçu reçue, déjà convertie en RGB par le fil de
+    /// lecture (seule la plus récente est gardée).
+    incoming_preview: Arc<Mutex<Option<egui::ColorImage>>>,
     /// Dernière image d'aperçu reçue.
     preview_at: Option<Instant>,
 }
@@ -60,6 +64,7 @@ impl App {
             cameras: vec![],
             settings: None,
             preview: None,
+            incoming_preview: Arc::default(),
             preview_at: None,
         };
         app.connect(&cc.egui_ctx);
@@ -74,9 +79,17 @@ impl App {
                 let (tx, rx) = channel();
                 let Ok(read) = stream.try_clone() else { return };
                 let ctx = ctx.clone();
+                let slot = self.incoming_preview.clone();
                 std::thread::spawn(move || {
                     let mut reader = BufReader::new(read);
                     while let Ok(Some(msg)) = ipc::read(&mut reader) {
+                        if msg.0 == ipc::PREVIEW {
+                            if let Some(image) = preview_image(&msg.1) {
+                                *slot.lock().unwrap() = Some(image);
+                                ctx.request_repaint();
+                            }
+                            continue;
+                        }
                         if tx.send(msg).is_err() {
                             return;
                         }
@@ -148,23 +161,15 @@ impl App {
                     let t = text();
                     self.settings = (!t.trim().is_empty()).then(|| StreamSettings::parse(&t));
                 }
-                ipc::PREVIEW if body.len() > 4 => {
-                    let w = u16::from_be_bytes([body[0], body[1]]) as usize;
-                    let h = u16::from_be_bytes([body[2], body[3]]) as usize;
-                    if body.len() - 4 == Yuv420::len_for(w, h) {
-                        let frame = Yuv420 { width: w, height: h, data: body[4..].to_vec() };
-                        let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &frame.to_rgba());
-                        match &mut self.preview {
-                            Some(t) => t.set(image, egui::TextureOptions::LINEAR),
-                            None => {
-                                self.preview = Some(ctx.load_texture("preview", image, egui::TextureOptions::LINEAR))
-                            }
-                        }
-                        self.preview_at = Some(Instant::now());
-                    }
-                }
                 _ => {}
             }
+        }
+        if let Some(image) = self.incoming_preview.lock().unwrap().take() {
+            match &mut self.preview {
+                Some(t) => t.set(image, egui::TextureOptions::LINEAR),
+                None => self.preview = Some(ctx.load_texture("preview", image, egui::TextureOptions::LINEAR)),
+            }
+            self.preview_at = Some(Instant::now());
         }
         if lost {
             self.link = None;
@@ -182,6 +187,13 @@ impl App {
             Phase::Connecting => {
                 trf!("Connecting to {}… (accept on the phone)", "Connexion à {}… (acceptez sur le téléphone)", s.phone)
             }
+            Phase::Streaming if s.fps > 0.0 && s.dropped > 0 => trf!(
+                "{} · {:.0} fps · {} frames skipped: this computer cannot keep up",
+                "{} · {:.0} im/s · {} images sautées : l'ordinateur ne suit pas",
+                s.phone,
+                s.fps,
+                s.dropped
+            ),
             Phase::Streaming if s.fps > 0.0 => {
                 trf!("{} · {:.0} fps · {:.1} Mbit/s", "{} · {:.0} im/s · {:.1} Mbit/s", s.phone, s.fps, s.kbps / 1000.0)
             }
@@ -397,6 +409,19 @@ impl App {
             }
         }
     }
+}
+
+/// Image d'aperçu envoyée par le service (largeur et hauteur en u16, puis
+/// l'image I420), convertie pour egui.
+fn preview_image(body: &[u8]) -> Option<egui::ColorImage> {
+    let (head, data) = body.split_at_checked(4)?;
+    let w = u16::from_be_bytes([head[0], head[1]]) as usize;
+    let h = u16::from_be_bytes([head[2], head[3]]) as usize;
+    if data.len() != Yuv420::len_for(w, h) || w == 0 || h == 0 {
+        return None;
+    }
+    let frame = Yuv420 { width: w, height: h, data: data.to_vec() };
+    Some(egui::ColorImage::from_rgba_unmultiplied([w, h], &frame.to_rgba()))
 }
 
 /// Lance le service, détaché de la fenêtre (son propre groupe de

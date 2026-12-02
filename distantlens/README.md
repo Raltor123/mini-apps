@@ -32,8 +32,9 @@ make v4l2loopback    # caméra virtuelle « Distantlens » (une fois, sudo)
 ### Caméra virtuelle
 
 `make v4l2loopback` installe v4l2loopback (paquet `v4l2loopback-dkms` et
-en-têtes du noyau sur Arch) et le configure pour qu'il soit chargé à chaque
-démarrage : `/dev/video10`, nommé **Distantlens**, avec `exclusive_caps=1`
+en-têtes du noyau sur Arch, avec une mise à jour complète du système : un
+noyau mis à jour demande ensuite un redémarrage) et le configure pour qu'il
+soit chargé à chaque démarrage : `/dev/video10`, nommé **Distantlens**, avec `exclusive_caps=1`
 (sans quoi Firefox, Chrome et Teams ne le voient pas). Ensuite, choisissez
 « Distantlens » comme caméra dans OBS (source « Périphérique de capture
 vidéo (V4L2) »), Firefox, Teams…
@@ -81,8 +82,6 @@ sudo pacman -S --needed jdk-openjdk android-tools qrencode   # JDK (javac, apksi
 rustup target add aarch64-linux-android                      # + x86_64-linux-android pour l'émulateur
 cargo install cargo-ndk
 ```
-
-Pour la webcam virtuelle (à venir) : `sudo pacman -S v4l2loopback-dkms linux-headers`.
 
 SDK Android en ligne de commande dans `~/Android/Sdk` : télécharger les
 « command-line tools » sur <https://developer.android.com/studio#command-line-tools-only>,

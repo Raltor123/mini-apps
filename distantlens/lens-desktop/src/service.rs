@@ -6,6 +6,7 @@
 //! La fenêtre n'en est qu'un client (voir [`crate::ipc`]) : la fermer ne
 //! coupe pas la webcam.
 
+use std::collections::VecDeque;
 use std::fs;
 use std::io::{self, BufReader};
 use std::net::{Shutdown, TcpStream};
@@ -13,12 +14,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use lens_core::net::Session;
-use lens_core::{CameraInfo, Frame, StreamSettings};
+use lens_core::{CameraInfo, Frame, Packet, StreamSettings};
 
 use crate::decode::Decoder;
 use crate::frame::Yuv420;
@@ -82,6 +83,8 @@ pub struct State {
     pub mirror: bool,
     /// Recherche des téléphones en cours.
     pub searching: bool,
+    /// Images sautées la dernière seconde (décodage en retard).
+    pub dropped: u32,
 }
 
 /// Une ligne `clé=valeur` sans retour à la ligne dans la valeur.
@@ -105,6 +108,7 @@ impl State {
             line("rotation", self.rotation),
             line("mirror", u8::from(self.mirror)),
             line("searching", u8::from(self.searching)),
+            line("dropped", self.dropped),
         ]
         .concat()
     }
@@ -131,6 +135,7 @@ impl State {
                 "rotation" => s.rotation = v.parse::<u32>().unwrap_or(0) % 4,
                 "mirror" => s.mirror = v == "1",
                 "searching" => s.searching = v == "1",
+                "dropped" => s.dropped = v.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -152,6 +157,10 @@ const RETRY_AFTER: Duration = Duration::from_secs(3);
 /// Cadence maximale de l'aperçu, et sa largeur.
 const PREVIEW_EVERY: Duration = Duration::from_millis(66);
 const PREVIEW_WIDTH: usize = 640;
+/// Retard toléré au décodage (temps d'attente du plus ancien paquet reçu)
+/// avant de sauter à l'image clé suivante. Le Wi-Fi livre souvent
+/// plusieurs images d'un coup : c'est l'attente qui compte, pas leur nombre.
+const MAX_DELAY: Duration = Duration::from_millis(250);
 
 struct Client {
     tx: SyncSender<(u8, Vec<u8>)>,
@@ -355,6 +364,7 @@ impl Service {
                     self.update(|s| {
                         s.phase = if still_wanted { Phase::Retrying } else { Phase::Idle };
                         s.fps = 0.0;
+                        s.dropped = 0;
                         s.kbps = 0.0;
                         s.message = if still_wanted { end.err().unwrap_or_default() } else { String::new() };
                     });
@@ -384,91 +394,147 @@ impl Service {
     }
 
     /// Reçoit la vidéo du téléphone jusqu'à la fin de la connexion.
+    ///
+    /// Un fil lit le réseau sans arrêt, celui-ci décode. Si le décodage
+    /// prend du retard, on saute à l'image clé suivante plutôt que de
+    /// laisser le retard s'accumuler : la webcam reste en direct.
     fn session(&self, session: Session) -> Result<(), String> {
-        let Session { stream, mut reader, .. } = session;
+        let Session { stream, reader, .. } = session;
         *self.phone_stream.lock().unwrap() = stream.try_clone().ok();
+        let (tx, rx) = channel::<Result<(Frame, Instant), String>>();
+        std::thread::spawn(move || read_frames(reader, tx));
+        let result = self.decode_loop(&rx);
+        let _ = stream.shutdown(Shutdown::Both); // arrête le fil de lecture
+        result
+    }
+
+    fn decode_loop(&self, rx: &Receiver<Result<(Frame, Instant), String>>) -> Result<(), String> {
         let mut decoder = Decoder::new()?;
         let mut last_data = Instant::now();
         let mut got_video = false;
         let mut last_key_request: Option<Instant> = None;
         let mut last_preview: Option<Instant> = None;
-        let (mut frames, mut bytes, mut since) = (0u32, 0u64, Instant::now());
-        loop {
-            if !wait_for_data(&mut reader)? {
-                if self.wanted.lock().unwrap().is_none() {
-                    return Ok(());
+        // Paquets reçus pas encore décodés.
+        let mut pending: VecDeque<(Packet, Instant)> = VecDeque::new();
+        // En retard sans image clé en vue : on jette tout jusqu'à la prochaine.
+        let mut skipping = false;
+        let (mut frames, mut bytes, mut dropped, mut since) = (0u32, 0u64, 0u32, Instant::now());
+        let request_key = |last: &mut Option<Instant>| {
+            if last.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+                *last = Some(Instant::now());
+                if let Some(s) = &*self.phone_stream.lock().unwrap() {
+                    let _ = Frame::KeyFrame.write(&mut &*s);
                 }
-                if got_video && last_data.elapsed() > SILENCE {
-                    return Err(lens_ui::tr!("The phone stopped sending.", "Le téléphone n'envoie plus rien.").into());
-                }
-                continue;
             }
-            last_data = Instant::now();
-            let frame = match Frame::read(&mut reader) {
-                Ok(Some(f)) => f,
-                Ok(None) => {
-                    return Err(lens_ui::tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into());
-                }
-                Err(e) => return Err(e.to_string()),
-            };
-            match frame {
-                Frame::Cameras(cams) => {
-                    self.broadcast(ipc::CAMERAS, lens_core::camera::to_text(&cams).into_bytes());
-                    *self.cameras.lock().unwrap() = cams;
-                }
-                Frame::Settings(s) => {
-                    self.broadcast(ipc::SETTINGS, s.to_text().into_bytes());
-                    *self.settings.lock().unwrap() = Some(s);
-                }
-                Frame::Message(m) => self.update(|s| s.message = m),
-                Frame::Video(p) => {
-                    got_video = true;
-                    bytes += p.data.len() as u64;
-                    match decoder.decode(&p.data) {
-                        Ok(Some(img)) => {
-                            frames += 1;
-                            let (rotation, mirror) = {
-                                let s = self.state.lock().unwrap();
-                                (s.rotation, s.mirror)
-                            };
-                            let img = img.transformed(rotation, mirror);
-                            {
-                                let mut out = self.out.lock().unwrap();
-                                self.write_frame(&mut out, &img);
-                                out.last_frame = Some(Instant::now());
-                            }
-                            if last_preview.is_none_or(|t| t.elapsed() >= PREVIEW_EVERY) {
-                                last_preview = Some(Instant::now());
-                                self.send_preview(&img);
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            // Flux pris en route ou paquet perdu : image clé.
-                            if last_key_request.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
-                                eprintln!("distantlens: décodage : {e}");
-                                last_key_request = Some(Instant::now());
-                                if let Some(s) = &*self.phone_stream.lock().unwrap() {
-                                    let _ = Frame::KeyFrame.write(&mut &*s);
-                                }
-                            }
-                        }
+        };
+        loop {
+            // Tout ce qui est arrivé ; on n'attend que si rien n'est en cours.
+            let mut incoming = vec![];
+            if pending.is_empty() {
+                match rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(m) => incoming.push(m),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Err(lens_ui::tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into());
                     }
                 }
-                Frame::KeyFrame => {}
+            }
+            incoming.extend(rx.try_iter());
+            if self.wanted.lock().unwrap().is_none() {
+                return Ok(());
+            }
+            if incoming.is_empty() && pending.is_empty() && got_video && last_data.elapsed() > SILENCE {
+                return Err(lens_ui::tr!("The phone stopped sending.", "Le téléphone n'envoie plus rien.").into());
+            }
+            for m in incoming {
+                let (frame, at) = m?;
+                last_data = at;
+                match frame {
+                    Frame::Cameras(cams) => {
+                        self.broadcast(ipc::CAMERAS, lens_core::camera::to_text(&cams).into_bytes());
+                        *self.cameras.lock().unwrap() = cams;
+                    }
+                    Frame::Settings(s) => {
+                        self.broadcast(ipc::SETTINGS, s.to_text().into_bytes());
+                        *self.settings.lock().unwrap() = Some(s);
+                    }
+                    Frame::Message(m) => self.update(|s| s.message = m),
+                    Frame::Video(p) => {
+                        got_video = true;
+                        bytes += p.data.len() as u64;
+                        pending.push_back((p, at));
+                    }
+                    Frame::KeyFrame => {}
+                }
+            }
+            // Trop de retard : on repart de la dernière image clé reçue, ou
+            // on attend la prochaine.
+            let late = pending.front().is_some_and(|(_, at)| at.elapsed() > MAX_DELAY);
+            if late {
+                let before = pending.len();
+                match pending.iter().rposition(|(p, _)| p.key || p.config) {
+                    Some(i) => drop(pending.drain(..i)),
+                    None => {
+                        pending.clear();
+                        skipping = true;
+                        request_key(&mut last_key_request);
+                    }
+                }
+                dropped += (before - pending.len()) as u32;
+            }
+            if skipping {
+                let before = pending.len();
+                while pending.front().is_some_and(|(p, _)| !p.key && !p.config) {
+                    pending.pop_front();
+                }
+                dropped += (before - pending.len()) as u32;
+                skipping = pending.is_empty();
+            }
+            if let Some((p, _)) = pending.pop_front() {
+                match decoder.decode(&p.data) {
+                    Ok(Some(img)) => {
+                        frames += 1;
+                        let (rotation, mirror) = {
+                            let s = self.state.lock().unwrap();
+                            (s.rotation, s.mirror)
+                        };
+                        let img = img.transformed(rotation, mirror);
+                        {
+                            let mut out = self.out.lock().unwrap();
+                            self.write_frame(&mut out, &img);
+                            out.last_frame = Some(Instant::now());
+                        }
+                        if last_preview.is_none_or(|t| t.elapsed() >= PREVIEW_EVERY) {
+                            last_preview = Some(Instant::now());
+                            self.send_preview(&img);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        // Flux pris en route ou paquet perdu : image clé.
+                        if last_key_request.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
+                            eprintln!("distantlens: décodage : {e}");
+                        }
+                        request_key(&mut last_key_request);
+                    }
+                }
             }
             let elapsed = since.elapsed();
             if elapsed >= Duration::from_secs(1) {
                 let secs = elapsed.as_secs_f32();
                 let (fps, kbps) = (frames as f32 / secs, bytes as f32 * 8.0 / 1000.0 / secs);
+                if dropped > 0 {
+                    eprintln!("distantlens: en retard, {dropped} images sautées");
+                }
                 self.update(|s| {
                     s.fps = fps;
                     s.kbps = kbps;
+                    s.dropped = dropped;
                     if fps > 0.0 {
                         s.message.clear(); // la vidéo passe : le dernier souci est réglé
                     }
                 });
-                (frames, bytes, since) = (0, 0, Instant::now());
+                (frames, bytes, dropped, since) = (0, 0, 0, Instant::now());
             }
         }
     }
@@ -499,6 +565,7 @@ impl Service {
             self.update(|s| {
                 s.phase = Phase::Idle;
                 s.fps = 0.0;
+                s.dropped = 0;
                 s.kbps = 0.0;
                 s.message.clear();
             });
@@ -592,6 +659,26 @@ impl Service {
         let mut reader = BufReader::new(stream);
         while let Ok(Some((kind, body))) = ipc::read(&mut reader) {
             self.handle(kind, &body, &preview);
+        }
+    }
+}
+
+/// Lit les trames du téléphone et les passe au décodage, avec leur heure
+/// d'arrivée, jusqu'à la fin de la connexion.
+fn read_frames(mut reader: BufReader<TcpStream>, tx: Sender<Result<(Frame, Instant), String>>) {
+    loop {
+        let frame = match wait_for_data(&mut reader) {
+            Ok(false) => continue,
+            Ok(true) => match Frame::read(&mut reader) {
+                Ok(Some(f)) => Ok((f, Instant::now())),
+                Ok(None) => Err(lens_ui::tr!("Disconnected by the phone.", "Déconnecté par le téléphone.").into()),
+                Err(e) => Err(e.to_string()),
+            },
+            Err(e) => Err(e),
+        };
+        let end = frame.is_err();
+        if tx.send(frame).is_err() || end {
+            return;
         }
     }
 }
@@ -705,6 +792,7 @@ mod tests {
             rotation: 1,
             mirror: true,
             searching: false,
+            dropped: 3,
         };
         let back = State::parse(&s.to_text());
         assert_eq!(back, State { message: "une ligne".into(), ..s });

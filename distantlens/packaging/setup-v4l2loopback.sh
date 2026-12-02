@@ -7,7 +7,11 @@ set -eu
 
 if ! modinfo v4l2loopback >/dev/null 2>&1; then
     if command -v pacman >/dev/null; then
-        pacman -S --needed v4l2loopback-dkms linux-headers
+        # En-têtes du noyau installé (linux, linux-lts, linux-zen…). Mise à
+        # jour complète (-Syu) : Arch ne garde pas les anciennes versions,
+        # des en-têtes à la version d'un noyau pas à jour n'existent plus.
+        kernel=$(pacman -Qoq "/usr/lib/modules/$(uname -r)/vmlinuz" 2>/dev/null || echo linux)
+        pacman -Syu --needed v4l2loopback-dkms "$kernel-headers"
     elif command -v apt-get >/dev/null; then
         apt-get install -y v4l2loopback-dkms
     elif command -v dnf >/dev/null; then
@@ -25,5 +29,9 @@ echo v4l2loopback > /etc/modules-load.d/distantlens.conf
 
 # Recharge le module avec ces options (échoue si une appli l'utilise).
 modprobe -r v4l2loopback 2>/dev/null || true
-modprobe v4l2loopback
+if ! modprobe v4l2loopback; then
+    echo "Le module n'est pas encore construit pour le noyau en cours ($(uname -r))," >&2
+    echo "sans doute mis à jour à l'instant : redémarrez, la caméra sera là." >&2
+    exit 0
+fi
 echo "Caméra virtuelle prête : $(grep -l Distantlens /sys/class/video4linux/*/name | sed 's,/sys/class/video4linux/,/dev/,;s,/name,,')"

@@ -16,3 +16,11 @@ eframe = { version = "0.37.0", default-features = false }
 [profile.release]
 lto = "thin"
 strip = true
+
+# En debug aussi, les dépendances (openh264, dont le code C) sont optimisées,
+# et le code de l'appli un peu : sinon le décodage ne suit pas les 30 im/s.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

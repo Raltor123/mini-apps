@@ -83,7 +83,7 @@ impl Drop for Server {
 
 /// Paquets vidéo en attente d'envoi au-delà desquels on saute des images
 /// (réseau trop lent) jusqu'à la prochaine image clé.
-const QUEUE: usize = 30;
+const QUEUE: usize = 10;
 
 impl Server {
     pub fn start(
@@ -268,17 +268,22 @@ fn session(
         let tx = tx.clone();
         move || read_computer(reader, tx)
     });
-    let allowed = ctx.shared.camera_allowed.load(Ordering::Relaxed);
-    let cams = match (&ctx.source, allowed) {
+    let mut allowed = ctx.shared.camera_allowed.load(Ordering::Relaxed);
+    let list = |allowed: bool| match (&ctx.source, allowed) {
         (Some(source), true) => source.cameras(),
         _ => vec![],
     };
+    let mut cams = list(allowed);
     Frame::Cameras(cams.clone()).write(&mut w)?;
     let mut settings = ctx.shared.settings.lock().unwrap().fit(&cams);
     publish_settings(ctx, &settings);
     Frame::Settings(settings.clone()).write(&mut w)?;
-    let start = |settings: &StreamSettings, w: &mut &TcpStream| -> io::Result<Option<Box<dyn Running>>> {
-        let problem = match (&ctx.source, camera::pick(&cams, &settings.camera)) {
+    let start = |cams: &[CameraInfo],
+                 allowed: bool,
+                 settings: &StreamSettings,
+                 w: &mut &TcpStream|
+     -> io::Result<Option<Box<dyn Running>>> {
+        let problem = match (&ctx.source, camera::pick(cams, &settings.camera)) {
             (None, _) => "Pas de caméra dans l'aperçu".to_owned(),
             (Some(_), None) if !allowed => "Caméra non autorisée sur le téléphone".to_owned(),
             (Some(_), None) => "Aucune caméra utilisable".to_owned(),
@@ -291,10 +296,22 @@ fn session(
         Frame::Message(problem).write(w)?;
         Ok(None)
     };
-    let mut capture = start(&settings, &mut w)?;
+    let mut capture = start(&cams, allowed, &settings, &mut w)?;
     loop {
         if ctx.stop.load(Ordering::Relaxed) {
             return Ok(());
+        }
+        // Connexion arrivée avant l'autorisation de la caméra (l'ordinateur
+        // se reconnecte dès l'ouverture de l'appli) : on démarre dès qu'elle
+        // est donnée.
+        if !allowed && ctx.shared.camera_allowed.load(Ordering::Relaxed) {
+            allowed = true;
+            cams = list(allowed);
+            Frame::Cameras(cams.clone()).write(&mut w)?;
+            settings = ctx.shared.settings.lock().unwrap().fit(&cams);
+            publish_settings(ctx, &settings);
+            Frame::Settings(settings.clone()).write(&mut w)?;
+            capture = start(&cams, allowed, &settings, &mut w)?;
         }
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(Msg::Packet(p)) => Frame::Video(p).write(&mut w)?,
@@ -310,7 +327,7 @@ fn session(
                     settings = fitted;
                     publish_settings(ctx, &settings);
                     Frame::Settings(settings.clone()).write(&mut w)?;
-                    capture = start(&settings, &mut w)?;
+                    capture = start(&cams, allowed, &settings, &mut w)?;
                 }
             }
             Ok(Msg::CaptureError(e)) => {
