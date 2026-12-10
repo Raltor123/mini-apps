@@ -9,25 +9,49 @@ fn is_word_separator(c: char) -> bool {
     matches!(c, ' ' | '-' | '_')
 }
 
+/// Qualité d'une correspondance, de la moins bonne à la meilleure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Quality {
+    /// Lettres dans l'ordre mais éparpillées dans le nom.
+    Scattered,
+    /// Trouvé seulement dans les mots-clés.
+    Keyword,
+    /// Au milieu d'un mot du nom.
+    Inside,
+    /// Au début d'un mot du nom.
+    WordStart,
+    /// Au début du nom.
+    Prefix,
+    /// Le nom entier.
+    Exact,
+}
+
+/// Qualité de la meilleure occurrence contiguë de `needle` dans `haystack`.
+fn substring_quality(needle: &str, haystack: &str) -> Option<Quality> {
+    if haystack == needle {
+        return Some(Quality::Exact);
+    }
+    haystack
+        .match_indices(needle)
+        .map(|(pos, _)| match haystack[..pos].chars().next_back() {
+            None => Quality::Prefix,
+            Some(c) if is_word_separator(c) => Quality::WordStart,
+            Some(_) => Quality::Inside,
+        })
+        .max()
+}
+
 /// Score de `needle` dans `haystack` (déjà dans la même casse), ou `None`
-/// si `needle` n'en est pas une sous-séquence. Une sous-chaîne contiguë
-/// est fortement favorisée, avec un bonus en début de chaîne ou de mot ;
-/// les cibles courtes passent devant les longues.
-pub fn score(needle: &str, haystack: &str) -> Option<i64> {
+/// si `needle` n'en est pas une sous-séquence. La qualité prime ; le nombre
+/// départage à qualité égale, les cibles courtes devant les longues.
+pub fn score(needle: &str, haystack: &str) -> Option<(Quality, i64)> {
     if needle.is_empty() {
-        return Some(0);
+        return Some((Quality::Scattered, 0));
     }
     let hlen = haystack.chars().count() as i64;
 
-    if let Some(pos) = haystack.find(needle) {
-        let mut score = 1000;
-        match haystack[..pos].chars().next_back() {
-            None => score += 500,
-            Some(c) if is_word_separator(c) => score += 200,
-            Some(_) => {}
-        }
-        score += (200 - hlen).max(0);
-        return Some(score);
+    if let Some(quality) = substring_quality(needle, haystack) {
+        return Some((quality, -hlen));
     }
 
     let mut score = 0;
@@ -53,31 +77,36 @@ pub fn score(needle: &str, haystack: &str) -> Option<i64> {
             contiguous = false;
         }
     }
-    Some(score - hlen / 4)
+    Some((Quality::Scattered, score - hlen / 4))
 }
 
 /// Score d'une entrée pour la requête (déjà normalisée si besoin).
-fn item_score(item: &Item, query: &str, case_sensitive: bool) -> Option<i64> {
+fn item_score(item: &Item, query: &str, case_sensitive: bool) -> Option<(Quality, i64)> {
     let (name, extra) = if case_sensitive {
         (&item.display, &item.search_extra)
     } else {
         (&item.display_folded, &item.search_extra_folded)
     };
-    score(query, name).or_else(|| {
-        // Une correspondance trouvée seulement dans les mots-clés reste
-        // utile, mais passe toujours après une correspondance sur le nom.
-        score(query, extra.as_deref()?).map(|s| s / 4 - 50)
-    })
+    let by_name = score(query, name);
+    // Dans les mots-clés, seule une correspondance contiguë compte : leur
+    // texte est si long que des lettres éparpillées y tombent par hasard.
+    let by_keyword = extra
+        .as_deref()
+        .filter(|_| !query.is_empty())
+        .and_then(|extra| substring_quality(query, extra))
+        .map(|quality| (Quality::Keyword, quality as i64));
+    by_name.max(by_keyword)
 }
 
 /// Filtre `items` selon `query` et renvoie les indices des entrées
 /// retenues, triés :
-///   1. les épinglées d'abord, par rang de priorité ;
-///   2. puis par score décroissant ;
-///   3. à égalité, par ordre alphabétique.
+///   1. par qualité de correspondance ;
+///   2. à qualité égale, les épinglées d'abord, par rang de priorité ;
+///   3. puis par score décroissant ;
+///   4. à égalité, par ordre alphabétique.
 ///
-/// Une requête vide garde tout : les favoris apparaissent alors en tête dès
-/// l'ouverture.
+/// Une requête vide garde tout, à qualité égale : les favoris apparaissent
+/// alors en tête dès l'ouverture.
 pub fn filter(items: &[Item], query: &str, case_sensitive: bool) -> Vec<usize> {
     let folded;
     let query = if case_sensitive {
@@ -87,10 +116,10 @@ pub fn filter(items: &[Item], query: &str, case_sensitive: bool) -> Vec<usize> {
         &folded
     };
 
-    let mut scored: Vec<(usize, i64)> =
+    let mut scored: Vec<(usize, (Quality, i64))> =
         items.iter().enumerate().filter_map(|(i, it)| Some((i, item_score(it, query, case_sensitive)?))).collect();
 
-    scored.sort_by(|&(a, sa), &(b, sb)| {
+    scored.sort_by(|&(a, (qa, sa)), &(b, (qb, sb))| {
         let (a, b) = (&items[a], &items[b]);
         let by_pin = match (a.pinned, b.pinned) {
             (Some(pa), Some(pb)) => pa.cmp(&pb),
@@ -98,7 +127,7 @@ pub fn filter(items: &[Item], query: &str, case_sensitive: bool) -> Vec<usize> {
             (None, Some(_)) => Ordering::Greater,
             (None, None) => Ordering::Equal,
         };
-        by_pin.then(sb.cmp(&sa)).then_with(|| a.display_folded.cmp(&b.display_folded))
+        qb.cmp(&qa).then(by_pin).then(sb.cmp(&sa)).then_with(|| a.display_folded.cmp(&b.display_folded))
     });
 
     scored.into_iter().map(|(i, _)| i).collect()
@@ -125,7 +154,7 @@ mod tests {
         let scattered = score("ffx", "firefox").unwrap();
         assert!(prefix > word && word > inner && inner > scattered);
         assert_eq!(score("xyz", "firefox"), None);
-        assert_eq!(score("", "firefox"), Some(0));
+        assert_eq!(score("", "firefox"), Some((Quality::Scattered, 0)));
         assert_eq!(score("firefoxes", "firefox"), None);
     }
 
@@ -146,6 +175,36 @@ mod tests {
         // « dis » : Discord épinglé passe devant Disks, et kitty (qui ne
         // correspond pas) disparaît.
         assert_eq!(names(&it, &filter(&it, "dis", false)), ["Discord", "Disks"]);
+    }
+
+    #[test]
+    fn better_matches_beat_pins() {
+        let mut it = items(&["Lutris", "Steam", "System Monitor", "Postes", "Sports Time"]);
+        // Contient « s…t…e », mais éparpillé : pas une correspondance.
+        it[0].search_extra = Some("games wine runner collections manager".into());
+        it[0].search_extra_folded = it[0].search_extra.clone();
+        let mut pins = PinList::default();
+        pins.add_list("Lutris, Postes, Sports Time, Steam");
+        pins.apply(&mut it);
+
+        assert_eq!(names(&it, &filter(&it, "ste", false)), ["Steam", "Postes", "System Monitor", "Sports Time"]);
+        // Trouvé par mot-clé, un favori reste derrière un nom qui correspond.
+        let mut it = items(&["Lutris", "Wine"]);
+        it[0].search_extra_folded = Some("games wine".into());
+        pins.apply(&mut it);
+        assert_eq!(names(&it, &filter(&it, "win", false)), ["Wine", "Lutris"]);
+    }
+
+    #[test]
+    fn best_occurrence_counts() {
+        assert_eq!(score("st", "custom steam").unwrap().0, Quality::WordStart);
+        // Le nom tapé en entier passe devant un favori qui le prolonge.
+        let mut it = items(&["Firefox ESR", "Firefox"]);
+        let mut pins = PinList::default();
+        pins.add_list("Firefox ESR");
+        pins.apply(&mut it);
+        assert_eq!(names(&it, &filter(&it, "fire", false)), ["Firefox ESR", "Firefox"]);
+        assert_eq!(names(&it, &filter(&it, "firefox", false)), ["Firefox", "Firefox ESR"]);
     }
 
     #[test]

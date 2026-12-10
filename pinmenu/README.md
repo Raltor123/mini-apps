@@ -6,9 +6,10 @@ une barre qui s'ouvre **au-dessus de toutes les fenêtres**, se pilote au
 clavier et se ferme dès qu'on a choisi.
 
 **En plus : on peut épingler des applications.** Les applications
-épinglées remontent toujours en tête des résultats qui les concernent,
-dans l'ordre de priorité choisi. Taper `dis` fait apparaître Discord en
-premier même si d'autres applications contiennent ces lettres.
+épinglées sont en tête à l'ouverture, dans l'ordre de priorité choisi.
+Pendant la recherche, elles passent devant les résultats qui correspondent
+aussi bien qu'elles : taper `dis` donne Discord avant Disques, mais `ste`
+donne Steam avant une application épinglée qui ne commence pas par « ste ».
 
 Réécriture en Rust de `wmenu-pin` (C).
 

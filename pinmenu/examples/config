@@ -74,14 +74,15 @@ terminal = foot
 
 # --- Épinglage (la fonctionnalité en plus de wmenu) --------------------------
 #
-# Liste ordonnée d'applications à toujours faire remonter en tête des
-# résultats qui les concernent, par ordre de priorité décroissant (la
-# première de la liste gagne en cas d'ambiguïté). La comparaison se fait
-# sur le nom affiché OU sur l'identifiant .desktop (avec ou sans le
-# suffixe ".desktop"), sans tenir compte de la casse ou des accents.
+# Liste ordonnée d'applications à faire remonter en tête des résultats, par
+# ordre de priorité décroissant (la première de la liste gagne en cas
+# d'ambiguïté). Une application qui correspond mieux à la recherche passe
+# quand même devant. Le nom est comparé au nom affiché OU à l'identifiant
+# .desktop (avec ou sans le suffixe ".desktop"), sans tenir compte de la
+# casse ou des accents.
 #
 # Exemple : avec la ligne ci-dessous, taper "dis" fait apparaître Discord
-# en premier même si d'autres applications installées matchent aussi "dis".
+# avant les autres applications dont le nom commence par "dis".
 #
 # On peut aussi répéter la clé "pinned" sur plusieurs lignes : chaque ligne
 # s'ajoute aux précédentes plutôt que de les remplacer.
