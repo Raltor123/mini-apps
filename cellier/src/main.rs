@@ -2,10 +2,59 @@
 //! préfixe par jeu, installés depuis un setup.exe ou un script Lutris.
 
 mod app;
+mod game;
 mod i18n;
+mod launch;
+mod paths;
+mod runner;
+mod settings;
+mod util;
 
-fn main() -> eframe::Result {
+use std::process::ExitCode;
+
+const USAGE: &str = "\
+cellier                 ouvre la bibliothèque / opens the library
+cellier list            liste les jeux / lists the games
+cellier run <jeu>       lance un jeu (identifiant ou nom) / runs a game (id or name)
+cellier runners         versions de Proton/Wine trouvées / Proton/Wine versions found";
+
+fn main() -> ExitCode {
     i18n::init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => window(),
+        Some("list") => {
+            for g in game::load_all() {
+                println!("{}\t{}", g.id, g.name);
+            }
+            ExitCode::SUCCESS
+        }
+        Some("runners") => {
+            let settings = settings::Settings::load();
+            let default = settings.default_runner(&runner::detect()).map(|r| r.name.clone());
+            for r in runner::detect() {
+                let mark = if Some(&r.name) == default.as_ref() { "*" } else { " " };
+                println!("{mark} {:<28} {:?}\t{}\t{}", r.name, r.kind, r.source, r.dir.display());
+            }
+            match settings.umu() {
+                Some(u) => println!("umu-run : {}", u.display()),
+                None => println!("umu-run : —"),
+            }
+            ExitCode::SUCCESS
+        }
+        Some("run") if args.len() == 2 => run(&args[1]),
+        Some("-h" | "--help" | "help") => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn window() -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Cellier")
@@ -14,5 +63,47 @@ fn main() -> eframe::Result {
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native("Cellier", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+    match eframe::run_native("Cellier", options, Box::new(|cc| Ok(Box::new(app::App::new(cc))))) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("cellier: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Lance un jeu sans fenêtre (raccourcis), attend sa fin et compte le temps de jeu.
+fn run(which: &str) -> ExitCode {
+    let games = game::load_all();
+    let lower = which.to_lowercase();
+    let Some(mut g) =
+        games.iter().find(|g| g.id == which).or_else(|| games.iter().find(|g| g.name.to_lowercase() == lower)).cloned()
+    else {
+        eprintln!("cellier: {which} ?");
+        return ExitCode::from(2);
+    };
+    let settings = settings::Settings::load();
+    let runners = runner::detect();
+    let cmd = match launch::game_command(&g, &settings, &runners, false) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("cellier: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let started = std::time::Instant::now();
+    let status = launch::spawn_logged(cmd, &launch::log_path(&g.id)).and_then(|mut c| c.wait());
+    g.playtime_secs += started.elapsed().as_secs_f64();
+    g.last_played = game::now();
+    if let Err(e) = g.save() {
+        eprintln!("cellier: {e}");
+    }
+    match status {
+        Ok(s) if s.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("cellier: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
