@@ -1,6 +1,7 @@
 //! Fenêtre principale : la bibliothèque, le jeu choisi, les fenêtres annexes.
 
 mod editor;
+mod forget;
 mod import;
 mod install;
 mod library;
@@ -117,7 +118,9 @@ pub struct App {
     import: Option<import::Import>,
     media: Option<media::MediaSearch>,
     settings_open: bool,
-    confirm_forget: Option<String>,
+    forget: Option<forget::Forget>,
+    /// Suppressions de dossiers en cours : (nom du jeu, résultat).
+    deleting: Vec<(String, task::Task<Result<(), String>>)>,
     sessions: Vec<Session>,
     install_ui: HashMap<String, install::InstallUi>,
     search: Option<search::Search>,
@@ -154,7 +157,8 @@ impl App {
             import: None,
             media: None,
             settings_open: false,
-            confirm_forget: None,
+            forget: None,
+            deleting: Vec::new(),
             sessions,
             install_ui: HashMap::new(),
             search: None,
@@ -275,7 +279,7 @@ impl App {
                     ));
                 }
             }
-            Action::AskForget(id) => self.confirm_forget = Some(id),
+            Action::AskForget(id) => self.forget = Some(forget::Forget::new(id)),
             Action::FindOfficial(id) => {
                 if let Some(g) = self.game(&id) {
                     self.media = Some(media::MediaSearch::new(ctx, g));
@@ -585,46 +589,52 @@ impl App {
     }
 
     fn forget_dialog(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.confirm_forget.clone() else { return };
-        let Some(g) = self.game(&id).cloned() else {
-            self.confirm_forget = None;
+        let mut finished = Vec::new();
+        self.deleting.retain(|(name, t)| match t.poll() {
+            Some(r) => {
+                finished.push((name.clone(), r));
+                false
+            }
+            None => true,
+        });
+        for (name, r) in finished {
+            match r {
+                Ok(()) => {
+                    self.info(trf!("{name} and its files are deleted.", "{name} et ses fichiers sont supprimés."))
+                }
+                Err(e) => self.error(trf!("{name}: deletion incomplete: {e}", "{name} : suppression incomplète : {e}")),
+            }
+        }
+        let Some(f) = &mut self.forget else { return };
+        let Some(g) = self.games.iter().find(|g| g.id == f.id).cloned() else {
+            self.forget = None;
             return;
         };
-        let mut decision = None;
-        egui::Modal::new(egui::Id::unique("confirm_forget")).show(ctx, |ui| {
-            ui.set_max_width(520.0);
-            ui.heading(trf!("Remove {} from the library?", "Retirer {} de la bibliothèque ?", g.name));
-            ui.add_space(6.0);
-            ui.label(tr!(
-                "Only cellier's entry is removed: the game files and its prefix stay on the disk.",
-                "Seule la fiche de cellier est retirée : les fichiers du jeu et son préfixe restent sur le disque."
-            ));
-            if g.platform == Platform::Windows {
-                ui.weak(crate::paths::display(&g.prefix));
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button(RichText::new(tr!("Remove", "Retirer")).strong()).clicked() {
-                    decision = Some(true);
-                }
-                if ui.button(tr!("Cancel", "Annuler")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                    decision = Some(false);
-                }
-            });
-        });
-        match decision {
-            Some(true) => {
-                self.confirm_forget = None;
+        let running = self.running.is_running(&g.id);
+        match f.show(ctx, &g, &self.games, &self.settings, running) {
+            forget::Outcome::Open => {}
+            forget::Outcome::Close => self.forget = None,
+            forget::Outcome::Remove(dir) => {
+                self.forget = None;
                 if let Err(e) = g.forget() {
                     self.error(e.to_string());
                 }
-                self.games.retain(|x| x.id != id);
-                if self.selected.as_deref() == Some(&id) {
+                self.games.retain(|x| x.id != g.id);
+                if self.selected.as_deref() == Some(&g.id) {
                     self.selected = self.games.first().map(|g| g.id.clone());
                 }
+                match dir {
+                    Some(dir) => {
+                        self.info(trf!("Deleting {}…", "Suppression de {}…", crate::paths::display(&dir)));
+                        self.deleting.push((g.name.clone(), task::Task::spawn(ctx, move || forget::delete(&dir))));
+                    }
+                    None => self.info(trf!(
+                        "{} was removed from the library.",
+                        "{} a été retiré de la bibliothèque.",
+                        g.name
+                    )),
+                }
             }
-            Some(false) => self.confirm_forget = None,
-            None => {}
         }
     }
 }

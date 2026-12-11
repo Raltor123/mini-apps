@@ -177,7 +177,7 @@ impl App {
             ui.menu_button("Wine", |ui| self.wine_menu(ui, g, actions));
         }
         ui.separator();
-        if ui.button(tr!("Remove from the library…", "Retirer de la bibliothèque…")).clicked() {
+        if ui.button(tr!("Remove…", "Supprimer…")).clicked() {
             actions.push(Action::AskForget(id()));
             ui.close();
         }
