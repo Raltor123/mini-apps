@@ -40,10 +40,11 @@ fn banner(ui: &mut Ui, game: &Game, size: egui::Vec2) -> egui::Response {
 
 impl App {
     pub(super) fn library(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        self.installs_strip(ui, actions);
         let filter = self.filter.trim().to_lowercase();
         let shown: Vec<&Game> =
             self.games.iter().filter(|g| filter.is_empty() || g.name.to_lowercase().contains(&filter)).collect();
-        if self.games.is_empty() {
+        if self.games.is_empty() && self.sessions.is_empty() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
                 ui.heading(tr!("Your library is empty", "Votre bibliothèque est vide"));
@@ -53,9 +54,17 @@ impl App {
                     "Installez un jeu, ajoutez-en un déjà installé ou importez vos jeux Lutris avec « ➕ Ajouter un jeu »."
                 ));
                 ui.add_space(8.0);
-                if ui.button(tr!("Import games from Lutris…", "Importer les jeux de Lutris…")).clicked() {
-                    actions.push(Action::ImportLutris);
-                }
+                ui.horizontal(|ui| {
+                    if ui.button(tr!("Install from lutris.net…", "Installer depuis lutris.net…")).clicked() {
+                        actions.push(Action::InstallSearch);
+                    }
+                    if ui.button(tr!("Install from a setup .exe…", "Installer depuis un .exe d'installation…")).clicked() {
+                        actions.push(Action::InstallSetup);
+                    }
+                    if ui.button(tr!("Import games from Lutris…", "Importer les jeux de Lutris…")).clicked() {
+                        actions.push(Action::ImportLutris);
+                    }
+                });
             });
             return;
         }
@@ -77,6 +86,35 @@ impl App {
                 ui.weak(tr!("No game matches the filter.", "Aucun jeu ne correspond au filtre."));
             }
         });
+    }
+
+    /// Installations en cours ou en attente, au-dessus de la grille.
+    fn installs_strip(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        if self.sessions.is_empty() {
+            return;
+        }
+        ui.label(RichText::new(tr!("Installs", "Installations")).strong());
+        for s in &self.sessions {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if s.busy() {
+                        ui.spinner();
+                    }
+                    ui.strong(&s.inst.game.name);
+                    ui.weak(s.inst.status());
+                    if let Some((Some(f), _)) = &s.progress {
+                        ui.add(egui::ProgressBar::new(*f).desired_width(160.0).show_percentage());
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(tr!("Open", "Ouvrir")).clicked() {
+                            actions.push(Action::OpenInstall(s.inst.id.clone()));
+                        }
+                    });
+                });
+            });
+        }
+        ui.add_space(8.0);
     }
 
     fn card(&self, ui: &mut Ui, g: &Game, cell: egui::Vec2, actions: &mut Vec<Action>) {

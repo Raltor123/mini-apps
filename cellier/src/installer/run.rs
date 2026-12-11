@@ -382,8 +382,11 @@ impl Runtime {
                     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
                 std::fs::create_dir_all(&launch.prefix).map_err(|e| e.to_string())?;
-                self.run_wine(&launch, &Program::CreatePrefix, None, &accepted)?;
+                // umu sort parfois en erreur alors que le préfixe est bien créé :
+                // comme Lutris, seul compte le résultat.
+                let result = self.run_wine(&launch, &Program::CreatePrefix, None, &accepted);
                 if !runner::prefix_exists(&launch.prefix) {
+                    result?;
                     return Err(trf!(
                         "The prefix was not created in {}",
                         "Le préfixe n'a pas été créé dans {}",

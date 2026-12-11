@@ -737,3 +737,52 @@ fn lutris_cache() -> Option<PathBuf> {
         })
         .filter(|p| p.is_dir())
 }
+
+/// Essai réel avec le Proton par défaut : `CELLIER_TEST_DIR=/tmp/x cargo test
+/// real_install -- --ignored --nocapture` (crée un préfixe dans ce dossier).
+#[cfg(test)]
+#[test]
+#[ignore]
+fn real_install() {
+    let dir = PathBuf::from(std::env::var("CELLIER_TEST_DIR").expect("CELLIER_TEST_DIR"));
+    let settings = Settings { games_dir: dir.clone(), ..Settings::load() };
+    let runners = crate::runner::detect();
+    let script = serde_json::json!({
+        "game": {"exe": "drive_c/windows/system32/notepad.exe", "prefix": "$GAMEDIR"},
+        "installer": [
+            {"task": {"name": "create_prefix"}},
+            {"task": {"name": "set_regedit", "path": "HKEY_CURRENT_USER\\Software\\Cellier", "key": "test", "value": "ok"}},
+            {"write_file": {"file": "$GAMEDIR/hello.txt", "content": "dir=$GAMEDIR"}},
+            {"task": {"name": "wineexec", "executable": "cmd", "args": "/c echo hello-from-wine"}},
+        ],
+    });
+    let api = api::Installer {
+        name: "Cellier Test".into(),
+        game_slug: "cellier-test".into(),
+        slug: "cellier-test-wine".into(),
+        runner: "wine".into(),
+        script,
+        ..Default::default()
+    };
+    let mut inst = Install::from_installer(&api, &settings, &[]).unwrap();
+    inst.id = "cellier-test-run".into();
+    let mut s = Session::new(inst, Arc::new(|| {}));
+    s.begin(&settings, &runners);
+    let start = std::time::Instant::now();
+    while !matches!(s.inst.phase, Phase::Finish | Phase::Failed { .. }) && start.elapsed().as_secs() < 600 {
+        s.poll(&settings, &runners);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    for l in &s.log {
+        println!("| {l}");
+    }
+    println!("phase: {:?}", s.inst.phase);
+    assert_eq!(s.inst.phase, Phase::Finish);
+    let user_reg = std::fs::read_to_string(s.inst.target.join("user.reg")).unwrap();
+    assert!(user_reg.contains("Software\\\\Cellier") && user_reg.contains("\"test\"=\"ok\""));
+    assert!(std::fs::read_to_string(s.inst.target.join("hello.txt")).unwrap().ends_with("cellier-test"));
+    let c = s.candidates(&settings, &runners);
+    println!("candidates: {:?}", c.iter().take(3).collect::<Vec<_>>());
+    assert_eq!(c[0].source, exe::Source::Script);
+    let _ = std::fs::remove_file(s.inst.file());
+}

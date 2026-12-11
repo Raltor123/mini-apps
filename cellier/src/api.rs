@@ -148,6 +148,23 @@ pub fn fetch_media(game: &Game, api: &ApiGame) -> Result<(), String> {
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
+/// Retrouve le jeu officiel (par son identifiant lutris.net, sinon son
+/// nom exact) et télécharge ses images. `None` : pas trouvé sans doute possible.
+pub fn find_official(game: &Game) -> Result<Option<ApiGame>, String> {
+    let query = if game.slug.is_empty() { game.name.clone() } else { game.slug.replace('-', " ") };
+    let results = search(&query)?;
+    let wanted_slug = if game.slug.is_empty() { crate::paths::slugify(&game.name) } else { game.slug.clone() };
+    let found = results
+        .iter()
+        .find(|r| r.slug == wanted_slug)
+        .or_else(|| results.iter().find(|r| r.name.eq_ignore_ascii_case(game.name.trim())))
+        .cloned();
+    if let Some(api) = &found {
+        fetch_media(game, api)?;
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

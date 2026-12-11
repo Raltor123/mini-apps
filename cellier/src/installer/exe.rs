@@ -79,7 +79,7 @@ pub fn parse_lnk(d: &[u8]) -> Option<Shortcut> {
         }
         pos = start + size;
     }
-    let mut read = |pos: &mut usize| -> Option<String> {
+    let read = |pos: &mut usize| -> Option<String> {
         let count = u16_at(d, *pos)?;
         *pos += 2;
         let text = if unicode {

@@ -1,6 +1,6 @@
 //! Travail en arrière-plan (réseau…) dont on attend un résultat.
 
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui;
 
@@ -22,9 +22,6 @@ impl<T: Send + 'static> Task<T> {
 
     /// Le résultat s'il est arrivé (une seule fois).
     pub fn poll(&self) -> Option<T> {
-        match self.rx.try_recv() {
-            Ok(v) => Some(v),
-            Err(TryRecvError::Empty | TryRecvError::Disconnected) => None,
-        }
+        self.rx.try_recv().ok()
     }
 }

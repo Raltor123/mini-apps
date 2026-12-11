@@ -2,19 +2,24 @@
 
 mod editor;
 mod import;
+mod install;
 mod library;
 mod media;
+mod search;
 mod settings;
 mod task;
 mod widgets;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 
 use crate::game::{self, Game, Platform};
 use crate::i18n::{self, tr, trf};
+use crate::installer::{self, Install, Session};
 use crate::launch::{self, Ended, Running};
 use crate::runner::{self, Program, Runner};
 use crate::settings::Settings;
@@ -77,7 +82,15 @@ pub enum Action {
     FindOfficial(String),
     AddInstalled,
     ImportLutris,
+    /// Chercher un jeu et son script d'installation sur lutris.net.
+    InstallSearch,
+    /// Installer depuis un setup.exe.
+    InstallSetup,
+    OpenInstall(String),
 }
+
+/// Recherche des images officielles d'un jeu : (jeu trouvé ou non) ou erreur.
+type MediaTask = task::Task<Result<Option<crate::api::ApiGame>, String>>;
 
 struct Message {
     text: String,
@@ -99,6 +112,14 @@ pub struct App {
     media: Option<media::MediaSearch>,
     settings_open: bool,
     confirm_forget: Option<String>,
+    sessions: Vec<Session>,
+    install_ui: HashMap<String, install::InstallUi>,
+    search: Option<search::Search>,
+    from_setup: Option<search::FromSetup>,
+    /// Recherche des images officielles d'un jeu tout juste installé.
+    media_tasks: Vec<(String, MediaTask)>,
+    confirm_quit: bool,
+    quitting: bool,
 }
 
 impl App {
@@ -107,6 +128,11 @@ impl App {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let (ended_tx, ended_rx) = channel();
         let games = game::load_all();
+        let wake: installer::Waker = {
+            let ctx = cc.egui_ctx.clone();
+            Arc::new(move || ctx.request_repaint())
+        };
+        let sessions = installer::load_all().into_iter().map(|i| Session::new(i, wake.clone())).collect();
         App {
             settings: Settings::load(),
             runners: runner::detect(),
@@ -122,6 +148,13 @@ impl App {
             media: None,
             settings_open: false,
             confirm_forget: None,
+            sessions,
+            install_ui: HashMap::new(),
+            search: None,
+            from_setup: None,
+            media_tasks: Vec::new(),
+            confirm_quit: false,
+            quitting: false,
         }
     }
 
@@ -228,6 +261,11 @@ impl App {
                 self.editor = Some(editor::Editor::new(g, true));
             }
             Action::ImportLutris => self.import = Some(import::Import::new(&self.games)),
+            Action::InstallSearch => self.search = Some(search::Search::new()),
+            Action::InstallSetup => {
+                self.from_setup = Some(search::FromSetup { name: String::new(), setup: PathBuf::new() })
+            }
+            Action::OpenInstall(id) => self.install_ui.entry(id).or_default().open = true,
         }
     }
 
@@ -269,6 +307,16 @@ impl App {
                     .hint_text(tr!("🔍 Filter the library", "🔍 Filtrer la bibliothèque")),
             );
             ui.menu_button(RichText::new(tr!("➕ Add a game", "➕ Ajouter un jeu")).strong(), |ui| {
+                if ui.button(tr!("Install from lutris.net…", "Installer depuis lutris.net…")).clicked() {
+                    actions.push(Action::InstallSearch);
+                    ui.close();
+                }
+                if ui.button(tr!("Install from a setup .exe…", "Installer depuis un .exe d'installation…")).clicked()
+                {
+                    actions.push(Action::InstallSetup);
+                    ui.close();
+                }
+                ui.separator();
                 if ui.button(tr!("Add an already installed game…", "Ajouter un jeu déjà installé…")).clicked() {
                     actions.push(Action::AddInstalled);
                     ui.close();
@@ -356,6 +404,124 @@ impl App {
         self.forget_dialog(ctx);
     }
 
+    /// Nouvelle installation : fenêtre ouverte sur sa première page.
+    fn add_session(&mut self, inst: Install, ctx: &egui::Context) {
+        let wake: installer::Waker = {
+            let ctx = ctx.clone();
+            Arc::new(move || ctx.request_repaint())
+        };
+        let id = inst.id.clone();
+        let _ = inst.save();
+        self.sessions.push(Session::new(inst, wake));
+        self.install_ui.entry(id).or_default().open = true;
+    }
+
+    fn install_windows(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if let Some(search) = &mut self.search {
+            match search.show(ctx) {
+                search::Outcome::Open => {}
+                search::Outcome::Close => self.search = None,
+                search::Outcome::Install(inst) => match Install::from_installer(&inst, &self.settings, &self.games) {
+                    Ok(i) => {
+                        self.search = None;
+                        self.add_session(i, ctx);
+                    }
+                    Err(e) => self.error(e),
+                },
+            }
+        }
+        if let Some(fs) = &mut self.from_setup {
+            match fs.show(ctx, frame) {
+                search::SetupOutcome::Open => {}
+                search::SetupOutcome::Close => self.from_setup = None,
+                search::SetupOutcome::Start => {
+                    let i = Install::from_setup(fs.name.trim(), &fs.setup, &self.settings, &self.games);
+                    self.from_setup = None;
+                    self.add_session(i, ctx);
+                }
+            }
+        }
+        let mut finished = Vec::new();
+        for s in &mut self.sessions {
+            let st = self.install_ui.entry(s.inst.id.clone()).or_default();
+            if !st.open {
+                continue;
+            }
+            match install::window(ctx, frame, s, st, &self.settings, &self.runners) {
+                install::Outcome::None => {}
+                install::Outcome::Done(g) => finished.push((s.inst.id.clone(), Some(*g))),
+                install::Outcome::Cancelled => finished.push((s.inst.id.clone(), None)),
+            }
+        }
+        for (id, game) in finished {
+            self.sessions.retain(|s| s.inst.id != id);
+            self.install_ui.remove(&id);
+            if let Some(g) = game {
+                let name = g.name.clone();
+                let lookup = g.clone();
+                self.media_tasks
+                    .push((g.id.clone(), task::Task::spawn(ctx, move || crate::api::find_official(&lookup))));
+                self.store(g);
+                self.selected = Some(id);
+                self.info(trf!("{name} is installed.", "{name} est installé."));
+            }
+        }
+        let mut done = Vec::new();
+        self.media_tasks.retain(|(id, t)| match t.poll() {
+            Some(r) => {
+                done.push((id.clone(), r));
+                false
+            }
+            None => true,
+        });
+        for (id, r) in done {
+            let Some(mut g) = self.game(&id).cloned() else { continue };
+            if let Ok(Some(api)) = r {
+                for kind in [game::Media::Banner, game::Media::Cover] {
+                    ctx.forget_image(&format!("file://{}", g.media_path(kind).display()));
+                }
+                if g.slug.is_empty() {
+                    g.slug = api.slug;
+                }
+                if g.year.is_none() {
+                    g.year = api.year;
+                }
+                self.store(g);
+            }
+        }
+    }
+
+    /// Fermeture de cellier pendant qu'une étape tourne : on prévient.
+    fn quit_guard(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.sessions.iter().any(Session::busy) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_quit = true;
+        }
+        if !self.confirm_quit {
+            return;
+        }
+        egui::Modal::new(egui::Id::unique("confirm_quit")).show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.heading(tr!("An install is running", "Une installation est en cours"));
+            ui.add_space(6.0);
+            ui.label(tr!(
+                "It is not cancelled: the programs already started keep running, and the install can be resumed from where it is the next time cellier opens.",
+                "Elle n'est pas annulée : les programmes déjà lancés continuent, et l'installation se reprend là où elle en est au prochain lancement de cellier."
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new(tr!("Quit anyway", "Quitter quand même")).strong()).clicked() {
+                    self.quitting = true;
+                    self.confirm_quit = false;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui.button(tr!("Stay", "Rester")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    self.confirm_quit = false;
+                }
+            });
+        });
+    }
+
     fn media_window(&mut self, ctx: &egui::Context) {
         let Some(m) = &mut self.media else { return };
         let Some(g) = self.games.iter().find(|g| g.id == m.game_id).cloned() else {
@@ -433,6 +599,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_ended();
+        for s in &mut self.sessions {
+            s.poll(&self.settings, &self.runners);
+        }
         let mut actions = Vec::new();
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
@@ -453,6 +622,8 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().show(ui, |ui| self.library(ui, &mut actions));
         self.windows(&ctx, frame);
+        self.install_windows(&ctx, frame);
+        self.quit_guard(&ctx);
         for action in actions {
             self.apply(action, &ctx, frame);
         }
