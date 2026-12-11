@@ -1,13 +1,14 @@
 //! Cellier : bibliothèque de jeux Windows lancés avec Proton ou Wine, un
 //! préfixe par jeu, installés depuis un setup.exe ou un script Lutris.
 
-mod app;
 mod game;
 mod i18n;
 mod launch;
+mod lutris;
 mod paths;
 mod runner;
 mod settings;
+mod ui;
 mod util;
 
 use std::process::ExitCode;
@@ -63,7 +64,7 @@ fn window() -> ExitCode {
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
     };
-    match eframe::run_native("Cellier", options, Box::new(|cc| Ok(Box::new(app::App::new(cc))))) {
+    match eframe::run_native("Cellier", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc))))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cellier: {e}");

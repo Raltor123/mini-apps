@@ -1,0 +1,271 @@
+//! La grille des jeux et le panneau du jeu choisi.
+
+use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Ui, vec2};
+
+use super::{Action, App, Tool, widgets};
+use crate::game::{Game, Media, Platform};
+use crate::i18n::{tr, trf};
+use crate::paths;
+use crate::util::{format_date, format_playtime};
+
+/// Taille d'une bannière dans la grille (celles de lutris.net font 184×69).
+const BANNER: egui::Vec2 = vec2(276.0, 103.5);
+
+pub fn media_uri(game: &Game, kind: Media) -> Option<String> {
+    game.has_media(kind).then(|| format!("file://{}", game.media_path(kind).display()))
+}
+
+/// Bannière du jeu, ou une vignette avec ses initiales.
+fn banner(ui: &mut Ui, game: &Game, size: egui::Vec2) -> egui::Response {
+    if let Some(uri) = media_uri(game, Media::Banner) {
+        return ui.add(
+            egui::Image::new(uri).fit_to_exact_size(size).corner_radius(CornerRadius::same(4)).sense(Sense::click()),
+        );
+    }
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let hue = game.name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
+    let color = egui::ecolor::Hsva::new(hue as f32 / 360.0, 0.45, 0.35, 1.0);
+    ui.painter().rect_filled(rect, 4.0, Color32::from(color));
+    let initials: String =
+        game.name.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).take(3).collect();
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        initials,
+        egui::FontId::proportional(size.y * 0.4),
+        Color32::from_white_alpha(200),
+    );
+    response
+}
+
+impl App {
+    pub(super) fn library(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let filter = self.filter.trim().to_lowercase();
+        let shown: Vec<&Game> =
+            self.games.iter().filter(|g| filter.is_empty() || g.name.to_lowercase().contains(&filter)).collect();
+        if self.games.is_empty() {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.heading(tr!("Your library is empty", "Votre bibliothèque est vide"));
+                ui.add_space(8.0);
+                ui.label(tr!(
+                    "Install a game, add one already installed, or import your Lutris games with “➕ Add a game”.",
+                    "Installez un jeu, ajoutez-en un déjà installé ou importez vos jeux Lutris avec « ➕ Ajouter un jeu »."
+                ));
+                ui.add_space(8.0);
+                if ui.button(tr!("Import games from Lutris…", "Importer les jeux de Lutris…")).clicked() {
+                    actions.push(Action::ImportLutris);
+                }
+            });
+            return;
+        }
+        let spacing = 14.0;
+        let cell = vec2(BANNER.x, BANNER.y + 26.0);
+        let columns = (((ui.available_width() + spacing) / (cell.x + spacing)).floor() as usize).max(1);
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.add_space(6.0);
+            for row in shown.chunks(columns) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = spacing;
+                    for g in row {
+                        self.card(ui, g, cell, actions);
+                    }
+                });
+                ui.add_space(spacing);
+            }
+            if shown.is_empty() {
+                ui.weak(tr!("No game matches the filter.", "Aucun jeu ne correspond au filtre."));
+            }
+        });
+    }
+
+    fn card(&self, ui: &mut Ui, g: &Game, cell: egui::Vec2, actions: &mut Vec<Action>) {
+        let selected = self.selected.as_deref() == Some(&g.id);
+        let running = self.running.is_running(&g.id);
+        ui.allocate_ui(cell, |ui| {
+            ui.vertical(|ui| {
+                let response = banner(ui, g, BANNER);
+                if selected || running {
+                    let color =
+                        if running { Color32::from_rgb(90, 200, 120) } else { ui.visuals().selection.stroke.color };
+                    ui.painter().rect_stroke(
+                        response.rect.expand(2.0),
+                        5.0,
+                        egui::Stroke::new(2.0, color),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                let name = if running { format!("▶ {}", g.name) } else { g.name.clone() };
+                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                if response.double_clicked() {
+                    actions.push(if running { Action::Select(g.id.clone()) } else { Action::Play(g.id.clone()) });
+                } else if response.clicked() {
+                    actions.push(Action::Select(g.id.clone()));
+                }
+                response.on_hover_text(&g.name).context_menu(|ui| self.game_menu(ui, g, actions));
+            });
+        });
+    }
+
+    /// Menu du jeu (clic droit sur la bannière, bouton « … » du panneau).
+    fn game_menu(&self, ui: &mut Ui, g: &Game, actions: &mut Vec<Action>) {
+        let id = || g.id.clone();
+        if self.running.is_running(&g.id) {
+            if ui.button(tr!("■ Stop", "■ Arrêter")).clicked() {
+                actions.push(Action::Stop(id()));
+                ui.close();
+            }
+        } else if ui.button(tr!("▶ Play", "▶ Jouer")).clicked() {
+            actions.push(Action::Play(id()));
+            ui.close();
+        }
+        if ui.button(tr!("Configure…", "Configurer…")).clicked() {
+            actions.push(Action::Configure(id()));
+            ui.close();
+        }
+        if ui.button(tr!("Browse files", "Parcourir les fichiers")).clicked() {
+            actions.push(Action::Open(g.browse_dir()));
+            ui.close();
+        }
+        if ui.button(tr!("Show the log", "Voir le journal")).clicked() {
+            actions.push(Action::ShowLog(id()));
+            ui.close();
+        }
+        if g.platform == Platform::Windows {
+            ui.menu_button("Wine", |ui| self.wine_menu(ui, g, actions));
+        }
+        ui.separator();
+        if ui.button(tr!("Remove from the library…", "Retirer de la bibliothèque…")).clicked() {
+            actions.push(Action::AskForget(id()));
+            ui.close();
+        }
+    }
+
+    fn wine_menu(&self, ui: &mut Ui, g: &Game, actions: &mut Vec<Action>) {
+        for tool in Tool::MENU {
+            if ui.button(tool.label()).clicked() {
+                actions.push(Action::Tool(g.id.clone(), tool));
+                ui.close();
+            }
+        }
+        if ui.button(tr!("Run an .exe in this prefix…", "Lancer un .exe dans ce préfixe…")).clicked() {
+            actions.push(Action::RunExe(g.id.clone()));
+            ui.close();
+        }
+        if ui.button(tr!("Open the prefix folder", "Ouvrir le dossier du préfixe")).clicked() {
+            actions.push(Action::Open(g.prefix.clone()));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button(Tool::Kill.label()).clicked() {
+            actions.push(Action::Tool(g.id.clone(), Tool::Kill));
+            ui.close();
+        }
+    }
+
+    pub(super) fn details(&self, ui: &mut Ui, g: &Game, actions: &mut Vec<Action>) {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.add_space(8.0);
+            let w = ui.available_width();
+            if let Some(uri) = media_uri(g, Media::Cover) {
+                let h = (w * 4.0 / 3.0).min(380.0);
+                ui.vertical_centered(|ui| {
+                    ui.add(
+                        egui::Image::new(uri).fit_to_exact_size(vec2(h * 0.75, h)).corner_radius(CornerRadius::same(4)),
+                    );
+                });
+            } else {
+                banner(ui, g, vec2(w, w * 69.0 / 184.0));
+            }
+            ui.add_space(6.0);
+            ui.heading(&g.name);
+            let mut sub = Vec::new();
+            if let Some(y) = g.year {
+                sub.push(y.to_string());
+            }
+            sub.push(match g.platform {
+                Platform::Windows => "Windows".to_string(),
+                Platform::Linux => "Linux".to_string(),
+            });
+            if !g.service.is_empty() {
+                sub.push(g.service.to_uppercase());
+            }
+            ui.weak(sub.join(" · "));
+            ui.add_space(8.0);
+
+            let running = self.running.is_running(&g.id);
+            ui.horizontal(|ui| {
+                let size = vec2(140.0, 34.0);
+                if running {
+                    let b = egui::Button::new(RichText::new(tr!("■ Stop", "■ Arrêter")).size(17.0)).min_size(size);
+                    if ui.add(b).clicked() {
+                        actions.push(Action::Stop(g.id.clone()));
+                    }
+                } else {
+                    let b = egui::Button::new(RichText::new(tr!("▶ Play", "▶ Jouer")).size(17.0).color(Color32::WHITE))
+                        .fill(Color32::from_rgb(40, 130, 70))
+                        .min_size(size);
+                    if ui.add(b).clicked() {
+                        actions.push(Action::Play(g.id.clone()));
+                    }
+                }
+                ui.menu_button(RichText::new("…").size(17.0), |ui| self.game_menu(ui, g, actions));
+            });
+            ui.add_space(8.0);
+
+            let mut playtime = g.playtime_secs;
+            if let Some((_, _, started)) = self.running.games.get(&g.id) {
+                playtime += started.elapsed().as_secs_f64();
+            }
+            egui::Grid::new("details_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                ui.weak(tr!("Played", "Temps de jeu"));
+                ui.label(format_playtime(playtime));
+                ui.end_row();
+                if g.last_played > 0 {
+                    ui.weak(tr!("Last played", "Dernière partie"));
+                    ui.label(format_date(g.last_played));
+                    ui.end_row();
+                }
+                if g.platform == Platform::Windows {
+                    ui.weak("Proton / Wine");
+                    let label = match crate::launch::runner_for(&g.runner, &self.settings, &self.runners) {
+                        Ok(r) if g.runner.is_empty() => trf!("{} (default)", "{} (par défaut)", r.name),
+                        Ok(r) => r.name.clone(),
+                        Err(e) => e,
+                    };
+                    ui.label(label);
+                    ui.end_row();
+                    ui.weak(tr!("Prefix", "Préfixe"));
+                    ui.add(egui::Label::new(paths::display(&g.prefix)).wrap());
+                    ui.end_row();
+                }
+                ui.weak(tr!("Executable", "Exécutable"));
+                let exe = g.exe_path();
+                let name = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let label = ui.label(name).on_hover_text(exe.display().to_string());
+                if !exe.exists() {
+                    label.on_hover_text(tr!("Not found", "Introuvable"));
+                    ui.end_row();
+                    ui.label("");
+                    ui.label(
+                        RichText::new(tr!("⚠ Executable not found", "⚠ Exécutable introuvable"))
+                            .color(widgets::warn_color()),
+                    );
+                }
+                ui.end_row();
+            });
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(tr!("Configure…", "Configurer…")).clicked() {
+                    actions.push(Action::Configure(g.id.clone()));
+                }
+                if g.platform == Platform::Windows {
+                    ui.menu_button("Wine ▾", |ui| self.wine_menu(ui, g, actions));
+                }
+                if ui.button(tr!("Files", "Fichiers")).clicked() {
+                    actions.push(Action::Open(g.browse_dir()));
+                }
+            });
+        });
+    }
+}
