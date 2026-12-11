@@ -8,7 +8,7 @@
 # Les variables (PREFIX, DESTDIR, CARGOFLAGS...) sont transmises aux apps.
 # Les règles communes sont dans app.mk.
 
-APPS ?= cartoctet cartographer distantlens glaneur grain pinmenu task_manager
+APPS ?= cartoctet cartographer cellier distantlens glaneur grain pinmenu task_manager
 
 TARGETS := all build test check lint fmt install uninstall clean
 

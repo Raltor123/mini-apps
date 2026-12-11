@@ -1,0 +1,12 @@
+[package]
+name = "cellier"
+version = "0.1.0"
+edition = "2024"
+description = "Bibliothèque de jeux Windows sous Proton/Wine : préfixes, installateurs Lutris, installations reprenables"
+
+[dependencies]
+eframe = "0.37.0"
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -7,6 +7,7 @@ un environnement Wayland (sway en particulier) mais utilisables ailleurs.
 |---------------------------------|-----------------------------------------------------------------------------|--------------------|
 | [cartoctet](cartoctet/)         | Analyseur d'espace disque : arborescence triable et carte (treemap)        | egui (Wayland/X11) |
 | [cartographer](cartographer/)   | Plans hors ligne (graphe, notes, nord) préparés sur PC, consultés sur Android | egui (bureau + Android) |
+| [cellier](cellier/)             | Jeux Windows sous Proton/Wine : un préfixe par jeu, scripts Lutris, installations reprenables | egui (Wayland/X11) |
 | [distantlens](distantlens/)     | La caméra du téléphone comme webcam de l'ordinateur, par le Wi-Fi ou adb    | egui (bureau + Android) |
 | [glaneur](glaneur/)             | Chercher sur YouTube, télécharger vidéos ou MP3 (coupés, avec métadonnées Deezer), playlists | egui (bureau + Android) |
 | [grain](grain/)                 | Retouche d'image légère et débruitage des photos sombres (classique ou réseau de neurones) | egui (Wayland/X11) |

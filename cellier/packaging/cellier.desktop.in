@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Cellier
+GenericName=Game Library
+GenericName[fr]=Bibliothèque de jeux
+Comment=Install and play Windows games with Proton or Wine
+Comment[fr]=Installer et lancer des jeux Windows avec Proton ou Wine
+Exec=@BINDIR@/cellier
+Icon=cellier
+Terminal=false
+Categories=Game;
+Keywords=games;wine;proton;lutris;installer;prefix;
+Keywords[fr]=jeux;wine;proton;lutris;installateur;préfixe;
+StartupWMClass=cellier
