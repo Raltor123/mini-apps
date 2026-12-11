@@ -1,6 +1,7 @@
 //! Cellier : bibliothèque de jeux Windows lancés avec Proton ou Wine, un
 //! préfixe par jeu, installés depuis un setup.exe ou un script Lutris.
 
+mod api;
 mod game;
 mod i18n;
 mod launch;

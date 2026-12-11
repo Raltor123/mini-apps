@@ -131,6 +131,10 @@ impl App {
             actions.push(Action::ShowLog(id()));
             ui.close();
         }
+        if ui.button(tr!("Official banner and cover…", "Bannière et jaquette officielles…")).clicked() {
+            actions.push(Action::FindOfficial(id()));
+            ui.close();
+        }
         if g.platform == Platform::Windows {
             ui.menu_button("Wine", |ui| self.wine_menu(ui, g, actions));
         }

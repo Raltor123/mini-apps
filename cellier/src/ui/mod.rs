@@ -3,7 +3,9 @@
 mod editor;
 mod import;
 mod library;
+mod media;
 mod settings;
+mod task;
 mod widgets;
 
 use std::path::PathBuf;
@@ -71,6 +73,8 @@ pub enum Action {
     Open(PathBuf),
     ShowLog(String),
     AskForget(String),
+    /// Chercher la fiche officielle (bannière, jaquette) sur lutris.net.
+    FindOfficial(String),
     AddInstalled,
     ImportLutris,
 }
@@ -92,6 +96,7 @@ pub struct App {
     message: Option<Message>,
     editor: Option<editor::Editor>,
     import: Option<import::Import>,
+    media: Option<media::MediaSearch>,
     settings_open: bool,
     confirm_forget: Option<String>,
 }
@@ -114,6 +119,7 @@ impl App {
             message: None,
             editor: None,
             import: None,
+            media: None,
             settings_open: false,
             confirm_forget: None,
         }
@@ -211,6 +217,11 @@ impl App {
                 }
             }
             Action::AskForget(id) => self.confirm_forget = Some(id),
+            Action::FindOfficial(id) => {
+                if let Some(g) = self.game(&id) {
+                    self.media = Some(media::MediaSearch::new(ctx, g));
+                }
+            }
             Action::AddInstalled => {
                 let mut g = Game { options: self.settings.new_game.clone(), ..Default::default() };
                 g.platform = Platform::Windows;
@@ -336,12 +347,41 @@ impl App {
                 }
             }
         }
+        self.media_window(ctx);
         if self.settings_open
             && settings::window(ctx, frame, &mut self.settings_open, &mut self.settings, &self.runners)
         {
             self.settings.save();
         }
         self.forget_dialog(ctx);
+    }
+
+    fn media_window(&mut self, ctx: &egui::Context) {
+        let Some(m) = &mut self.media else { return };
+        let Some(g) = self.games.iter().find(|g| g.id == m.game_id).cloned() else {
+            self.media = None;
+            return;
+        };
+        match m.show(ctx, &g) {
+            media::Outcome::Open => {}
+            media::Outcome::Close => self.media = None,
+            media::Outcome::Chosen(api, rename) => {
+                self.media = None;
+                for kind in [game::Media::Banner, game::Media::Cover] {
+                    ctx.forget_image(&format!("file://{}", g.media_path(kind).display()));
+                }
+                let mut g = g;
+                g.slug = api.slug.clone();
+                if api.year.is_some() {
+                    g.year = api.year;
+                }
+                if rename && !api.name.is_empty() {
+                    g.name = api.name.clone();
+                }
+                self.store(g);
+                game::sort(&mut self.games);
+            }
+        }
     }
 
     fn forget_dialog(&mut self, ctx: &egui::Context) {
