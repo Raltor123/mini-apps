@@ -1,9 +1,95 @@
 # Cellier
 
-Bibliothèque de jeux Windows pour Linux, dans l'esprit de Lutris : chaque
-jeu a son préfixe Wine et sa version de Proton ou de Wine.
+Bibliothèque de jeux pour Linux dans l'esprit de Lutris, centrée sur les
+jeux Windows : chaque jeu a **son préfixe Wine**, **sa version de Proton**
+(ou de Wine) et ses variables d'environnement. Les jeux s'installent depuis
+leur **installateur hors ligne** (GOG…) ou un **script de lutris.net**, et
+une installation **n'est jamais annulée parce qu'on ferme sa fenêtre** :
+elle se reprend là où elle en était.
 
-En cours d'écriture.
+Pas de compte (ni Lutris, ni GOG, ni Steam) et pas de scan de
+bibliothèque : seulement des installateurs hors ligne.
+
+## Fonctionnalités
+
+- **Bibliothèque** : bannières et jaquettes, filtre, temps de jeu, dernière
+  partie ; double-clic pour jouer, ■ Arrêter (le jeu et tout son préfixe).
+- **Environnement par jeu** : préfixe, version de Proton/Wine (celle par
+  défaut ou une autre), arguments, dossier de travail, variables
+  d'environnement (activables une à une), remplacements de DLL, pilote
+  Wayland, HDR, DXVK/VKD3D ou WineD3D, NVAPI, esync, fsync, MangoHud,
+  GameMode, gamescope et ses arguments. Des variables communes à tous les
+  jeux se règlent dans les réglages.
+- **Outils Wine** dans le préfixe d'un jeu : winecfg, winetricks, regedit,
+  explorateur, gestionnaire des tâches, désinstallation de programmes,
+  n'importe quel .exe (patch, DLC…), arrêt de tout ce qui tourne.
+- **Installer depuis un .exe** (« + Ajouter un jeu », `cellier setup.exe`,
+  ou « Ouvrir avec Cellier » sur le fichier) : un nouveau préfixe est créé,
+  le programme d'installation y tourne, les outils Wine restent disponibles
+  à chaque étape.
+- **Installer depuis lutris.net** : recherche du jeu, choix d'un de ses
+  scripts (notes, fichiers à fournir) ; les scripts Wine et Linux sont
+  déroulés (préfixe, winetricks, registre, extraction, copies, fichiers de
+  configuration, choix, disque…). Les fichiers déjà téléchargés par Lutris
+  dans son dossier de cache sont réutilisés.
+- **Installations reprenables** : l'état est enregistré après chaque étape.
+  Fermer la fenêtre (ou cellier) ne l'annule pas ; une étape en échec se
+  refait, se passe, ou on termine tout de suite en choisissant
+  l'exécutable ; une étape interrompue par la fermeture de cellier se
+  refait ou se marque comme finie. Pause entre deux étapes, arrêt de
+  l'étape en cours.
+- **Le bon chemin à la fin** : cellier propose l'exécutable du script s'il
+  existe, puis les cibles des raccourcis `.lnk` créés par l'installateur
+  (menu Démarrer, bureau), puis les `.exe` du dossier classés (nom proche
+  du jeu, taille), sans désinstalleurs ni redistribuables.
+- **Jeu officiel** : bannière, jaquette, année et nom exact retrouvés sur
+  lutris.net (automatiquement après une installation, ou depuis le menu du
+  jeu).
+- **Import depuis Lutris** : les jeux installés (préfixe, exécutable,
+  version de Wine, variables, DLL, gamescope, temps de jeu, images) sont
+  repris sans toucher à Lutris.
+- Interface en anglais ou en français : langue du système par défaut, à
+  changer sous le bouton ⚙ (le choix est retenu).
+
+## Proton et umu
+
+Les versions sont cherchées dans `~/.local/share/Steam/compatibilitytools.d`
+(DW-Proton, GE-Proton…), les bibliothèques Steam (Proton officiels), les
+runners de Lutris, et le Wine du système. La version par défaut est au
+départ celle de Lutris (`runners/wine.yml`).
+
+Comme Lutris, un Proton est lancé par **umu** (`umu-run`), qui fournit le
+runtime Steam et les correctifs protonfixes ; c'est celui du système s'il
+existe (paquet `umu-launcher`), sinon celui que Lutris a téléchargé. Le
+préfixe est utilisé tel quel : ceux de Lutris restent compatibles. Sans
+umu, le `wine` du Proton est lancé directement (moins fiable).
+
+## Fichiers
+
+| Chemin                                  | Contenu                                   |
+|-----------------------------------------|-------------------------------------------|
+| `~/.config/cellier/settings.json`       | réglages (Proton par défaut, dossier des jeux, variables communes) |
+| `~/.local/share/cellier/games/<id>.json`| un fichier par jeu                         |
+| `~/.local/share/cellier/installs/`      | installations en cours                     |
+| `~/.local/share/cellier/media/`         | bannières et jaquettes                     |
+| `~/.cache/cellier/installs/`            | fichiers téléchargés par les installations |
+| `~/.cache/cellier/logs/`                | journaux des jeux, outils et installations |
+
+## Dépendances
+
+Compilation : Rust (cargo). L'interface utilise egui/eframe (Wayland ou
+X11) ; SQLite est compilé avec l'app (lecture de la base de Lutris).
+
+À l'exécution : un Proton ou Wine, `umu-run` (fourni par Lutris ou le paquet
+`umu-launcher`), `unzip`, `tar` et `7z` pour les archives, `innoextract`
+pour les scripts qui extraient un installateur GOG, `winetricks` pour un
+Wine classique (umu a le sien), `xdg-open`, et un portail
+`xdg-desktop-portal` pour les boîtes de dialogue. Facultatif : `gamescope`,
+`mangohud`, `gamemoderun`.
+
+```sh
+sudo pacman -S unzip p7zip innoextract   # Arch
+```
 
 ## Installation
 
@@ -11,4 +97,33 @@ En cours d'écriture.
 make                 # compile
 make install         # installe dans ~/.local (aucun droit root)
 make uninstall
+```
+
+Installation système : `make && sudo make install PREFIX=/usr/local`.
+Voir `make help` pour les autres cibles et variables.
+
+## Utilisation
+
+```sh
+cellier                    # la bibliothèque
+cellier setup_jeu.exe      # installe depuis ce programme
+cellier run baldurs-gate-3 # lance un jeu sans fenêtre (identifiant ou nom)
+cellier list               # identifiants et noms des jeux
+cellier runners            # versions de Proton/Wine trouvées, umu-run
+cellier import-lutris      # importe les jeux de Lutris
+```
+
+## Développement
+
+```sh
+make test
+make lint            # rustfmt, clippy, desktop-file-validate
+make run
+```
+
+Essais réels (Lutris installé, Proton par défaut) :
+
+```sh
+cargo test scan_installed -- --ignored --nocapture        # ce que donnerait l'import
+CELLIER_TEST_DIR=/tmp/x cargo test real_install -- --ignored --nocapture
 ```
