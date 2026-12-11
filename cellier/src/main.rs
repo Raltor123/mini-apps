@@ -4,6 +4,7 @@
 mod api;
 mod game;
 mod i18n;
+mod installer;
 mod launch;
 mod lutris;
 mod paths;
