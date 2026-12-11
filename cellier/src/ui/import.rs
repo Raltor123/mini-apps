@@ -43,7 +43,7 @@ impl Import {
             .id(egui::Id::unique("lutris_import"))
             .open(&mut open)
             .collapsible(false)
-            .default_size([640.0, 420.0])
+            .default_size([720.0, 480.0])
             .show(ctx, |ui| {
                 let list = match &mut self.found {
                     Ok(list) => list,

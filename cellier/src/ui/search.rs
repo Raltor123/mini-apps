@@ -53,7 +53,7 @@ impl Search {
             .id(egui::Id::unique("install_search"))
             .open(&mut open)
             .collapsible(false)
-            .default_size([700.0, 540.0])
+            .default_size([780.0, 600.0])
             .show(ctx, |ui| {
                 if let Some(game) = self.game.clone() {
                     self.installers_page(ui, &game, &mut outcome);
@@ -225,7 +225,7 @@ impl FromSetup {
             .id(egui::Id::unique("from_setup"))
             .open(&mut open)
             .collapsible(false)
-            .default_size([560.0, 200.0])
+            .default_size([640.0, 230.0])
             .show(ctx, |ui| {
                 ui.label(tr!(
                     "The setup runs in a new prefix of its own; you choose the folder and Proton on the next page.",

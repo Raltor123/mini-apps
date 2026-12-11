@@ -72,7 +72,7 @@ impl MediaSearch {
             .id(egui::Id::unique("media_search"))
             .open(&mut open)
             .collapsible(false)
-            .default_size([620.0, 480.0])
+            .default_size([700.0, 540.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let edit = ui.add(egui::TextEdit::singleline(&mut self.query).desired_width(360.0));

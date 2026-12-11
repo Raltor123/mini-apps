@@ -135,6 +135,7 @@ impl App {
     /// `setup` : programme d'installation donné en argument, ouvert tout de suite.
     pub fn new(cc: &eframe::CreationContext<'_>, setup: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        cc.egui_ctx.all_styles_mut(readable_text);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let (ended_tx, ended_rx) = channel();
         let games = game::load_all();
@@ -639,6 +640,20 @@ impl App {
     }
 }
 
+/// Tailles de texte : 14 px au moins, même pour le petit texte et le journal
+/// (egui descend à 9 px par défaut, illisible).
+fn readable_text(style: &mut egui::Style) {
+    use egui::{FontFamily, FontId, TextStyle};
+    style.text_styles = [
+        (TextStyle::Small, FontId::new(14.0, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(15.0, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(15.0, FontFamily::Proportional)),
+        (TextStyle::Heading, FontId::new(21.0, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(14.0, FontFamily::Monospace)),
+    ]
+    .into();
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -660,7 +675,7 @@ impl eframe::App for App {
         {
             egui::Panel::right("details")
                 .resizable(true)
-                .default_size(330.0)
+                .default_size(360.0)
                 .size_range(280.0..=520.0)
                 .show(ui, |ui| self.details(ui, &g, &mut actions));
         }

@@ -52,7 +52,7 @@ pub fn window(
         .id(egui::Id::unique(("install", s.inst.id.as_str())))
         .open(&mut open)
         .collapsible(true)
-        .default_size([760.0, 600.0])
+        .default_size([860.0, 660.0])
         .show(ctx, |ui| {
             header(ui, s);
             ui.separator();

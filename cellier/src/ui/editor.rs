@@ -55,7 +55,7 @@ impl Editor {
             .id(egui::Id::unique("game_editor"))
             .open(&mut open)
             .collapsible(false)
-            .default_size([680.0, 520.0])
+            .default_size([760.0, 580.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Game, tr!("Game", "Jeu"));

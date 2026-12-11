@@ -21,7 +21,7 @@ pub fn window(
         .id(egui::Id::unique("settings_window"))
         .open(open)
         .collapsible(false)
-        .default_size([620.0, 460.0])
+        .default_size([700.0, 520.0])
         .show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Grid::new("settings_grid").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {

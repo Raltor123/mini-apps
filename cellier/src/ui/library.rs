@@ -69,7 +69,7 @@ impl App {
             return;
         }
         let spacing = 14.0;
-        let cell = vec2(BANNER.x, BANNER.y + 26.0);
+        let cell = vec2(BANNER.x, BANNER.y + 30.0);
         let columns = (((ui.available_width() + spacing) / (cell.x + spacing)).floor() as usize).max(1);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(6.0);
@@ -239,19 +239,19 @@ impl App {
             ui.horizontal(|ui| {
                 let size = vec2(140.0, 34.0);
                 if running {
-                    let b = egui::Button::new(RichText::new(tr!("■ Stop", "■ Arrêter")).size(17.0)).min_size(size);
+                    let b = egui::Button::new(RichText::new(tr!("■ Stop", "■ Arrêter")).size(18.0)).min_size(size);
                     if ui.add(b).clicked() {
                         actions.push(Action::Stop(g.id.clone()));
                     }
                 } else {
-                    let b = egui::Button::new(RichText::new(tr!("▶ Play", "▶ Jouer")).size(17.0).color(Color32::WHITE))
+                    let b = egui::Button::new(RichText::new(tr!("▶ Play", "▶ Jouer")).size(18.0).color(Color32::WHITE))
                         .fill(Color32::from_rgb(40, 130, 70))
                         .min_size(size);
                     if ui.add(b).clicked() {
                         actions.push(Action::Play(g.id.clone()));
                     }
                 }
-                ui.menu_button(RichText::new("…").size(17.0), |ui| self.game_menu(ui, g, actions));
+                ui.menu_button(RichText::new("…").size(18.0), |ui| self.game_menu(ui, g, actions));
             });
             ui.add_space(8.0);
 
