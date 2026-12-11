@@ -23,6 +23,7 @@ use crate::installer::{self, Install, Session};
 use crate::launch::{self, Ended, Running};
 use crate::runner::{self, Program, Runner};
 use crate::settings::Settings;
+use crate::util::format_playtime;
 
 /// Outils Wine proposés pour un jeu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +96,12 @@ type MediaTask = task::Task<Result<Option<crate::api::ApiGame>, String>>;
 struct Message {
     text: String,
     error: bool,
+    /// Un message d'information s'efface tout seul ; une erreur reste.
+    until: Option<std::time::Instant>,
 }
+
+/// Durée d'affichage d'un message d'information.
+const INFO_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub struct App {
     settings: Settings,
@@ -171,11 +177,12 @@ impl App {
     }
 
     fn info(&mut self, text: impl Into<String>) {
-        self.message = Some(Message { text: text.into(), error: false });
+        self.message =
+            Some(Message { text: text.into(), error: false, until: Some(std::time::Instant::now() + INFO_DELAY) });
     }
 
     fn error(&mut self, text: impl Into<String>) {
-        self.message = Some(Message { text: text.into(), error: true });
+        self.message = Some(Message { text: text.into(), error: true, until: None });
     }
 
     fn game(&self, id: &str) -> Option<&Game> {
@@ -204,6 +211,7 @@ impl App {
                 g.playtime_secs += ended.seconds;
                 g.last_played = game::now();
                 let name = g.name.clone();
+                let total = format_playtime(g.playtime_secs);
                 self.store(g);
                 // Une sortie en erreur dans les premières secondes : le jeu n'a sans doute pas démarré.
                 if ended.seconds < 10.0 && ended.status.is_some_and(|c| c != 0) {
@@ -211,6 +219,12 @@ impl App {
                         "{name} stopped right away (code {}). See its log.",
                         "{name} s'est arrêté aussitôt (code {}). Voir son journal.",
                         ended.status.unwrap_or_default()
+                    ));
+                } else {
+                    let session = format_playtime(ended.seconds);
+                    self.info(trf!(
+                        "{name} closed — played {session} (total {total}).",
+                        "{name} est fermé — {session} de jeu (total {total})."
                     ));
                 }
             }
@@ -354,6 +368,14 @@ impl App {
 
     fn message_bar(&mut self, ui: &mut Ui) {
         let Some(m) = &self.message else { return };
+        if let Some(until) = m.until {
+            let now = std::time::Instant::now();
+            if now >= until {
+                self.message = None;
+                return;
+            }
+            ui.ctx().request_repaint_after(until - now);
+        }
         let color = if m.error { widgets::error_color() } else { ui.visuals().text_color() };
         let mut close = false;
         ui.horizontal(|ui| {

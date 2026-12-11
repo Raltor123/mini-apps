@@ -46,8 +46,11 @@ pub fn split_args(s: &str) -> Vec<String> {
     args
 }
 
-/// Durée de jeu lisible : `12 h 47`, `35 min`.
+/// Durée de jeu lisible : `12 h 47`, `35 min`, `15 s`.
 pub fn format_playtime(secs: f64) -> String {
+    if secs < 59.5 {
+        return format!("{} s", secs.round() as u64);
+    }
     let mins = (secs / 60.0).round() as u64;
     if mins < 60 { format!("{mins} min") } else { format!("{} h {:02}", mins / 60, mins % 60) }
 }
@@ -77,6 +80,7 @@ mod tests {
 
     #[test]
     fn playtime() {
+        assert_eq!(format_playtime(15.2), "15 s");
         assert_eq!(format_playtime(35.0 * 60.0), "35 min");
         assert_eq!(format_playtime(109.95 * 3600.0), "109 h 57");
     }
