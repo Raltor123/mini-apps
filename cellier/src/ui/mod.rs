@@ -123,7 +123,8 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// `setup` : programme d'installation donné en argument, ouvert tout de suite.
+    pub fn new(cc: &eframe::CreationContext<'_>, setup: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let (ended_tx, ended_rx) = channel();
@@ -133,7 +134,7 @@ impl App {
             Arc::new(move || ctx.request_repaint())
         };
         let sessions = installer::load_all().into_iter().map(|i| Session::new(i, wake.clone())).collect();
-        App {
+        let mut app = App {
             settings: Settings::load(),
             runners: runner::detect(),
             selected: games.first().map(|g| g.id.clone()),
@@ -155,7 +156,18 @@ impl App {
             media_tasks: Vec::new(),
             confirm_quit: false,
             quitting: false,
+        };
+        if let Some(setup) = setup {
+            let name = search::guess_name(&setup);
+            let name = if name.is_empty() {
+                setup.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+            } else {
+                name
+            };
+            let inst = Install::from_setup(&name, &setup, &app.settings, &app.games);
+            app.add_session(inst, &cc.egui_ctx);
         }
+        app
     }
 
     fn info(&mut self, text: impl Into<String>) {

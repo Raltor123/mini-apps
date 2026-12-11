@@ -20,13 +20,15 @@ cellier                 ouvre la bibliothèque / opens the library
 cellier list            liste les jeux / lists the games
 cellier run <jeu>       lance un jeu (identifiant ou nom) / runs a game (id or name)
 cellier runners         versions de Proton/Wine trouvées / Proton/Wine versions found
-cellier import-lutris   importe les jeux de Lutris / imports the Lutris games";
+cellier import-lutris   importe les jeux de Lutris / imports the Lutris games
+cellier <setup.exe>     installe depuis ce programme / installs from this setup";
 
 fn main() -> ExitCode {
     i18n::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        None => window(),
+        None => window(None),
+        Some(file) if args.len() == 1 && is_setup(file) => window(Some(std::path::PathBuf::from(file))),
         Some("list") => {
             for g in game::load_all() {
                 println!("{}\t{}", g.id, g.name);
@@ -59,7 +61,14 @@ fn main() -> ExitCode {
     }
 }
 
-fn window() -> ExitCode {
+/// Un programme d'installation Windows existant (`.exe`, `.msi`).
+fn is_setup(arg: &str) -> bool {
+    let p = std::path::Path::new(arg);
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    p.is_file() && matches!(ext.as_str(), "exe" | "msi")
+}
+
+fn window(setup: Option<std::path::PathBuf>) -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Cellier")
@@ -68,7 +77,7 @@ fn window() -> ExitCode {
             .with_min_inner_size([760.0, 480.0]),
         ..Default::default()
     };
-    match eframe::run_native("Cellier", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc))))) {
+    match eframe::run_native("Cellier", options, Box::new(|cc| Ok(Box::new(ui::App::new(cc, setup))))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("cellier: {e}");

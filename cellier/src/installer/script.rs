@@ -96,7 +96,13 @@ impl FileItem {
     /// Message du script pour un fichier à fournir (`N/A:Select the setup`).
     pub fn prompt(&self) -> String {
         let msg = self.url.trim().strip_prefix("N/A").unwrap_or("").trim_start_matches([':', ' ']).trim();
-        if msg.is_empty() { trf!("File “{}”", "Fichier « {} »", self.id) } else { msg.to_string() }
+        if !msg.is_empty() {
+            msg.to_string()
+        } else if self.id == "setup" {
+            tr!("Setup program", "Programme d'installation").to_string()
+        } else {
+            trf!("File “{}”", "Fichier « {} »", self.id)
+        }
     }
 }
 
