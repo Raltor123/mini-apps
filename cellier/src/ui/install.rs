@@ -238,7 +238,7 @@ fn step_icon(s: &Session, i: usize) -> (&'static str, Color32) {
     }
     match s.inst.states.get(i) {
         Some(StepState::Done) => ("✔", Color32::from_rgb(90, 200, 120)),
-        Some(StepState::Skipped) => ("⏭", Color32::GRAY),
+        Some(StepState::Skipped) => ("–", Color32::GRAY),
         _ if i == s.inst.step && matches!(s.inst.phase, Phase::Failed { .. }) => ("✖", widgets::error_color()),
         _ if i == s.inst.step && s.inst.phase == Phase::Interrupted => ("⚠", widgets::warn_color()),
         _ => ("•", Color32::GRAY),
@@ -268,10 +268,10 @@ fn steps_page(
                     "Rien n'est perdu : corrigez le problème (outils Wine ci-dessous) puis réessayez, passez cette étape, ou terminez maintenant en choisissant l'exécutable."
                 ));
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new(tr!("↻ Try again", "↻ Réessayer")).strong()).clicked() {
+                    if ui.button(RichText::new(tr!("Try again", "Réessayer")).strong()).clicked() {
                         s.retry(settings, runners);
                     }
-                    if s.inst.step < s.inst.steps.len() && ui.button(tr!("⏭ Skip this step", "⏭ Passer cette étape")).clicked() {
+                    if s.inst.step < s.inst.steps.len() && ui.button(tr!("Skip this step", "Passer cette étape")).clicked() {
                         s.skip();
                     }
                     if ui.button(tr!("Finish now…", "Terminer maintenant…")).clicked() {
@@ -292,13 +292,13 @@ fn steps_page(
                     .color(widgets::warn_color()),
                 );
                 ui.horizontal(|ui| {
-                    if ui.button(RichText::new(tr!("↻ Run it again", "↻ La refaire")).strong()).clicked() {
+                    if ui.button(RichText::new(tr!("Run it again", "La refaire")).strong()).clicked() {
                         s.retry(settings, runners);
                     }
                     if ui.button(tr!("✔ It had finished", "✔ Elle s'était terminée")).clicked() {
                         s.mark_done();
                     }
-                    if ui.button(tr!("⏭ Skip it", "⏭ La passer")).clicked() {
+                    if ui.button(tr!("Skip it", "La passer")).clicked() {
                         s.skip();
                     }
                 });
@@ -361,7 +361,7 @@ fn steps_page(
                     s.set_paused(false);
                 }
                 ui.weak(tr!("Paused: the next step waits.", "En pause : l'étape suivante attend."));
-            } else if ui.button(tr!("⏸ Pause after this step", "⏸ Pause après cette étape")).clicked() {
+            } else if ui.button(tr!("Pause after this step", "Pause après cette étape")).clicked() {
                 s.set_paused(true);
             }
         }
@@ -539,7 +539,7 @@ fn finish_page(
                 tools_menu(ui, frame, s, st, settings, runners)
             });
         }
-        if ui.button(tr!("↻ Look again", "↻ Chercher à nouveau")).clicked() {
+        if ui.button(tr!("Look again", "Chercher à nouveau")).clicked() {
             st.candidates = None;
         }
         if !s.inst.steps.is_empty() && ui.button(tr!("Back to the steps", "Revenir aux étapes")).clicked() {

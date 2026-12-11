@@ -50,8 +50,8 @@ impl App {
                 ui.heading(tr!("Your library is empty", "Votre bibliothèque est vide"));
                 ui.add_space(8.0);
                 ui.label(tr!(
-                    "Install a game, add one already installed, or import your Lutris games with “➕ Add a game”.",
-                    "Installez un jeu, ajoutez-en un déjà installé ou importez vos jeux Lutris avec « ➕ Ajouter un jeu »."
+                    "Install a game, add one already installed, or import your Lutris games with “+ Add a game”.",
+                    "Installez un jeu, ajoutez-en un déjà installé ou importez vos jeux Lutris avec « + Ajouter un jeu »."
                 ));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {

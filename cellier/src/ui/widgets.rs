@@ -148,7 +148,7 @@ pub fn env_table(ui: &mut Ui, id: &str, vars: &mut Vec<EnvVar>) {
     if let Some(i) = remove {
         vars.remove(i);
     }
-    if ui.button(tr!("➕ Add a variable", "➕ Ajouter une variable")).clicked() {
+    if ui.button(tr!("+ Add a variable", "+ Ajouter une variable")).clicked() {
         vars.push(EnvVar { enabled: true, ..Default::default() });
     }
 }
@@ -176,7 +176,7 @@ pub fn overrides_table(ui: &mut Ui, id: &str, overrides: &mut Vec<(String, Strin
     if let Some(i) = remove {
         overrides.remove(i);
     }
-    if ui.button(tr!("➕ Add a DLL", "➕ Ajouter une DLL")).clicked() {
+    if ui.button(tr!("+ Add a DLL", "+ Ajouter une DLL")).clicked() {
         overrides.push((String::new(), "native,builtin".into()));
     }
 }

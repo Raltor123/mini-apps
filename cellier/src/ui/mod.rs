@@ -306,7 +306,7 @@ impl App {
                     .desired_width(240.0)
                     .hint_text(tr!("🔍 Filter the library", "🔍 Filtrer la bibliothèque")),
             );
-            ui.menu_button(RichText::new(tr!("➕ Add a game", "➕ Ajouter un jeu")).strong(), |ui| {
+            ui.menu_button(RichText::new(tr!("+ Add a game", "+ Ajouter un jeu")).strong(), |ui| {
                 if ui.button(tr!("Install from lutris.net…", "Installer depuis lutris.net…")).clicked() {
                     actions.push(Action::InstallSearch);
                     ui.close();

@@ -19,7 +19,8 @@ const USAGE: &str = "\
 cellier                 ouvre la bibliothèque / opens the library
 cellier list            liste les jeux / lists the games
 cellier run <jeu>       lance un jeu (identifiant ou nom) / runs a game (id or name)
-cellier runners         versions de Proton/Wine trouvées / Proton/Wine versions found";
+cellier runners         versions de Proton/Wine trouvées / Proton/Wine versions found
+cellier import-lutris   importe les jeux de Lutris / imports the Lutris games";
 
 fn main() -> ExitCode {
     i18n::init();
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("run") if args.len() == 2 => run(&args[1]),
+        Some("import-lutris") => import_lutris(),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
@@ -109,4 +111,32 @@ fn run(which: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Importe les jeux de Lutris pas encore dans la bibliothèque.
+fn import_lutris() -> ExitCode {
+    let found = match lutris::scan() {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("cellier: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut library = game::load_all();
+    for f in found {
+        if let Some(p) = &f.problem {
+            println!("- {} : {p}", f.game.name);
+        } else if library.iter().any(|g| g.lutris_id.is_some() && g.lutris_id == f.game.lutris_id) {
+            println!("= {}", f.game.name);
+        } else {
+            match lutris::import(&f, &library) {
+                Ok(g) => {
+                    println!("+ {} ({})", g.name, g.id);
+                    library.push(g);
+                }
+                Err(e) => eprintln!("cellier: {} : {e}", f.game.name),
+            }
+        }
+    }
+    ExitCode::SUCCESS
 }
