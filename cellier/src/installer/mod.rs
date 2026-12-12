@@ -161,16 +161,62 @@ impl Install {
         } else if let Some(steam) = inst.steamid.filter(|&s| s > 0) {
             game.umu_id = format!("umu-{steam}");
         }
-        let steps: Vec<Value> = script["installer"].as_array().cloned().unwrap_or_default();
-        let target = settings.games_dir.join(paths::slugify(&game.slug_or_name()));
+        let mut steps: Vec<Value> = script["installer"].as_array().cloned().unwrap_or_default();
+        let mut files = script::files(script);
+        let mut target = settings.games_dir.join(paths::slugify(&game.slug_or_name()));
+        let mut notes = inst.notes.clone();
+        // Dépendances (`requires`) : comme Lutris, un jeu déjà installé prête
+        // son dossier (son préfixe) ; sinon son script passe d'abord.
+        let groups = api::requirements(script);
+        for (k, group) in groups.iter().enumerate() {
+            let fetched = inst.dependencies.get(k).map(Vec::as_slice).unwrap_or_default();
+            let installed = library.iter().find(|g| {
+                group.iter().any(|a| *a == g.installer_slug || *a == g.slug)
+                    || fetched.iter().any(|f| f.game_slug == g.slug)
+            });
+            let line = if let Some(g) = installed {
+                target = match g.platform {
+                    Platform::Windows => g.prefix.clone(),
+                    Platform::Linux => g.directory.clone().unwrap_or_else(|| g.prefix.clone()),
+                };
+                trf!(
+                    "Installed into {}'s folder ({}).",
+                    "Installé dans le dossier de {} ({}).",
+                    g.name,
+                    paths::display(&target)
+                )
+            } else {
+                let Some(dep) = fetched.iter().find(|d| supported_runner(&d.runner)) else {
+                    return Err(trf!(
+                        "This script needs “{}”, which could not be loaded.",
+                        "Ce script a besoin de « {} », qui n'a pas pu être chargé.",
+                        group.join(" | ")
+                    ));
+                };
+                let dep_steps = dep.script["installer"].as_array().cloned().unwrap_or_default();
+                steps.splice(0..0, dep_steps);
+                for f in script::files(&dep.script).into_iter().rev() {
+                    if !files.iter().any(|x| x.id == f.id) {
+                        files.insert(0, f);
+                    }
+                }
+                trf!(
+                    "{} ({}) is installed first, in the same folder.",
+                    "{} ({}) est installé d'abord, dans le même dossier.",
+                    dep.name,
+                    dep.version
+                )
+            };
+            notes = if notes.trim().is_empty() { line } else { format!("{line}\n\n{notes}") };
+        }
         Ok(Install {
             id,
             game,
             installer_slug: inst.slug.clone(),
             version: inst.version.clone(),
             description: inst.description.clone(),
-            notes: inst.notes.clone(),
-            files: script::files(script),
+            notes,
+            files,
             states: vec![StepState::Pending; steps.len()],
             steps,
             script: script.clone(),
@@ -785,4 +831,40 @@ fn real_install() {
     println!("candidates: {:?}", c.iter().take(3).collect::<Vec<_>>());
     assert_eq!(c[0].source, exe::Source::Script);
     let _ = std::fs::remove_file(s.inst.file());
+}
+
+#[cfg(test)]
+#[test]
+fn dependencies() {
+    let sc2 = api::Installer {
+        name: "StarCraft II".into(),
+        game_slug: "starcraft-ii".into(),
+        runner: "wine".into(),
+        script: serde_json::json!({"requires": "battlenet-standard", "game": {"exe": "drive_c/b.exe", "prefix": "$GAMEDIR"}}),
+        dependencies: vec![vec![api::Installer {
+            name: "Battle.net".into(),
+            game_slug: "battlenet".into(),
+            slug: "battlenet-standard".into(),
+            runner: "wine".into(),
+            script: serde_json::json!({"files": [{"setup": "N/A:Setup"}], "installer": [{"task": {"name": "create_prefix"}}]}),
+            ..Default::default()
+        }]],
+        ..Default::default()
+    };
+    let settings = Settings { games_dir: "/g".into(), ..Default::default() };
+    // Battle.net absent : son script passe d'abord.
+    let i = Install::from_installer(&sc2, &settings, &[]).unwrap();
+    assert_eq!((i.steps.len(), i.files.len(), i.target.as_path()), (1, 1, Path::new("/g/starcraft-ii")));
+    // Battle.net installé : on s'installe dans son préfixe, sans étape.
+    let bnet = Game {
+        slug: "battlenet".into(),
+        prefix: "/g/battlenet".into(),
+        platform: Platform::Windows,
+        ..Default::default()
+    };
+    let i = Install::from_installer(&sc2, &settings, &[bnet]).unwrap();
+    assert_eq!((i.steps.len(), i.target.as_path()), (0, Path::new("/g/battlenet")));
+    // Dépendance introuvable : erreur claire.
+    let lone = api::Installer { dependencies: vec![], ..sc2 };
+    assert!(Install::from_installer(&lone, &settings, &[]).is_err());
 }

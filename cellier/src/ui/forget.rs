@@ -40,7 +40,7 @@ pub fn folder(g: &Game) -> PathBuf {
 pub fn refusal(g: &Game, library: &[Game], settings: &Settings, running: bool) -> Option<String> {
     let dir = folder(g);
     if dir.as_os_str().is_empty() || !dir.is_absolute() {
-        return Some(tr!("This game has no folder of its own.", "Ce jeu n'a pas de dossier à lui.").into());
+        return Some(tr!("There is no folder of its own.", "Il n'y a pas de dossier à part.").into());
     }
     if !dir.is_dir() {
         return Some(trf!("{} does not exist.", "{} n'existe pas.", paths::display(&dir)));

@@ -117,7 +117,7 @@ impl Search {
                 });
                 if row.inner {
                     let slug = r.slug.clone();
-                    self.loading = Some(Task::spawn(ui.ctx(), move || api::installers(&slug)));
+                    self.loading = Some(Task::spawn(ui.ctx(), move || api::installers_with_dependencies(&slug)));
                     self.installers = Ok(Vec::new());
                     self.game = Some(r.clone());
                 }

@@ -39,20 +39,56 @@ fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
     resp.body_mut().with_config().limit(32 << 20).read_json().map_err(|e| e.to_string())
 }
 
+/// Texte tolérant : le site renvoie parfois `null` (ou un nombre) là où
+/// on attend du texte, par exemple la description d'un script.
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::String(s) => s,
+        Value::Null => String::new(),
+        other => other.to_string(),
+    })
+}
+
+/// Liste tolérante : `null` donne une liste vide.
+fn list<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Vec<T>, D::Error> {
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Adresse facultative : `null` ou `""` donnent `None`.
+fn opt_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Some(text(d)?).filter(|s| !s.is_empty()))
+}
+
+/// Nombre tolérant : `null`, `""`, `"1234"` ou `1234`.
+fn number<'de, D: serde::Deserializer<'de>, N: std::str::FromStr + TryFrom<i64>>(d: D) -> Result<Option<N>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Number(n) => n.as_i64().and_then(|n| N::try_from(n).ok()),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    })
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct ApiGame {
+    #[serde(deserialize_with = "text")]
     pub name: String,
+    #[serde(deserialize_with = "text")]
     pub slug: String,
+    #[serde(deserialize_with = "number")]
     pub year: Option<u32>,
+    #[serde(deserialize_with = "opt_text")]
     pub banner_url: Option<String>,
+    #[serde(deserialize_with = "opt_text")]
     pub coverart: Option<String>,
+    #[serde(deserialize_with = "list")]
     pub platforms: Vec<Named>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Named {
+    #[serde(deserialize_with = "text")]
     pub name: String,
 }
 
@@ -64,6 +100,7 @@ impl ApiGame {
 
 #[derive(Deserialize)]
 struct Page<T> {
+    #[serde(default = "Vec::new")]
     results: Vec<T>,
 }
 
@@ -76,17 +113,65 @@ pub fn search(query: &str) -> Result<Vec<ApiGame>, String> {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Installer {
+    #[serde(deserialize_with = "text")]
     pub name: String,
+    #[serde(deserialize_with = "text")]
     pub game_slug: String,
+    #[serde(deserialize_with = "text")]
     pub slug: String,
+    #[serde(deserialize_with = "text")]
     pub version: String,
+    #[serde(deserialize_with = "text")]
     pub runner: String,
+    #[serde(deserialize_with = "number")]
     pub year: Option<u32>,
+    #[serde(deserialize_with = "text")]
     pub description: String,
+    #[serde(deserialize_with = "text")]
     pub notes: String,
     pub script: Value,
+    #[serde(deserialize_with = "number")]
     pub gogid: Option<i64>,
+    #[serde(deserialize_with = "number")]
     pub steamid: Option<i64>,
+    /// Scripts dont celui-ci dépend (`requires`), chargés avec lui : une
+    /// liste par dépendance, une entrée par variante (`a | b`).
+    #[serde(skip)]
+    pub dependencies: Vec<Vec<Installer>>,
+}
+
+/// Dépendances d'un script : `"requires": "a | b, c"` donne `[[a, b], [c]]`
+/// (de même pour `extends`, un script qui complète un jeu installé).
+pub fn requirements(script: &Value) -> Vec<Vec<String>> {
+    ["requires", "extends"]
+        .iter()
+        .filter_map(|k| script[k].as_str())
+        .flat_map(|r| r.split(','))
+        .map(|group| group.split('|').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>())
+        .filter(|g| !g.is_empty())
+        .collect()
+}
+
+/// Un script par son nom (`battlenet-standard`), ou à défaut le premier
+/// script du jeu de ce nom.
+fn installer(slug: &str) -> Option<Installer> {
+    let list = installers(slug).ok()?;
+    let i = list.iter().position(|i| i.slug == slug).unwrap_or(0);
+    list.into_iter().nth(i)
+}
+
+/// Scripts d'un jeu, avec ceux dont ils dépendent.
+pub fn installers_with_dependencies(game_slug: &str) -> Result<Vec<Installer>, String> {
+    let mut list = installers(game_slug)?;
+    for i in &mut list {
+        i.dependencies = requirements(&i.script)
+            .iter()
+            .map(|group| {
+                group.iter().filter_map(|s| installer(s)).filter(|d| requirements(&d.script).is_empty()).collect()
+            })
+            .collect();
+    }
+    Ok(list)
 }
 
 /// Scripts d'installation d'un jeu.
@@ -168,6 +253,66 @@ pub fn find_official(game: &Game) -> Result<Option<ApiGame>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requirement_groups() {
+        let s = serde_json::json!({"requires": "a | b, c"});
+        assert_eq!(requirements(&s), vec![vec!["a".to_string(), "b".into()], vec!["c".to_string()]]);
+        assert!(requirements(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn tolerates_nulls() {
+        // Extrait réel (divinity-original-sin-2) : description à null.
+        let json = r#"{"results": [{"name": "Divinity", "slug": "x-gog", "version": "GOG", "runner": "wine",
+            "year": null, "description": null, "notes": null, "gogid": "1584823040", "steamid": null,
+            "script": {"game": {"exe": "a.exe"}}, "is_playable": null}]}"#;
+        let p: Page<Installer> = serde_json::from_str(json).unwrap();
+        let i = &p.results[0];
+        assert_eq!((i.description.as_str(), i.gogid, i.steamid), ("", Some(1584823040), None));
+        let g: Page<ApiGame> = serde_json::from_str(
+            r#"{"results": [{"name": "A", "slug": "a", "coverart": null, "banner_url": "", "platforms": null}]}"#,
+        )
+        .unwrap();
+        assert!(g.results[0].banner_url.is_none() && g.results[0].platforms.is_empty());
+    }
+
+    /// Lit les scripts de jeux connus sur lutris.net : `cargo test -- --ignored online`.
+    #[test]
+    #[ignore]
+    fn online_installers() {
+        for slug in [
+            "divinity-original-sin-2",
+            "baldurs-gate-3",
+            "hollow-knight",
+            "the-witcher-3-wild-hunt",
+            "cyberpunk-2077",
+            "mini-metro",
+            "battlenet",
+            "starcraft-ii",
+        ] {
+            let list = installers_with_dependencies(slug).unwrap_or_else(|e| panic!("{slug}: {e}"));
+            assert!(!list.is_empty(), "{slug}");
+            let settings = crate::settings::Settings::default();
+            for i in &list {
+                match crate::installer::Install::from_installer(i, &settings, &[]) {
+                    Ok(inst) => {
+                        let files: Vec<String> = inst.files.iter().map(|f| f.prompt()).collect();
+                        eprintln!(
+                            "{slug} / {} ({}) : {} étapes, fichiers {files:?}",
+                            i.version,
+                            i.runner,
+                            inst.steps.len()
+                        );
+                    }
+                    Err(e) => eprintln!("{slug} / {} ({}) : {e}", i.version, i.runner),
+                }
+            }
+        }
+        assert!(!search("divinity").unwrap().is_empty());
+        let sc2 = installers_with_dependencies("starcraft-ii").unwrap();
+        assert_eq!(sc2[0].dependencies[0][0].slug, "battlenet-standard");
+    }
 
     #[test]
     fn encode() {

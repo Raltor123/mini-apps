@@ -486,7 +486,7 @@ impl App {
             if !st.open {
                 continue;
             }
-            match install::window(ctx, frame, s, st, &self.settings, &self.runners) {
+            match install::window(ctx, frame, s, st, &self.settings, &self.runners, &self.games) {
                 install::Outcome::None => {}
                 install::Outcome::Done(g) => finished.push((s.inst.id.clone(), Some(*g))),
                 install::Outcome::Cancelled => finished.push((s.inst.id.clone(), None)),

@@ -44,6 +44,7 @@ pub fn window(
     ui_state: &mut InstallUi,
     settings: &Settings,
     runners: &[Runner],
+    library: &[crate::game::Game],
 ) -> Outcome {
     let mut outcome = Outcome::None;
     let mut open = ui_state.open;
@@ -98,7 +99,7 @@ pub fn window(
     if !open {
         ui_state.open = false;
     }
-    if ui_state.confirm_cancel && cancel_dialog(ctx, s, ui_state) {
+    if ui_state.confirm_cancel && cancel_dialog(ctx, s, ui_state, settings, library) {
         outcome = Outcome::Cancelled;
     }
     outcome
@@ -555,8 +556,21 @@ fn finish_page(
 }
 
 /// Confirmation de l'abandon. Renvoie vrai si l'installation est annulée.
-fn cancel_dialog(ctx: &egui::Context, s: &mut Session, st: &mut InstallUi) -> bool {
+fn cancel_dialog(
+    ctx: &egui::Context,
+    s: &mut Session,
+    st: &mut InstallUi,
+    settings: &Settings,
+    library: &[crate::game::Game],
+) -> bool {
     let mut cancelled = false;
+    // Jamais le dossier d'un jeu de la bibliothèque (une dépendance comme
+    // Battle.net prête son préfixe) ni un dossier général.
+    let target = crate::game::Game { prefix: s.inst.target.clone(), ..Default::default() };
+    let refused = s.inst.target.is_dir().then(|| super::forget::refusal(&target, library, settings, false)).flatten();
+    if refused.is_some() {
+        st.delete_files = false;
+    }
     egui::Modal::new(egui::Id::unique(("cancel_install", s.inst.id.as_str()))).show(ctx, |ui| {
         ui.set_max_width(520.0);
         ui.heading(trf!("Cancel the install of {}?", "Annuler l'installation de {} ?", s.inst.game.name));
@@ -565,7 +579,16 @@ fn cancel_dialog(ctx: &egui::Context, s: &mut Session, st: &mut InstallUi) -> bo
             "To stop for now and resume later, just close the window instead.",
             "Pour s'arrêter maintenant et reprendre plus tard, il suffit de fermer la fenêtre."
         ));
-        ui.checkbox(&mut st.delete_files, trf!("Also delete {}", "Supprimer aussi {}", paths::display(&s.inst.target)));
+        ui.add_enabled(
+            refused.is_none(),
+            egui::Checkbox::new(
+                &mut st.delete_files,
+                trf!("Also delete {}", "Supprimer aussi {}", paths::display(&s.inst.target)),
+            ),
+        );
+        if let Some(r) = &refused {
+            ui.label(RichText::new(r).color(widgets::warn_color()));
+        }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui

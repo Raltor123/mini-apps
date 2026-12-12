@@ -31,7 +31,11 @@ bibliothèque : seulement des installateurs hors ligne.
   scripts (notes, fichiers à fournir) ; les scripts Wine et Linux sont
   déroulés (préfixe, winetricks, registre, extraction, copies, fichiers de
   configuration, choix, disque…). Les fichiers déjà téléchargés par Lutris
-  dans son dossier de cache sont réutilisés.
+  dans son dossier de cache sont réutilisés. Un script qui dépend d'un autre
+  (`requires`, par exemple StarCraft II et Battle.net) s'installe dans le
+  préfixe de ce jeu s'il est dans la bibliothèque ; sinon le script de la
+  dépendance passe d'abord, dans le même dossier. Annuler une installation
+  ne supprime jamais le dossier d'un jeu de la bibliothèque.
 - **Installations reprenables** : l'état est enregistré après chaque étape.
   Fermer la fenêtre (ou cellier) ne l'annule pas ; une étape en échec se
   refait, se passe, ou on termine tout de suite en choisissant
