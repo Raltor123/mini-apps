@@ -126,19 +126,26 @@ pub fn runner_combo(ui: &mut Ui, id: &str, value: &mut String, runners: &[Runner
     });
 }
 
+/// Champ de largeur fixe dans une grille. Sans ça, au premier affichage,
+/// une colonne qui n'est pas la dernière n'offre que la largeur minimale
+/// d'une case : le champ s'y réduit et la colonne garde cette largeur.
+fn sized(ui: &mut Ui, width: f32, edit: egui::TextEdit) -> egui::Response {
+    let height = ui.spacing().interact_size.y;
+    ui.add_sized([width, height], edit)
+}
+
 /// Table des variables d'environnement, modifiable.
 pub fn env_table(ui: &mut Ui, id: &str, vars: &mut Vec<EnvVar>) {
     let mut remove = None;
     egui::Grid::new(id).num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
         for (i, v) in vars.iter_mut().enumerate() {
             ui.checkbox(&mut v.enabled, "").on_hover_text(tr!("Active", "Active"));
-            ui.add(
-                egui::TextEdit::singleline(&mut v.key)
-                    .desired_width(220.0)
-                    .hint_text("NOM")
-                    .font(egui::TextStyle::Monospace),
+            sized(
+                ui,
+                220.0,
+                egui::TextEdit::singleline(&mut v.key).hint_text("NOM").font(egui::TextStyle::Monospace),
             );
-            ui.add(egui::TextEdit::singleline(&mut v.value).desired_width(260.0).hint_text(tr!("value", "valeur")));
+            sized(ui, 260.0, egui::TextEdit::singleline(&mut v.value).hint_text(tr!("value", "valeur")));
             if ui.small_button("✖").on_hover_text(tr!("Remove", "Retirer")).clicked() {
                 remove = Some(i);
             }
@@ -159,9 +166,7 @@ pub fn overrides_table(ui: &mut Ui, id: &str, overrides: &mut Vec<(String, Strin
     let mut remove = None;
     egui::Grid::new(id).num_columns(3).spacing([6.0, 4.0]).show(ui, |ui| {
         for (i, (dll, mode)) in overrides.iter_mut().enumerate() {
-            ui.add(
-                egui::TextEdit::singleline(dll).desired_width(180.0).hint_text("dxgi").font(egui::TextStyle::Monospace),
-            );
+            sized(ui, 180.0, egui::TextEdit::singleline(dll).hint_text("dxgi").font(egui::TextStyle::Monospace));
             egui::ComboBox::from_id_salt((id, i)).selected_text(mode.as_str()).width(150.0).show_ui(ui, |ui| {
                 for m in MODES {
                     ui.selectable_value(mode, m.to_string(), m);
