@@ -71,13 +71,15 @@ impl App {
         let spacing = 14.0;
         let cell = vec2(BANNER.x, BANNER.y + 30.0);
         let columns = (((ui.available_width() + spacing) / (cell.x + spacing)).floor() as usize).max(1);
+        let moved = self.arrow_keys(ui, &shown, columns, actions);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(6.0);
             for row in shown.chunks(columns) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = spacing;
                     for g in row {
-                        self.card(ui, g, cell, actions);
+                        let scroll = moved.as_deref() == Some(&g.id);
+                        self.card(ui, g, cell, scroll, actions);
                     }
                 });
                 ui.add_space(spacing);
@@ -117,12 +119,54 @@ impl App {
         ui.add_space(8.0);
     }
 
-    fn card(&self, ui: &mut Ui, g: &Game, cell: egui::Vec2, actions: &mut Vec<Action>) {
+    /// Flèches du clavier : le jeu voisin dans la grille (haut et bas changent de ligne).
+    /// Sans effet quand on écrit dans un champ ou qu'un menu ou une boîte de dialogue est ouvert.
+    /// Rend le jeu choisi, pour faire défiler la grille jusqu'à lui.
+    fn arrow_keys(&self, ui: &Ui, shown: &[&Game], columns: usize, actions: &mut Vec<Action>) -> Option<String> {
+        let ctx = ui.ctx();
+        if shown.is_empty()
+            || ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
+            || egui::Popup::is_any_open(ctx)
+        {
+            return None;
+        }
+        let step = ctx.input_mut(|i| {
+            use egui::{Key, Modifiers};
+            let steps = [
+                (Key::ArrowLeft, -1),
+                (Key::ArrowRight, 1),
+                (Key::ArrowUp, -(columns as isize)),
+                (Key::ArrowDown, columns as isize),
+            ];
+            steps.into_iter().find(|&(key, _)| i.consume_key(Modifiers::NONE, key)).map(|(_, step)| step)
+        })?;
+        let target = match shown.iter().position(|g| self.selected.as_deref() == Some(&g.id)) {
+            Some(i) => {
+                let last = shown.len() - 1;
+                match i.checked_add_signed(step) {
+                    Some(t) if t <= last => t,
+                    // Vers une dernière ligne incomplète : son dernier jeu. Sinon, au bord, on reste.
+                    _ if step > 0 && i / columns < last / columns => last,
+                    _ => i,
+                }
+            }
+            // Le jeu choisi est masqué par le filtre : on part du premier.
+            None => 0,
+        };
+        let id = shown[target].id.clone();
+        actions.push(Action::Select(id.clone()));
+        Some(id)
+    }
+
+    fn card(&self, ui: &mut Ui, g: &Game, cell: egui::Vec2, scroll: bool, actions: &mut Vec<Action>) {
         let selected = self.selected.as_deref() == Some(&g.id);
         let running = self.running.is_running(&g.id);
         ui.allocate_ui(cell, |ui| {
             ui.vertical(|ui| {
                 let response = banner(ui, g, BANNER);
+                if scroll {
+                    response.scroll_to_me(None);
+                }
                 if selected || running {
                     let color =
                         if running { Color32::from_rgb(90, 200, 120) } else { ui.visuals().selection.stroke.color };
