@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, Color32, RichText, Ui};
 
 use super::Tool;
+use super::dialog::Dialog;
 use super::widgets::{self, Pick};
 use crate::game::{Game, Platform};
 use crate::i18n::{tr, trf};
@@ -49,10 +50,9 @@ pub fn window(
     let mut outcome = Outcome::None;
     let mut open = ui_state.open;
     let title = trf!("Installing {}", "Installation de {}", s.inst.game.name);
-    egui::Window::new(title)
+    Dialog::new(title)
         .id(egui::Id::unique(("install", s.inst.id.as_str())))
         .open(&mut open)
-        .collapsible(true)
         .default_size([860.0, 660.0])
         .show(ctx, |ui| {
             header(ui, s);
@@ -98,12 +98,13 @@ pub fn window(
                     });
                 }
             });
+            // Dans la fenêtre de l'installation, par-dessus.
+            if ui_state.confirm_cancel && cancel_dialog(ui.ctx(), s, ui_state, settings, library) {
+                outcome = Outcome::Cancelled;
+            }
         });
     if !open {
         ui_state.open = false;
-    }
-    if ui_state.confirm_cancel && cancel_dialog(ctx, s, ui_state, settings, library) {
-        outcome = Outcome::Cancelled;
     }
     outcome
 }

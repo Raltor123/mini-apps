@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
+use super::dialog::Dialog;
 use super::widgets::{self, Pick};
 use crate::i18n::tr;
 use crate::paths;
@@ -17,10 +18,9 @@ pub fn window(
     runners: &[Runner],
 ) -> bool {
     let before = s.clone();
-    egui::Window::new(tr!("Settings", "Réglages"))
+    Dialog::new(tr!("Settings", "Réglages"))
         .id(egui::Id::unique("settings_window"))
         .open(open)
-        .collapsible(false)
         .default_size([700.0, 520.0])
         .show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {

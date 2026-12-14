@@ -1,5 +1,6 @@
 //! Fenêtre principale : la bibliothèque, le jeu choisi, les fenêtres annexes.
 
+mod dialog;
 mod editor;
 mod forget;
 mod import;

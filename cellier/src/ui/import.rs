@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, RichText};
 
+use super::dialog::Dialog;
 use super::widgets;
 use crate::game::{Game, Platform};
 use crate::i18n::{tr, trf};
@@ -39,10 +40,9 @@ impl Import {
     pub fn show(&mut self, ctx: &egui::Context, library: &[Game]) -> Outcome {
         let mut outcome = Outcome::Open;
         let mut open = true;
-        egui::Window::new(tr!("Import from Lutris", "Importer depuis Lutris"))
+        Dialog::new(tr!("Import from Lutris", "Importer depuis Lutris"))
             .id(egui::Id::unique("lutris_import"))
             .open(&mut open)
-            .collapsible(false)
             .default_size([720.0, 480.0])
             .show(ctx, |ui| {
                 let list = match &mut self.found {

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, vec2};
 
+use super::dialog::Dialog;
 use super::task::Task;
 use super::widgets::{self, Pick};
 use crate::api::{self, ApiGame, Installer};
@@ -49,10 +50,9 @@ impl Search {
         }
         let mut outcome = Outcome::Open;
         let mut open = true;
-        egui::Window::new(tr!("Install a game from lutris.net", "Installer un jeu depuis lutris.net"))
+        Dialog::new(tr!("Install a game from lutris.net", "Installer un jeu depuis lutris.net"))
             .id(egui::Id::unique("install_search"))
             .open(&mut open)
-            .collapsible(false)
             .default_size([780.0, 600.0])
             .show(ctx, |ui| {
                 if let Some(game) = self.game.clone() {
@@ -221,10 +221,9 @@ impl FromSetup {
     pub fn show(&mut self, ctx: &egui::Context, frame: &eframe::Frame) -> SetupOutcome {
         let mut outcome = SetupOutcome::Open;
         let mut open = true;
-        egui::Window::new(tr!("Install from a setup program", "Installer depuis un programme d'installation"))
+        Dialog::new(tr!("Install from a setup program", "Installer depuis un programme d'installation"))
             .id(egui::Id::unique("from_setup"))
             .open(&mut open)
-            .collapsible(false)
             .default_size([640.0, 230.0])
             .show(ctx, |ui| {
                 ui.label(tr!(

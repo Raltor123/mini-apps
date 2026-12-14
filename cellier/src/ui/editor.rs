@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, Ui};
 
+use super::dialog::Dialog;
 use super::media::{self, Images};
 use super::widgets::{self, Pick};
 use crate::game::{Game, Platform};
@@ -56,12 +57,9 @@ impl Editor {
         } else {
             trf!("Configure — {}", "Configurer — {}", self.game.name)
         };
-        egui::Window::new(title)
-            .id(egui::Id::unique("game_editor"))
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([760.0, 580.0])
-            .show(ctx, |ui| {
+        Dialog::new(title).id(egui::Id::unique("game_editor")).open(&mut open).default_size([760.0, 580.0]).show(
+            ctx,
+            |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.tab, Tab::Game, tr!("Game", "Jeu"));
                     if self.game.platform == Platform::Windows {
@@ -90,7 +88,8 @@ impl Editor {
                         outcome = Outcome::Close;
                     }
                 });
-            });
+            },
+        );
         if !open {
             outcome = Outcome::Close;
         }
