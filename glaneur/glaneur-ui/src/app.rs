@@ -15,6 +15,7 @@ use glaneur_core::video::Resolved;
 use glaneur_core::ytdlp::{Engine, Kind};
 use glaneur_core::{Details, Playlist, Video, time};
 
+use crate::dialog::Dialog;
 use crate::editor::Editor;
 use crate::i18n;
 use crate::jobs::{Job, Jobs, MetaPlan, State, speed_text};
@@ -1214,18 +1215,22 @@ impl App {
         }
         let mut open = true;
         let before = self.settings.clone();
-        // À la largeur d'un écran étroit (téléphone).
+        // Sur le téléphone, un cadre à la largeur de l'écran étroit ; sur
+        // l'ordinateur, une fenêtre à part.
         let width = (ctx.content_rect().width() - 16.0).min(460.0);
-        egui::Window::new(tr!("Settings", "Réglages"))
+        let top = egui::pos2(ctx.content_rect().center().x, 70.0);
+        Dialog::new(tr!("Settings", "Réglages"))
             // Même fenêtre (même place) quelle que soit la langue du titre.
             .id(egui::Id::unique("settings-window"))
             .open(&mut open)
-            .collapsible(false)
-            .default_width(width)
-            .max_width(width)
-            // Sous la barre d'état et la barre de recherche du téléphone.
-            .pivot(egui::Align2::CENTER_TOP)
-            .default_pos(egui::pos2(ctx.content_rect().center().x, 70.0))
+            .default_size([480.0, 560.0])
+            .embedded(move |w| {
+                w.default_width(width)
+                    .max_width(width)
+                    // Sous la barre d'état et la barre de recherche du téléphone.
+                    .pivot(egui::Align2::CENTER_TOP)
+                    .default_pos(top)
+            })
             .show(ctx, |ui| self.settings_ui(ui));
         if self.settings != before {
             self.save_settings();

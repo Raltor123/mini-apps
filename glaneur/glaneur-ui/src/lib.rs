@@ -8,6 +8,7 @@ pub mod i18n;
 
 mod app;
 mod crop;
+mod dialog;
 mod editor;
 mod folders;
 mod jobs;
