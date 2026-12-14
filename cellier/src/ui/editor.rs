@@ -1,10 +1,11 @@
 //! Fenêtre de configuration d'un jeu : exécutable, préfixe, version de
-//! Proton/Wine, options, variables d'environnement.
+//! Proton/Wine, options, variables d'environnement, images.
 
 use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, Ui};
 
+use super::media::{self, Images};
 use super::widgets::{self, Pick};
 use crate::game::{Game, Platform};
 use crate::i18n::{tr, trf};
@@ -12,29 +13,33 @@ use crate::runner::{Kind, Runner};
 use crate::settings::Settings;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
     Game,
     Runner,
     System,
+    Images,
 }
 
 pub struct Editor {
     pub game: Game,
     pub is_new: bool,
     tab: Tab,
+    pub images: Images,
 }
 
 pub enum Outcome {
     Open,
-    Save(Box<Game>),
+    /// Le jeu, et ses images changées.
+    Save(Box<Game>, media::Changes),
     Close,
 }
 
 pub const EXE_FILTER: (&str, &[&str]) = ("Windows", &["exe", "EXE", "msi", "MSI", "bat", "lnk"]);
 
 impl Editor {
-    pub fn new(game: Game, is_new: bool) -> Self {
-        Editor { game, is_new, tab: Tab::Game }
+    pub fn new(game: Game, is_new: bool, tab: Tab) -> Self {
+        let images = Images::new(&game);
+        Editor { game, is_new, tab, images }
     }
 
     pub fn show(
@@ -63,12 +68,14 @@ impl Editor {
                         ui.selectable_value(&mut self.tab, Tab::Runner, "Proton / Wine");
                     }
                     ui.selectable_value(&mut self.tab, Tab::System, tr!("System", "Système"));
+                    ui.selectable_value(&mut self.tab, Tab::Images, tr!("Images", "Images"));
                 });
                 ui.separator();
                 egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| match self.tab {
                     Tab::Game => self.game_tab(ui, frame),
                     Tab::Runner => self.runner_tab(ui, runners, settings),
                     Tab::System => self.system_tab(ui),
+                    Tab::Images => self.images.ui(ui, frame, &mut self.game),
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -77,7 +84,7 @@ impl Editor {
                         .add_enabled(can_save, egui::Button::new(RichText::new(tr!("Save", "Enregistrer")).strong()))
                         .clicked()
                     {
-                        outcome = Outcome::Save(Box::new(self.game.clone()));
+                        outcome = Outcome::Save(Box::new(self.game.clone()), self.images.changes());
                     }
                     if ui.button(tr!("Cancel", "Annuler")).clicked() {
                         outcome = Outcome::Close;

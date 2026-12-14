@@ -80,7 +80,7 @@ impl Search {
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button(tr!("🔍 Search", "🔍 Chercher")).clicked() || enter) && !self.query.trim().is_empty() {
                 let q = self.query.clone();
-                self.searching = Some(Task::spawn(ui.ctx(), move || api::search(&q)));
+                self.searching = Some(Task::spawn(ui.ctx(), move || api::search(&q, true)));
             }
             if self.searching.is_some() {
                 ui.spinner();

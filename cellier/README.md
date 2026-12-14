@@ -46,12 +46,16 @@ bibliothèque : seulement des installateurs hors ligne.
   existe, puis les cibles des raccourcis `.lnk` créés par l'installateur
   (menu Démarrer, bureau), puis les `.exe` du dossier classés (nom proche
   du jeu, taille), sans désinstalleurs ni redistribuables.
-- **Jeu officiel** : bannière, jaquette, année et nom exact retrouvés sur
-  lutris.net (automatiquement après une installation, ou depuis le menu du
-  jeu).
+- **Images** : bannière, jaquette et icône, sous Configurer → Images (ou
+  « Images… » dans le menu du jeu). Une recherche sur lutris.net propose
+  les jeux trouvés ; en choisir un reprend ses images, son année et, si on
+  le veut, son nom exact (cela se fait aussi tout seul après une
+  installation). Chaque image peut aussi venir d'un fichier de
+  l'ordinateur (PNG, JPEG, WebP, BMP, ICO), ou être retirée. Rien n'est
+  écrit avant « Enregistrer ».
 - **Import depuis Lutris** : les jeux installés (préfixe, exécutable,
-  version de Wine, variables, DLL, gamescope, temps de jeu, images) sont
-  repris sans toucher à Lutris.
+  version de Wine, variables, DLL, gamescope, temps de jeu, images et
+  icônes) sont repris sans toucher à Lutris.
 - Interface en anglais ou en français : langue du système par défaut, à
   changer sous le bouton ⚙ (le choix est retenu).
 
@@ -75,7 +79,7 @@ umu, le `wine` du Proton est lancé directement (moins fiable).
 | `~/.config/cellier/settings.json`       | réglages (Proton par défaut, dossier des jeux, variables communes) |
 | `~/.local/share/cellier/games/<id>.json`| un fichier par jeu                         |
 | `~/.local/share/cellier/installs/`      | installations en cours                     |
-| `~/.local/share/cellier/media/`         | bannières et jaquettes                     |
+| `~/.local/share/cellier/media/`         | bannières, jaquettes et icônes             |
 | `~/.cache/cellier/installs/`            | fichiers téléchargés par les installations |
 | `~/.cache/cellier/logs/`                | journaux des jeux, outils et installations |
 

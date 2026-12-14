@@ -8,6 +8,7 @@ mod installer;
 mod launch;
 mod lutris;
 mod paths;
+mod picture;
 mod runner;
 mod settings;
 mod ui;

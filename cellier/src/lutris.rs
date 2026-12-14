@@ -225,6 +225,11 @@ fn convert(row: &Row, config: &Value, lutris_dir: &Path) -> Found {
             media.push((kind, file));
         }
     }
+    // Les icônes de Lutris sont dans le thème d'icônes de l'utilisateur.
+    let icon = crate::paths::data_home().join(format!("icons/hicolor/128x128/apps/lutris_{}.png", row.slug));
+    if icon.is_file() {
+        media.push((Media::Icon, icon));
+    }
     Found { game, media, problem }
 }
 

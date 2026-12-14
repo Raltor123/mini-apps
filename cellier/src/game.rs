@@ -144,7 +144,7 @@ impl Game {
     }
 
     pub fn media_path(&self, kind: Media) -> PathBuf {
-        paths::media_dir().join(format!("{}.{}.jpg", self.id, kind.suffix()))
+        paths::media_dir().join(format!("{}.{}", self.id, kind.file_suffix()))
     }
 
     pub fn has_media(&self, kind: Media) -> bool {
@@ -170,26 +170,33 @@ impl Game {
 
     /// Retire le jeu de la bibliothèque (ses fichiers sur le disque restent).
     pub fn forget(&self) -> std::io::Result<()> {
-        for kind in [Media::Banner, Media::Cover] {
+        for kind in Media::ALL {
             let _ = std::fs::remove_file(self.media_path(kind));
         }
         std::fs::remove_file(self.file())
     }
 }
 
+/// Images d'un jeu. Le fichier garde son extension même si son contenu est
+/// dans l'autre format (JPEG ou PNG) : il est reconnu à la lecture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Media {
     /// Bannière horizontale (184×69 sur lutris.net).
     Banner,
     /// Jaquette verticale.
     Cover,
+    /// Icône carrée (128×128 sur lutris.net).
+    Icon,
 }
 
 impl Media {
-    fn suffix(self) -> &'static str {
+    pub const ALL: [Media; 3] = [Media::Banner, Media::Cover, Media::Icon];
+
+    fn file_suffix(self) -> &'static str {
         match self {
-            Media::Banner => "banner",
-            Media::Cover => "cover",
+            Media::Banner => "banner.jpg",
+            Media::Cover => "cover.jpg",
+            Media::Icon => "icon.png",
         }
     }
 }

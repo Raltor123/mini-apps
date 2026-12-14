@@ -1,5 +1,5 @@
 //! Site lutris.net : recherche de jeux, fiches (nom officiel, année,
-//! bannière, jaquette) et scripts d'installation. Aucun compte n'est utilisé.
+//! bannière, jaquette, icône) et scripts d'installation. Aucun compte n'est utilisé.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -81,6 +81,8 @@ pub struct ApiGame {
     pub banner_url: Option<String>,
     #[serde(deserialize_with = "opt_text")]
     pub coverart: Option<String>,
+    #[serde(deserialize_with = "opt_text")]
+    pub icon_url: Option<String>,
     #[serde(deserialize_with = "list")]
     pub platforms: Vec<Named>,
 }
@@ -96,6 +98,15 @@ impl ApiGame {
     pub fn platforms(&self) -> String {
         self.platforms.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
     }
+
+    /// Adresse de l'image `kind` sur lutris.net, s'il y en a une.
+    pub fn media_url(&self, kind: Media) -> Option<&str> {
+        match kind {
+            Media::Banner => self.banner_url.as_deref(),
+            Media::Cover => self.coverart.as_deref(),
+            Media::Icon => self.icon_url.as_deref(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -104,9 +115,13 @@ struct Page<T> {
     results: Vec<T>,
 }
 
-/// Jeux dont le nom contient la recherche.
-pub fn search(query: &str) -> Result<Vec<ApiGame>, String> {
-    let url = format!("{SITE}/api/games?search={}&with-installers=True", url_encode(query.trim()));
+/// Jeux dont le nom contient la recherche ; `with_installers` : seulement
+/// ceux qui ont un script d'installation.
+pub fn search(query: &str, with_installers: bool) -> Result<Vec<ApiGame>, String> {
+    let mut url = format!("{SITE}/api/games?search={}", url_encode(query.trim()));
+    if with_installers {
+        url.push_str("&with-installers=True");
+    }
     get_json::<Page<ApiGame>>(&url).map(|p| p.results)
 }
 
@@ -216,18 +231,27 @@ pub fn download(url: &str, dest: &Path, progress: &dyn Fn(u64, Option<u64>), sto
     std::fs::rename(&part, dest).map_err(|e| e.to_string())
 }
 
-/// Télécharge la bannière et la jaquette du jeu `api` pour `game`.
-pub fn fetch_media(game: &Game, api: &ApiGame) -> Result<(), String> {
+/// Images du jeu `api` téléchargées en mémoire (bannière, jaquette,
+/// icône : celles que lutris.net a), et les erreurs.
+pub fn fetch_images(api: &ApiGame) -> (Vec<(Media, Vec<u8>)>, Vec<String>) {
+    let mut images = Vec::new();
     let mut errors = Vec::new();
-    for (kind, url) in [(Media::Banner, &api.banner_url), (Media::Cover, &api.coverart)] {
-        let Some(url) = url.as_deref().filter(|u| !u.is_empty()) else { continue };
-        match fetch(url) {
-            Ok(bytes) => {
-                if let Err(e) = crate::paths::write_atomic(&game.media_path(kind), &bytes) {
-                    errors.push(e.to_string());
-                }
-            }
+    for kind in Media::ALL {
+        let Some(url) = api.media_url(kind) else { continue };
+        match fetch(url).and_then(|b| crate::picture::check(&b).map(|()| b)) {
+            Ok(bytes) => images.push((kind, bytes)),
             Err(e) => errors.push(format!("{url}: {e}")),
+        }
+    }
+    (images, errors)
+}
+
+/// Télécharge les images du jeu `api` pour `game`.
+pub fn fetch_media(game: &Game, api: &ApiGame) -> Result<(), String> {
+    let (images, mut errors) = fetch_images(api);
+    for (kind, bytes) in images {
+        if let Err(e) = crate::paths::write_atomic(&game.media_path(kind), &bytes) {
+            errors.push(e.to_string());
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -237,7 +261,7 @@ pub fn fetch_media(game: &Game, api: &ApiGame) -> Result<(), String> {
 /// nom exact) et télécharge ses images. `None` : pas trouvé sans doute possible.
 pub fn find_official(game: &Game) -> Result<Option<ApiGame>, String> {
     let query = if game.slug.is_empty() { game.name.clone() } else { game.slug.replace('-', " ") };
-    let results = search(&query)?;
+    let results = search(&query, false)?;
     let wanted_slug = if game.slug.is_empty() { crate::paths::slugify(&game.name) } else { game.slug.clone() };
     let found = results
         .iter()
@@ -309,9 +333,21 @@ mod tests {
                 }
             }
         }
-        assert!(!search("divinity").unwrap().is_empty());
+        assert!(!search("divinity", true).unwrap().is_empty());
         let sc2 = installers_with_dependencies("starcraft-ii").unwrap();
         assert_eq!(sc2[0].dependencies[0][0].slug, "battlenet-standard");
+    }
+
+    /// Bannière, jaquette et icône d'un jeu connu : `cargo test -- --ignored online`.
+    #[test]
+    #[ignore]
+    fn online_images() {
+        let found = search("hollow knight", false).unwrap();
+        let hk = found.iter().find(|g| g.slug == "hollow-knight").expect("hollow-knight");
+        let (images, errors) = fetch_images(hk);
+        assert!(errors.is_empty(), "{errors:?}");
+        let kinds: Vec<Media> = images.iter().map(|(k, _)| *k).collect();
+        assert_eq!(kinds, Media::ALL);
     }
 
     #[test]

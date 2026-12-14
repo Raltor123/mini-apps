@@ -80,8 +80,8 @@ pub enum Action {
     Open(PathBuf),
     ShowLog(String),
     AskForget(String),
-    /// Chercher la fiche officielle (bannière, jaquette) sur lutris.net.
-    FindOfficial(String),
+    /// Images du jeu (bannière, jaquette, icône) : onglet de sa configuration.
+    Images(String),
     AddInstalled,
     ImportLutris,
     /// Chercher un jeu et son script d'installation sur lutris.net.
@@ -116,7 +116,6 @@ pub struct App {
     message: Option<Message>,
     editor: Option<editor::Editor>,
     import: Option<import::Import>,
-    media: Option<media::MediaSearch>,
     settings_open: bool,
     forget: Option<forget::Forget>,
     /// Suppressions de dossiers en cours : (nom du jeu, résultat).
@@ -156,7 +155,6 @@ impl App {
             message: None,
             editor: None,
             import: None,
-            media: None,
             settings_open: false,
             forget: None,
             deleting: Vec::new(),
@@ -257,7 +255,12 @@ impl App {
             }
             Action::Configure(id) => {
                 if let Some(g) = self.game(&id) {
-                    self.editor = Some(editor::Editor::new(g.clone(), false));
+                    self.editor = Some(editor::Editor::new(g.clone(), false, editor::Tab::Game));
+                }
+            }
+            Action::Images(id) => {
+                if let Some(g) = self.game(&id) {
+                    self.editor = Some(editor::Editor::new(g.clone(), false, editor::Tab::Images));
                 }
             }
             Action::Tool(id, tool) => self.run_tool(&id, tool),
@@ -281,15 +284,10 @@ impl App {
                 }
             }
             Action::AskForget(id) => self.forget = Some(forget::Forget::new(id)),
-            Action::FindOfficial(id) => {
-                if let Some(g) = self.game(&id) {
-                    self.media = Some(media::MediaSearch::new(ctx, g));
-                }
-            }
             Action::AddInstalled => {
                 let mut g = Game { options: self.settings.new_game.clone(), ..Default::default() };
                 g.platform = Platform::Windows;
-                self.editor = Some(editor::Editor::new(g, true));
+                self.editor = Some(editor::Editor::new(g, true, editor::Tab::Game));
             }
             Action::ImportLutris => self.import = Some(import::Import::new(&self.games)),
             Action::InstallSearch => self.search = Some(search::Search::new()),
@@ -396,8 +394,11 @@ impl App {
         if let Some(ed) = &mut self.editor {
             match ed.show(ctx, frame, &self.runners, &self.settings) {
                 editor::Outcome::Open => {}
-                editor::Outcome::Close => self.editor = None,
-                editor::Outcome::Save(g) => {
+                editor::Outcome::Close => {
+                    ed.images.release(ctx);
+                    self.editor = None;
+                }
+                editor::Outcome::Save(g, images) => {
                     let mut g = *g;
                     let is_new = ed.is_new;
                     self.editor = None;
@@ -405,7 +406,13 @@ impl App {
                         g.id = game::new_id(&g.name, &self.games);
                         g.installed_at = game::now();
                     }
+                    let errors = media::save(ctx, &g, &images);
                     self.store(g);
+                    // Un nom changé change la place du jeu.
+                    game::sort(&mut self.games);
+                    if !errors.is_empty() {
+                        self.error(trf!("Images not saved: {}", "Images non enregistrées : {}", errors.join("; ")));
+                    }
                 }
             }
         }
@@ -434,7 +441,6 @@ impl App {
                 }
             }
         }
-        self.media_window(ctx);
         if self.settings_open
             && settings::window(ctx, frame, &mut self.settings_open, &mut self.settings, &self.runners)
         {
@@ -516,7 +522,7 @@ impl App {
         for (id, r) in done {
             let Some(mut g) = self.game(&id).cloned() else { continue };
             if let Ok(Some(api)) = r {
-                for kind in [game::Media::Banner, game::Media::Cover] {
+                for kind in game::Media::ALL {
                     ctx.forget_image(&format!("file://{}", g.media_path(kind).display()));
                 }
                 if g.slug.is_empty() {
@@ -559,34 +565,6 @@ impl App {
                 }
             });
         });
-    }
-
-    fn media_window(&mut self, ctx: &egui::Context) {
-        let Some(m) = &mut self.media else { return };
-        let Some(g) = self.games.iter().find(|g| g.id == m.game_id).cloned() else {
-            self.media = None;
-            return;
-        };
-        match m.show(ctx, &g) {
-            media::Outcome::Open => {}
-            media::Outcome::Close => self.media = None,
-            media::Outcome::Chosen(api, rename) => {
-                self.media = None;
-                for kind in [game::Media::Banner, game::Media::Cover] {
-                    ctx.forget_image(&format!("file://{}", g.media_path(kind).display()));
-                }
-                let mut g = g;
-                g.slug = api.slug.clone();
-                if api.year.is_some() {
-                    g.year = api.year;
-                }
-                if rename && !api.name.is_empty() {
-                    g.name = api.name.clone();
-                }
-                self.store(g);
-                game::sort(&mut self.games);
-            }
-        }
     }
 
     fn forget_dialog(&mut self, ctx: &egui::Context) {

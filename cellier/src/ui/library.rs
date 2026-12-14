@@ -15,7 +15,14 @@ pub fn media_uri(game: &Game, kind: Media) -> Option<String> {
     game.has_media(kind).then(|| format!("file://{}", game.media_path(kind).display()))
 }
 
-/// Bannière du jeu, ou une vignette avec ses initiales.
+/// Icône du jeu à la taille `side`, s'il en a une.
+fn icon(ui: &mut Ui, game: &Game, side: f32) {
+    if let Some(uri) = media_uri(game, Media::Icon) {
+        ui.add(egui::Image::new(uri).fit_to_exact_size(vec2(side, side)));
+    }
+}
+
+/// Bannière du jeu, ou une vignette avec son icône ou ses initiales.
 fn banner(ui: &mut Ui, game: &Game, size: egui::Vec2) -> egui::Response {
     if let Some(uri) = media_uri(game, Media::Banner) {
         return ui.add(
@@ -26,6 +33,12 @@ fn banner(ui: &mut Ui, game: &Game, size: egui::Vec2) -> egui::Response {
     let hue = game.name.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360;
     let color = egui::ecolor::Hsva::new(hue as f32 / 360.0, 0.45, 0.35, 1.0);
     ui.painter().rect_filled(rect, 4.0, Color32::from(color));
+    if let Some(uri) = media_uri(game, Media::Icon) {
+        let side = size.y * 0.7;
+        let icon_rect = egui::Rect::from_center_size(rect.center(), vec2(side, side));
+        egui::Image::new(uri).paint_at(ui, icon_rect);
+        return response;
+    }
     let initials: String =
         game.name.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric())).take(3).collect();
     ui.painter().text(
@@ -190,7 +203,11 @@ impl App {
                     );
                 }
                 let name = if running { format!("▶ {}", g.name) } else { g.name.clone() };
-                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    icon(ui, g, 20.0);
+                    ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                });
                 if response.double_clicked() {
                     actions.push(if running { Action::Select(g.id.clone()) } else { Action::Play(g.id.clone()) });
                 } else if response.clicked() {
@@ -225,8 +242,8 @@ impl App {
             actions.push(Action::ShowLog(id()));
             ui.close();
         }
-        if ui.button(tr!("Official banner and cover…", "Bannière et jaquette officielles…")).clicked() {
-            actions.push(Action::FindOfficial(id()));
+        if ui.button(tr!("Images (banner, cover, icon)…", "Images (bannière, jaquette, icône)…")).clicked() {
+            actions.push(Action::Images(id()));
             ui.close();
         }
         if g.platform == Platform::Windows {
@@ -276,7 +293,10 @@ impl App {
                 banner(ui, g, vec2(w, w * 69.0 / 184.0));
             }
             ui.add_space(6.0);
-            ui.heading(&g.name);
+            ui.horizontal(|ui| {
+                icon(ui, g, 32.0);
+                ui.add(egui::Label::new(RichText::new(&g.name).heading()).wrap());
+            });
             let mut sub = Vec::new();
             if let Some(y) = g.year {
                 sub.push(y.to_string());

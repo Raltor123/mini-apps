@@ -7,7 +7,7 @@ description = "Bibliothèque de jeux Windows sous Proton/Wine : préfixes, insta
 [dependencies]
 eframe = "0.37.0"
 egui_extras = { version = "0.37.0", features = ["file", "http", "image"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "jpeg", "png", "webp"] }
 libc = "0.2.191"
 rfd = "0.18.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }

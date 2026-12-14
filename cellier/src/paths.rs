@@ -3,7 +3,7 @@
 //! - `$XDG_CONFIG_HOME/cellier/` : réglages et langue ;
 //! - `$XDG_DATA_HOME/cellier/games/` : un fichier JSON par jeu ;
 //! - `$XDG_DATA_HOME/cellier/installs/` : installations en cours (reprenables) ;
-//! - `$XDG_DATA_HOME/cellier/media/` : bannières et jaquettes ;
+//! - `$XDG_DATA_HOME/cellier/media/` : bannières, jaquettes et icônes ;
 //! - `$XDG_CACHE_HOME/cellier/` : téléchargements des installateurs, journaux.
 
 use std::env;
