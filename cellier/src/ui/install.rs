@@ -82,18 +82,21 @@ pub fn window(
                 if ui.button(tr!("Close (the install is kept)", "Fermer (l'installation est gardée)")).clicked() {
                     ui_state.open = false;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(
-                            RichText::new(tr!("Cancel the install…", "Annuler l'installation…"))
-                                .color(widgets::error_color()),
-                        )
-                        .clicked()
-                    {
-                        ui_state.confirm_cancel = true;
-                        ui_state.delete_files = false;
-                    }
-                });
+                if ui
+                    .button(
+                        RichText::new(tr!("Cancel the install…", "Annuler l'installation…"))
+                            .color(widgets::error_color()),
+                    )
+                    .clicked()
+                {
+                    ui_state.confirm_cancel = true;
+                    ui_state.delete_files = false;
+                }
+                if s.inst.phase == Phase::Setup {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        install_button(ui, s, settings, runners);
+                    });
+                }
             });
         });
     if !open {
@@ -217,20 +220,25 @@ fn setup_page(ui: &mut Ui, frame: &eframe::Frame, s: &mut Session, settings: &Se
             }
         }
     });
-    ui.add_space(4.0);
+}
+
+/// Bouton « Installer », en bas à droite de la fenêtre (de droite à gauche :
+/// le bouton, puis les fichiers qui manquent encore).
+fn install_button(ui: &mut Ui, s: &mut Session, settings: &Settings, runners: &[Runner]) {
     let missing = s.missing_files().len();
-    ui.horizontal(|ui| {
-        let ok = missing == 0 && !s.inst.target.as_os_str().is_empty() && !s.inst.game.name.trim().is_empty();
-        if ui.add_enabled(ok, egui::Button::new(RichText::new(tr!("Install", "Installer")).strong())).clicked() {
-            s.begin(settings, runners);
-        }
-        if missing > 0 {
-            ui.label(
-                RichText::new(trf!("{missing} file(s) to provide", "{missing} fichier(s) à fournir"))
-                    .color(widgets::warn_color()),
-            );
-        }
-    });
+    let ok = missing == 0 && !s.inst.target.as_os_str().is_empty() && !s.inst.game.name.trim().is_empty();
+    let button = egui::Button::new(RichText::new(tr!("Install", "Installer")).strong().color(Color32::WHITE))
+        .fill(Color32::from_rgb(40, 130, 70))
+        .min_size(egui::vec2(120.0, 0.0));
+    if ui.add_enabled(ok, button).clicked() {
+        s.begin(settings, runners);
+    }
+    if missing > 0 {
+        ui.label(
+            RichText::new(trf!("{missing} file(s) to provide", "{missing} fichier(s) à fournir"))
+                .color(widgets::warn_color()),
+        );
+    }
 }
 
 fn step_icon(s: &Session, i: usize) -> (&'static str, Color32) {
