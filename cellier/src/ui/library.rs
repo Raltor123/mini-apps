@@ -71,7 +71,7 @@ impl App {
         let spacing = 14.0;
         let cell = vec2(BANNER.x, BANNER.y + 30.0);
         let columns = (((ui.available_width() + spacing) / (cell.x + spacing)).floor() as usize).max(1);
-        let moved = self.arrow_keys(ui, &shown, columns, actions);
+        let moved = self.keyboard(ui, &shown, columns, actions);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.add_space(6.0);
             for row in shown.chunks(columns) {
@@ -119,16 +119,28 @@ impl App {
         ui.add_space(8.0);
     }
 
-    /// Flèches du clavier : le jeu voisin dans la grille (haut et bas changent de ligne).
+    /// Clavier dans la grille : les flèches choisissent le jeu voisin (haut et bas changent de ligne),
+    /// Entrée ou Espace lance le jeu choisi.
     /// Sans effet quand on écrit dans un champ ou qu'un menu ou une boîte de dialogue est ouvert.
-    /// Rend le jeu choisi, pour faire défiler la grille jusqu'à lui.
-    fn arrow_keys(&self, ui: &Ui, shown: &[&Game], columns: usize, actions: &mut Vec<Action>) -> Option<String> {
+    /// Rend le jeu choisi par les flèches, pour faire défiler la grille jusqu'à lui.
+    fn keyboard(&self, ui: &Ui, shown: &[&Game], columns: usize, actions: &mut Vec<Action>) -> Option<String> {
         let ctx = ui.ctx();
         if shown.is_empty()
             || ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
             || egui::Popup::is_any_open(ctx)
         {
             return None;
+        }
+        // Seulement un jeu visible dans la grille, et pas déjà lancé.
+        if let Some(g) = shown.iter().find(|g| self.selected.as_deref() == Some(&g.id))
+            && !self.running.is_running(&g.id)
+            && ctx.input_mut(|i| {
+                use egui::{Key, Modifiers};
+                // Les deux touches sont consommées, pour ne pas lancer deux fois.
+                i.consume_key(Modifiers::NONE, Key::Enter) | i.consume_key(Modifiers::NONE, Key::Space)
+            })
+        {
+            actions.push(Action::Play(g.id.clone()));
         }
         let step = ctx.input_mut(|i| {
             use egui::{Key, Modifiers};
