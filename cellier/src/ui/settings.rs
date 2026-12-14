@@ -67,6 +67,24 @@ pub fn window(
                     });
                     ui.end_row();
 
+                    ui.label(tr!("SteamGridDB key", "Clé SteamGridDB"));
+                    ui.vertical(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.steamgriddb_key)
+                                .desired_width(320.0)
+                                .password(true)
+                                .hint_text(tr!("API key", "Clé d'API")),
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(tr!(
+                                "To find game images there too (free, with an account).",
+                                "Pour y chercher aussi les images des jeux (gratuite, avec un compte)."
+                            ));
+                            ui.hyperlink_to(tr!("Get a key", "Obtenir une clé"), crate::artwork::SGDB_KEY_PAGE);
+                        });
+                    });
+                    ui.end_row();
+
                     ui.label(tr!("Downloads", "Téléchargements"));
                     ui.checkbox(
                         &mut s.clean_downloads,

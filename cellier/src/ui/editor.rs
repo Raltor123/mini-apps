@@ -47,7 +47,7 @@ impl Editor {
         ctx: &egui::Context,
         frame: &eframe::Frame,
         runners: &[Runner],
-        settings: &Settings,
+        settings: &mut Settings,
     ) -> Outcome {
         let mut outcome = Outcome::Open;
         let mut open = true;
@@ -75,7 +75,7 @@ impl Editor {
                     Tab::Game => self.game_tab(ui, frame),
                     Tab::Runner => self.runner_tab(ui, runners, settings),
                     Tab::System => self.system_tab(ui),
-                    Tab::Images => self.images.ui(ui, frame, &mut self.game),
+                    Tab::Images => self.images.ui(ui, frame, &mut self.game, settings),
                 });
                 ui.separator();
                 ui.horizontal(|ui| {

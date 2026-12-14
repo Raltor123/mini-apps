@@ -23,6 +23,8 @@ pub struct Settings {
     pub umu: Option<PathBuf>,
     /// Supprimer les fichiers téléchargés une fois l'installation finie.
     pub clean_downloads: bool,
+    /// Clé d'API de SteamGridDB, pour y chercher des images ; vide : pas de recherche.
+    pub steamgriddb_key: String,
 }
 
 impl Default for Settings {
@@ -34,6 +36,7 @@ impl Default for Settings {
             new_game: Options::default(),
             umu: None,
             clean_downloads: true,
+            steamgriddb_key: String::new(),
         }
     }
 }

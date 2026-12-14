@@ -47,12 +47,18 @@ bibliothèque : seulement des installateurs hors ligne.
   (menu Démarrer, bureau), puis les `.exe` du dossier classés (nom proche
   du jeu, taille), sans désinstalleurs ni redistribuables.
 - **Images** : bannière, jaquette et icône, sous Configurer → Images (ou
-  « Images… » dans le menu du jeu). Une recherche sur lutris.net propose
-  les jeux trouvés ; en choisir un reprend ses images, son année et, si on
-  le veut, son nom exact (cela se fait aussi tout seul après une
-  installation). Chaque image peut aussi venir d'un fichier de
-  l'ordinateur (PNG, JPEG, WebP, BMP, ICO), ou être retirée. Rien n'est
-  écrit avant « Enregistrer ».
+  « Images… » dans le menu du jeu). La recherche interroge en même temps
+  **lutris.net**, la **boutique Steam** (sans compte) et **SteamGridDB**
+  (images faites par ses utilisateurs, pour presque tous les jeux ; il faut
+  une [clé d'API gratuite](https://www.steamgriddb.com/profile/preferences/api),
+  à donner dans l'onglet ou dans les réglages). Pour chaque jeu trouvé,
+  « Images ▾ » montre toutes les images proposées, à choisir une par une,
+  et « Tout prendre » prend la première de chaque type ; l'année, le nom
+  (si on le veut) et l'identifiant lutris.net du jeu sont repris. Une
+  image peut aussi venir d'un fichier de l'ordinateur (PNG, JPEG, WebP,
+  BMP, ICO) ou d'une adresse web (site officiel, Epic…), ou être retirée.
+  Rien n'est écrit avant « Enregistrer ». Après une installation, les
+  images de lutris.net sont reprises toutes seules.
 - **Import depuis Lutris** : les jeux installés (préfixe, exécutable,
   version de Wine, variables, DLL, gamescope, temps de jeu, images et
   icônes) sont repris sans toucher à Lutris.
@@ -76,7 +82,7 @@ umu, le `wine` du Proton est lancé directement (moins fiable).
 
 | Chemin                                  | Contenu                                   |
 |-----------------------------------------|-------------------------------------------|
-| `~/.config/cellier/settings.json`       | réglages (Proton par défaut, dossier des jeux, variables communes) |
+| `~/.config/cellier/settings.json`       | réglages (Proton par défaut, dossier des jeux, variables communes, clé SteamGridDB) |
 | `~/.local/share/cellier/games/<id>.json`| un fichier par jeu                         |
 | `~/.local/share/cellier/installs/`      | installations en cours                     |
 | `~/.local/share/cellier/media/`         | bannières, jaquettes et icônes             |

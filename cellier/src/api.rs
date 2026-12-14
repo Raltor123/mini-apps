@@ -35,7 +35,16 @@ pub fn url_encode(s: &str) -> String {
 }
 
 fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<T, String> {
-    let mut resp = agent().get(url).call().map_err(|e| e.to_string())?;
+    get_json_auth(url, None)
+}
+
+/// Lit une réponse JSON, avec une clé d'API (`Authorization: Bearer …`) si besoin.
+pub fn get_json_auth<T: serde::de::DeserializeOwned>(url: &str, bearer: Option<&str>) -> Result<T, String> {
+    let mut req = agent().get(url);
+    if let Some(key) = bearer {
+        req = req.header("Authorization", format!("Bearer {key}"));
+    }
+    let mut resp = req.call().map_err(|e| e.to_string())?;
     resp.body_mut().with_config().limit(32 << 20).read_json().map_err(|e| e.to_string())
 }
 

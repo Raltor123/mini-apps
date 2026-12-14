@@ -90,9 +90,30 @@ pub fn format_date(secs: i64) -> String {
     format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday)
 }
 
+/// Année (UTC) d'une date en secondes depuis 1970.
+pub fn year_of(secs: i64) -> i32 {
+    // Jours depuis le 1er mars de l'an 0 : les années bissextiles finissent leur cycle en février.
+    let days = secs.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let month = (5 * doy + 2) / 153; // 0 = mars
+    (yoe + era * 400 + i64::from(month >= 10)) as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn years() {
+        assert_eq!(year_of(0), 1970);
+        assert_eq!(year_of(1_487_959_251), 2017); // 24 février 2017
+        assert_eq!(year_of(1_704_067_199), 2023); // 31 décembre 2023, 23:59:59
+        assert_eq!(year_of(1_704_067_200), 2024);
+        assert_eq!(year_of(951_782_400), 2000); // 29 février 2000
+    }
 
     #[test]
     fn args() {

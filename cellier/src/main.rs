@@ -2,6 +2,7 @@
 //! préfixe par jeu, installés depuis un setup.exe ou un script Lutris.
 
 mod api;
+mod artwork;
 mod game;
 mod i18n;
 mod installer;

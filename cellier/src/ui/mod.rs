@@ -392,7 +392,11 @@ impl App {
 
     fn windows(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if let Some(ed) = &mut self.editor {
-            match ed.show(ctx, frame, &self.runners, &self.settings) {
+            let outcome = ed.show(ctx, frame, &self.runners, &mut self.settings);
+            if std::mem::take(&mut ed.images.settings_changed) {
+                self.settings.save();
+            }
+            match outcome {
                 editor::Outcome::Open => {}
                 editor::Outcome::Close => {
                     ed.images.release(ctx);
