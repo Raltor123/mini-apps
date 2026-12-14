@@ -3,6 +3,7 @@
 //! Un seul binaire : `grain [FICHIER]` ouvre la fenêtre, `grain <commande> …` lance la ligne de commande.
 
 mod cli;
+mod dialog;
 mod files;
 mod jobs;
 mod state;

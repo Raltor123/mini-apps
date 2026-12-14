@@ -7,13 +7,13 @@
 use std::time::Duration;
 
 use egui::{
-    Align2, Color32, Context, Key, PointerButton, Pos2, Rect as ERect, Sense, TextureHandle, TextureOptions, Vec2,
-    pos2, vec2,
+    Color32, Context, Key, PointerButton, Pos2, Rect as ERect, Sense, TextureHandle, TextureOptions, Vec2, pos2, vec2,
 };
 use grain_core::{Anchor, BlendMode, Rect, RgbaImage, Transform};
 use grain_core::{i18n, tr, trf};
 use grain_denoise::Preset;
 
+use crate::dialog::Dialog;
 use crate::files;
 use crate::state::{AppState, DenoiseOptions, Engine, Tool};
 use crate::view::{MAX_TEXTURE_SIDE, View, downscale_for_display};
@@ -772,14 +772,16 @@ impl GrainApp {
         self.quit_dialog(ctx);
     }
 
-    fn window(title: &str) -> egui::Window<'_> {
-        egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+    /// Fenêtre de dialogue : une fenêtre à part, ajustée à son contenu.
+    fn window<'a>(title: &str, open: &'a mut bool) -> Dialog<'a> {
+        Dialog::new(title).open(open).fit().default_size([420.0, 220.0])
     }
 
     fn new_dialog(&mut self, ctx: &Context) {
         let Some(d) = &mut self.dlg.new else { return };
         let (mut ok, mut cancel) = (false, false);
-        Self::window(tr!("New image", "Nouvelle image")).show(ctx, |ui| {
+        let mut open = true;
+        Self::window(tr!("New image", "Nouvelle image"), &mut open).show(ctx, |ui| {
             egui::Grid::new("new").show(ui, |ui| {
                 ui.label(tr!("Width", "Largeur"));
                 ui.add(egui::DragValue::new(&mut d.w).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
@@ -799,6 +801,8 @@ impl GrainApp {
                 cancel = ui.button(tr!("Cancel", "Annuler")).clicked();
             });
         });
+        // Fermée par le gestionnaire de fenêtres : comme « cancel ».
+        cancel |= !open;
         if ok {
             let bg = if d.transparent { [0, 0, 0, 0] } else { d.color.to_srgba_unmultiplied() };
             let (w, h) = (d.w, d.h);
@@ -812,7 +816,8 @@ impl GrainApp {
     fn resize_dialog(&mut self, ctx: &Context) {
         let Some(d) = &mut self.dlg.resize else { return };
         let (mut ok, mut cancel) = (false, false);
-        Self::window(tr!("Resize image", "Redimensionner l'image")).show(ctx, |ui| {
+        let mut open = true;
+        Self::window(tr!("Resize image", "Redimensionner l'image"), &mut open).show(ctx, |ui| {
             let (old_w, old_h) = (d.w, d.h);
             egui::Grid::new("resize").show(ui, |ui| {
                 ui.label(tr!("Width", "Largeur"));
@@ -836,6 +841,8 @@ impl GrainApp {
                 cancel = ui.button(tr!("Cancel", "Annuler")).clicked();
             });
         });
+        // Fermée par le gestionnaire de fenêtres : comme « cancel ».
+        cancel |= !open;
         if ok {
             let (w, h) = (d.w, d.h);
             self.dlg.resize = None;
@@ -848,7 +855,8 @@ impl GrainApp {
     fn canvas_dialog(&mut self, ctx: &Context) {
         let Some(d) = &mut self.dlg.canvas else { return };
         let (mut ok, mut cancel) = (false, false);
-        Self::window(tr!("Resize canvas", "Redimensionner le canevas")).show(ctx, |ui| {
+        let mut open = true;
+        Self::window(tr!("Resize canvas", "Redimensionner le canevas"), &mut open).show(ctx, |ui| {
             egui::Grid::new("canvas").show(ui, |ui| {
                 ui.label(tr!("Width", "Largeur"));
                 ui.add(egui::DragValue::new(&mut d.w).range(1..=grain_core::error::MAX_SIDE).suffix(" px"));
@@ -876,6 +884,8 @@ impl GrainApp {
                 cancel = ui.button(tr!("Cancel", "Annuler")).clicked();
             });
         });
+        // Fermée par le gestionnaire de fenêtres : comme « cancel ».
+        cancel |= !open;
         if ok {
             let (w, h, a) = (d.w, d.h, d.anchor);
             self.dlg.canvas = None;
@@ -910,7 +920,8 @@ impl GrainApp {
             && matches!(d.runtime, Some(Ok(_)))
             && gpu_ok;
         let (mut run, mut cancel) = (false, false);
-        Self::window(tr!("Denoise", "Débruiter")).show(ctx, |ui| {
+        let mut open = true;
+        Self::window(tr!("Denoise", "Débruiter"), &mut open).show(ctx, |ui| {
             match &layer_info {
                 Some((name, w, h)) => ui.label(trf!("Layer: {name} ({w} × {h})", "Calque : {name} ({w} × {h})")),
                 None => ui.label(tr!("No active layer", "Aucun calque actif")),
@@ -940,6 +951,8 @@ impl GrainApp {
                 cancel = ui.button(tr!("Close", "Fermer")).clicked();
             });
         });
+        // Fermée par le gestionnaire de fenêtres : comme « cancel ».
+        cancel |= !open;
         if run {
             let mut opts = d.opts.clone();
             opts.assume_qf = (!known && d.assume_qf).then_some(d.qf);
@@ -1075,13 +1088,16 @@ impl GrainApp {
             return;
         }
         let (mut quit, mut stay) = (false, false);
-        Self::window(tr!("Unsaved changes", "Modifications non enregistrées")).show(ctx, |ui| {
+        let mut open = true;
+        Self::window(tr!("Unsaved changes", "Modifications non enregistrées"), &mut open).show(ctx, |ui| {
             ui.label(tr!("Quit without saving?", "Quitter sans enregistrer ?"));
             ui.horizontal(|ui| {
                 quit = ui.button(tr!("Quit without saving", "Quitter sans enregistrer")).clicked();
                 stay = ui.button(tr!("Go back", "Revenir")).clicked();
             });
         });
+        // Fermée par le gestionnaire de fenêtres : comme « stay ».
+        stay |= !open;
         if quit {
             self.quit_confirmed = true;
             self.dlg.confirm_quit = false;
