@@ -12,6 +12,7 @@ use carto_ui::plan_view::hit_test;
 use carto_ui::{Item, LayerStatus, MapLayer, PlanView, View, i18n, tr, trf};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, PointerButton};
 
+use crate::dialog::Dialog;
 use crate::phone::{self, Target};
 
 /// Fenêtre « Envoyer au téléphone » : les téléphones trouvés.
@@ -497,12 +498,15 @@ impl App {
         let mut open = true;
         let mut chosen = None;
         let mut search_again = false;
-        egui::Window::new(tr!("Send to phone", "Envoyer au téléphone"))
+        let mut escape = false;
+        Dialog::new(tr!("Send to phone", "Envoyer au téléphone"))
+            .id(egui::Id::unique("send-to-phone"))
             .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fit()
+            .default_size([380.0, 240.0])
             .show(ctx, |ui| {
+                // Échap dans cette fenêtre, qui a le clavier.
+                escape |= ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
                 ui.set_min_width(340.0);
                 for target in &picker.phones {
                     let text = egui::RichText::new(format!("📱 {}", target.name())).size(16.0);
@@ -542,10 +546,7 @@ impl App {
         if search_again {
             picker.searching = Some(Self::search_phones(ctx));
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            open = false;
-        }
-        if !open {
+        if escape || !open {
             self.picker = None;
         }
         if let Some(target) = chosen {

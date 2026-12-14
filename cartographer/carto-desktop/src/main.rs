@@ -2,6 +2,7 @@
 //! passages, annotations, orientation — et les envoyer au téléphone.
 
 mod app;
+mod dialog;
 mod phone;
 
 use std::env;
