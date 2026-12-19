@@ -19,6 +19,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 
 use crate::game::{self, Game, Platform};
+use crate::gpu::{self, Gpu};
 use crate::i18n::{self, tr, trf};
 use crate::installer::{self, Install, Session};
 use crate::launch::{self, Ended, Running};
@@ -107,6 +108,7 @@ const INFO_DELAY: std::time::Duration = std::time::Duration::from_secs(10);
 pub struct App {
     settings: Settings,
     runners: Vec<Runner>,
+    gpus: Vec<Gpu>,
     games: Vec<Game>,
     selected: Option<String>,
     filter: String,
@@ -146,6 +148,7 @@ impl App {
         let mut app = App {
             settings: Settings::load(),
             runners: runner::detect(),
+            gpus: gpu::detect(),
             selected: games.first().map(|g| g.id.clone()),
             games,
             filter: String::new(),
@@ -392,7 +395,7 @@ impl App {
 
     fn windows(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         if let Some(ed) = &mut self.editor {
-            let outcome = ed.show(ctx, frame, &self.runners, &mut self.settings);
+            let outcome = ed.show(ctx, frame, &self.runners, &self.gpus, &mut self.settings);
             if std::mem::take(&mut ed.images.settings_changed) {
                 self.settings.save();
             }
@@ -446,7 +449,7 @@ impl App {
             }
         }
         if self.settings_open
-            && settings::window(ctx, frame, &mut self.settings_open, &mut self.settings, &self.runners)
+            && settings::window(ctx, frame, &mut self.settings_open, &mut self.settings, &self.runners, &self.gpus)
         {
             self.settings.save();
         }

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText, Ui};
 
 use crate::game::EnvVar;
+use crate::gpu::{self, Gpu};
 use crate::i18n::{tr, trf};
 use crate::runner::Runner;
 
@@ -122,6 +123,43 @@ pub fn runner_combo(ui: &mut Ui, id: &str, value: &mut String, runners: &[Runner
         for r in runners {
             let label = format!("{} — {}", r.label(), r.source);
             ui.selectable_value(value, r.name.clone(), label);
+        }
+    });
+}
+
+/// Nom d'une carte choisie : « Automatique » si vide, « (introuvable) » si elle n'est plus là.
+pub fn gpu_name(slot: &str, gpus: &[Gpu]) -> String {
+    if slot.is_empty() || slot == gpu::AUTO {
+        return tr!("Automatic", "Automatique").to_string();
+    }
+    match gpus.iter().find(|g| g.slot == slot) {
+        Some(g) => g.label(),
+        None => trf!("{} (not found)", "{} (introuvable)", slot),
+    }
+}
+
+/// Choix de la carte graphique. Pour un jeu, `inherit` est le nom de la carte
+/// des réglages (vide = « comme les réglages ») ; dans les réglages, `None`
+/// et vide veut dire « Automatique ».
+pub fn gpu_combo(ui: &mut Ui, id: &str, value: &mut String, gpus: &[Gpu], inherit: Option<&str>) {
+    let auto = tr!("Automatic", "Automatique").to_string();
+    let inherit = inherit.map(|name| trf!("Same as settings ({})", "Comme les réglages ({})", name));
+    let shown = match (value.as_str(), &inherit) {
+        ("", Some(inherited)) => inherited.clone(),
+        (slot, _) => gpu_name(slot, gpus),
+    };
+    egui::ComboBox::from_id_salt(id).selected_text(shown).width(420.0).show_ui(ui, |ui| {
+        match &inherit {
+            Some(inherited) => {
+                ui.selectable_value(value, String::new(), inherited.clone());
+                ui.selectable_value(value, gpu::AUTO.to_string(), auto);
+            }
+            None => {
+                ui.selectable_value(value, String::new(), auto);
+            }
+        }
+        for g in gpus {
+            ui.selectable_value(value, g.slot.clone(), g.label());
         }
     });
 }

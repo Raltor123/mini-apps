@@ -93,6 +93,9 @@ pub struct Game {
     /// Version de Proton/Wine (`DW-Proton Latest`…) ; vide : celle par défaut.
     pub runner: String,
     pub env: Vec<EnvVar>,
+    /// Carte graphique du jeu (adresse PCI, `0000:06:00.0`) ; vide : celle des
+    /// réglages ; `auto` : choix automatique du système.
+    pub gpu: String,
     /// Remplacements de DLL : `xaudio2_7` → `native`…
     pub dll_overrides: Vec<(String, String)>,
     pub options: Options,
@@ -273,5 +276,6 @@ mod tests {
     fn old_files_still_load() {
         let g: Game = serde_json::from_str(r#"{"name":"X","options":{"wayland":true}}"#).unwrap();
         assert!(g.options.wayland && g.options.dxvk);
+        assert!(g.gpu.is_empty());
     }
 }

@@ -15,7 +15,7 @@ bibliothèque : seulement des installateurs hors ligne.
 - **Bibliothèque** : bannières et jaquettes, filtre, temps de jeu, dernière
   partie ; double-clic pour jouer, ■ Arrêter (le jeu et tout son préfixe).
 - **Environnement par jeu** : préfixe, version de Proton/Wine (celle par
-  défaut ou une autre), arguments, dossier de travail, variables
+  défaut ou une autre), **carte graphique**, arguments, dossier de travail, variables
   d'environnement (activables une à une), remplacements de DLL, pilote
   Wayland, HDR, DXVK/VKD3D ou WineD3D, NVAPI, esync, fsync, MangoHud,
   GameMode, gamescope et ses arguments. Des variables communes à tous les
@@ -78,11 +78,41 @@ existe (paquet `umu-launcher`), sinon celui que Lutris a téléchargé. Le
 préfixe est utilisé tel quel : ceux de Lutris restent compatibles. Sans
 umu, le `wine` du Proton est lancé directement (moins fiable).
 
+## Carte graphique
+
+Cellier détecte les cartes graphiques de l'ordinateur (bus PCI, noms tirés
+de `pci.ids`, paquet `hwdata`) et propose d'en choisir une :
+
+- **par défaut pour tous les jeux** : ⚙ → Réglages → Carte graphique ;
+- **pour un jeu** : Configurer → Système → Carte graphique (« Comme les
+  réglages », « Automatique », ou une carte précise).
+
+La carte est retenue par son **adresse PCI** (`0000:06:00.0`), qui reste la
+même d'un démarrage à l'autre (`card0` et `card1`, eux, peuvent s'échanger).
+Si elle a disparu, le jeu se lance quand même, en automatique.
+
+Choisir une carte ajoute ces variables au lancement (celles des réglages et
+du jeu, plus bas dans la fenêtre, passent après et peuvent les remplacer) :
+
+| Carte | Variables |
+|-------|-----------|
+| AMD, Intel, nouveau (Mesa) | `DRI_PRIME=pci-0000_03_00_0`, `MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1`, `__GLX_VENDOR_LIBRARY_NAME=mesa` |
+| NVIDIA (pilote propriétaire) | les mêmes, avec `__NV_PRIME_RENDER_OFFLOAD=1`, `__GLX_VENDOR_LIBRARY_NAME=nvidia`, `__VK_LAYER_NV_optimus=NVIDIA_only` |
+
+`DRI_PRIME` désigne la carte en OpenGL et en Vulkan ; la deuxième variable
+cache les autres cartes Vulkan, si bien que DXVK et VKD3D n'ont pas le choix.
+Il faut pour cela le calque Vulkan `device_select` de Mesa (présent dès qu'un
+pilote Vulkan de Mesa est installé, par exemple `vulkan-radeon`).
+
+Le jeu est affiché par le compositeur : si la carte choisie n'est pas celle
+qui pilote l'écran, ses images passent par le bus PCIe (léger surcoût). La
+liste se vérifie en ligne de commande avec `cellier gpus`.
+
 ## Fichiers
 
 | Chemin                                  | Contenu                                   |
 |-----------------------------------------|-------------------------------------------|
-| `~/.config/cellier/settings.json`       | réglages (Proton par défaut, dossier des jeux, variables communes, clé SteamGridDB) |
+| `~/.config/cellier/settings.json`       | réglages (Proton par défaut, carte graphique, dossier des jeux, variables communes, clé SteamGridDB) |
 | `~/.local/share/cellier/games/<id>.json`| un fichier par jeu                         |
 | `~/.local/share/cellier/installs/`      | installations en cours                     |
 | `~/.local/share/cellier/media/`         | bannières, jaquettes et icônes             |
@@ -124,6 +154,7 @@ cellier setup_jeu.exe      # installe depuis ce programme
 cellier run baldurs-gate-3 # lance un jeu sans fenêtre (identifiant ou nom)
 cellier list               # identifiants et noms des jeux
 cellier runners            # versions de Proton/Wine trouvées, umu-run
+cellier gpus               # cartes graphiques (* : celle des réglages)
 cellier import-lutris      # importe les jeux de Lutris
 ```
 

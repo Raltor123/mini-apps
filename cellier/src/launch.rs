@@ -9,6 +9,7 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use crate::game::{Game, Options, Platform};
+use crate::gpu;
 use crate::i18n::{tr, trf};
 use crate::paths;
 use crate::runner::{Kind, Launch, Program, Runner};
@@ -64,6 +65,16 @@ pub fn options_env(o: &Options, kind: Kind) -> Vec<(String, String)> {
     env
 }
 
+/// Variables qui envoient le jeu sur sa carte graphique (celle du jeu, sinon
+/// celle des réglages) ; aucune pour le choix automatique.
+pub fn gpu_env(game: &Game, settings: &Settings) -> Vec<(String, String)> {
+    let slot = gpu::effective(&game.gpu, &settings.gpu);
+    if slot.is_empty() {
+        return Vec::new();
+    }
+    gpu::env_for(slot, &gpu::scan())
+}
+
 /// `xaudio2_7=n,b;d3d9=b` pour `WINEDLLOVERRIDES`.
 pub fn dll_overrides_env(overrides: &[(String, String)]) -> Option<String> {
     let parts: Vec<String> = overrides
@@ -87,7 +98,9 @@ pub fn dll_overrides_env(overrides: &[(String, String)]) -> Option<String> {
 /// Contexte Wine d'un jeu : sa version, son préfixe, son environnement complet.
 pub fn wine_context(game: &Game, settings: &Settings, runners: &[Runner], busy: bool) -> Result<Launch, String> {
     let runner = runner_for(&game.runner, settings, runners)?.clone();
-    let mut env = options_env(&game.options, runner.kind);
+    // La carte graphique d'abord : les variables des réglages et du jeu peuvent la remplacer.
+    let mut env = gpu_env(game, settings);
+    env.extend(options_env(&game.options, runner.kind));
     if let Some(o) = dll_overrides_env(&game.dll_overrides) {
         env.push(("WINEDLLOVERRIDES".into(), o));
     }
@@ -140,6 +153,7 @@ pub fn game_command(game: &Game, settings: &Settings, runners: &[Runner], busy: 
         Platform::Linux => {
             let mut cmd = Command::new(&exe);
             cmd.args(args);
+            cmd.envs(gpu_env(game, settings));
             cmd.envs(settings.env.iter().filter(|v| v.enabled && !v.key.is_empty()).map(|v| (&v.key, &v.value)));
             cmd.envs(game.active_env());
             cmd
@@ -279,6 +293,15 @@ mod tests {
         let o = vec![("xaudio2_7".to_string(), "native".to_string()), ("d3d9".into(), "n,b".into())];
         assert_eq!(dll_overrides_env(&o).as_deref(), Some("xaudio2_7=n;d3d9=n,b"));
         assert_eq!(dll_overrides_env(&[]), None);
+    }
+
+    #[test]
+    fn no_card_chosen_adds_no_variables() {
+        let settings = Settings::default();
+        assert!(gpu_env(&Game::default(), &settings).is_empty());
+        let auto = Game { gpu: gpu::AUTO.into(), ..Default::default() };
+        let forced = Settings { gpu: "0000:03:00.0".into(), ..Default::default() };
+        assert!(gpu_env(&auto, &forced).is_empty());
     }
 
     #[test]

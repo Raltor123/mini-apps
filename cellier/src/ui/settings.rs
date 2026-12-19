@@ -3,6 +3,7 @@
 use eframe::egui::{self, RichText};
 
 use super::widgets::{self, Pick};
+use crate::gpu::{self, Gpu};
 use crate::i18n::tr;
 use crate::paths;
 use crate::runner::Runner;
@@ -15,6 +16,7 @@ pub fn window(
     open: &mut bool,
     s: &mut Settings,
     runners: &[Runner],
+    gpus: &[Gpu],
 ) -> bool {
     let before = s.clone();
     egui::Window::new(tr!("Settings", "Réglages"))
@@ -36,6 +38,20 @@ pub fn window(
                             }
                         });
                     s.default_runner = name;
+                    ui.end_row();
+
+                    ui.label(tr!("Graphics card", "Carte graphique"));
+                    ui.vertical(|ui| {
+                        widgets::gpu_combo(ui, "default_gpu", &mut s.gpu, gpus, None);
+                        ui.weak(if gpus.is_empty() {
+                            gpu::none_found()
+                        } else {
+                            tr!(
+                                "For games that don't pick their own. Automatic: the system decides.",
+                                "Pour les jeux qui n'ont pas choisi la leur. Automatique : le système décide."
+                            )
+                        });
+                    });
                     ui.end_row();
 
                     ui.label(tr!("Games folder", "Dossier des jeux"));

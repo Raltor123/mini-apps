@@ -15,6 +15,8 @@ pub struct Settings {
     pub default_runner: String,
     /// Dossier où créer les préfixes des nouveaux jeux.
     pub games_dir: PathBuf,
+    /// Carte graphique des jeux qui n'en choisissent pas (adresse PCI) ; vide : automatique.
+    pub gpu: String,
     /// Variables d'environnement de tous les jeux (celles du jeu passent après).
     pub env: Vec<EnvVar>,
     /// Options proposées pour un nouveau jeu.
@@ -32,6 +34,7 @@ impl Default for Settings {
         Settings {
             default_runner: String::new(),
             games_dir: lutris_games_dir().unwrap_or_else(|| paths::home().join("Games")),
+            gpu: String::new(),
             env: Vec::new(),
             new_game: Options::default(),
             umu: None,

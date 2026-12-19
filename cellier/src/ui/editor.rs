@@ -8,6 +8,7 @@ use eframe::egui::{self, RichText, Ui};
 use super::media::{self, Images};
 use super::widgets::{self, Pick};
 use crate::game::{Game, Platform};
+use crate::gpu::{self, Gpu};
 use crate::i18n::{tr, trf};
 use crate::runner::{Kind, Runner};
 use crate::settings::Settings;
@@ -47,6 +48,7 @@ impl Editor {
         ctx: &egui::Context,
         frame: &eframe::Frame,
         runners: &[Runner],
+        gpus: &[Gpu],
         settings: &mut Settings,
     ) -> Outcome {
         let mut outcome = Outcome::Open;
@@ -74,7 +76,7 @@ impl Editor {
                 egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| match self.tab {
                     Tab::Game => self.game_tab(ui, frame),
                     Tab::Runner => self.runner_tab(ui, runners, settings),
-                    Tab::System => self.system_tab(ui),
+                    Tab::System => self.system_tab(ui, gpus, settings),
                     Tab::Images => self.images.ui(ui, frame, &mut self.game, settings),
                 });
                 ui.separator();
@@ -220,8 +222,22 @@ impl Editor {
         });
     }
 
-    fn system_tab(&mut self, ui: &mut Ui) {
+    fn system_tab(&mut self, ui: &mut Ui, gpus: &[Gpu], settings: &Settings) {
         let g = &mut self.game;
+        ui.horizontal(|ui| {
+            ui.label(tr!("Graphics card", "Carte graphique"));
+            let inherited = widgets::gpu_name(&settings.gpu, gpus);
+            widgets::gpu_combo(ui, "game_gpu", &mut g.gpu, gpus, Some(&inherited));
+        });
+        ui.weak(if gpus.is_empty() {
+            gpu::none_found()
+        } else {
+            tr!(
+                "Sets DRI_PRIME and the NVIDIA offload variables. The variables below take precedence.",
+                "Règle DRI_PRIME et les variables d'offload NVIDIA. Les variables ci-dessous passent après."
+            )
+        });
+        ui.add_space(8.0);
         ui.label(RichText::new(tr!("Environment variables", "Variables d'environnement")).strong());
         widgets::env_table(ui, "game_env", &mut g.env);
         ui.add_space(8.0);

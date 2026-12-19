@@ -207,6 +207,7 @@ fn convert(row: &Row, config: &Value, lutris_dir: &Path) -> Found {
         prefix: if platform == Platform::Windows { prefix } else { PathBuf::new() },
         runner: text(&wine["version"]).unwrap_or_default(),
         env,
+        gpu: String::new(),
         dll_overrides: pairs(&wine["overrides"]),
         options,
         service: row.service.clone(),

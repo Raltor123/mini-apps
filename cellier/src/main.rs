@@ -4,6 +4,7 @@
 mod api;
 mod artwork;
 mod game;
+mod gpu;
 mod i18n;
 mod installer;
 mod launch;
@@ -22,6 +23,7 @@ cellier                 ouvre la bibliothèque / opens the library
 cellier list            liste les jeux / lists the games
 cellier run <jeu>       lance un jeu (identifiant ou nom) / runs a game (id or name)
 cellier runners         versions de Proton/Wine trouvées / Proton/Wine versions found
+cellier gpus            cartes graphiques trouvées / graphics cards found
 cellier import-lutris   importe les jeux de Lutris / imports the Lutris games
 cellier <setup.exe>     installe depuis ce programme / installs from this setup";
 
@@ -47,6 +49,26 @@ fn main() -> ExitCode {
             match settings.umu() {
                 Some(u) => println!("umu-run : {}", u.display()),
                 None => println!("umu-run : —"),
+            }
+            ExitCode::SUCCESS
+        }
+        Some("gpus") => {
+            let settings = settings::Settings::load();
+            let gpus = gpu::detect();
+            for g in &gpus {
+                let mark = if g.slot == settings.gpu { "*" } else { " " };
+                let boot = if g.boot { "\tboot" } else { "" };
+                println!(
+                    "{mark} {}\t{:04x}:{:04x}\t{}\t{}{boot}",
+                    g.slot,
+                    g.vendor_id,
+                    g.device_id,
+                    g.driver,
+                    g.model()
+                );
+            }
+            if gpus.is_empty() {
+                println!("{}", gpu::none_found());
             }
             ExitCode::SUCCESS
         }
